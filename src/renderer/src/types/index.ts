@@ -185,11 +185,20 @@ export type EntityNodeData = {
   groupShape?: GroupShape
   groupHeaderAlign?: GroupHeaderAlign
   groupPortraitMode?: GroupPortraitMode
+  // Stacked / Nested ("Inception") Sub-Map & Shared Identity properties
+  /** Attached nested sub-map document ID stored in campaign `subMaps` registry */
+  subMapId?: string
+  /** Canonical entity ID on the Overmap (or ancestor map) that this card represents as the "same entity" */
+  linkedEntityId?: string
+  /** Sub-map local POV / personal character notes kept separate from the canonical Overmap entity */
+  povNotes?: string
   // Transient runtime flags (never saved to disk)
   isSearchFaded?: boolean
   isDegreeFaded?: boolean
   isSpotlighted?: boolean
   diffStatus?: DiffStatus
+  /** Precomputed autoScale visual multiplier stamped by computeVisibleGraph (O(1) read in nodes/edges) */
+  _computedScale?: number
 }
 
 export type DndNode = Node<EntityNodeData, 'entity' | 'groupRegion'>
@@ -220,6 +229,46 @@ export type DndEdgeData = {
 
 export type DndEdge = Edge<DndEdgeData, 'dndEdge'>
 
+export interface SubMapDocument {
+  id: string
+  /** Optional custom title; defaults to `<Owner Label>'s Map` */
+  title?: string
+  /** Optional canvas theme override; falls back to campaign canvasTheme */
+  canvasTheme?: CanvasTheme
+  /** Privacy gate: false/undefined = Private (DM-Only); true = Player-Visible */
+  playerVisible?: boolean
+  nodes: DndNode[]
+  edges: DndEdge[]
+  cameraBookmarks?: CameraBookmark[]
+}
+
+export interface MapStackFrame {
+  subMapId: string
+  ownerNodeId: string
+  ownerLabel: string
+}
+
+export interface GlobalNodeRef {
+  node: DndNode
+  /** null for Overmap, or SubMapDocument.id */
+  mapId: string | null
+  mapPath: MapStackFrame[]
+  /** Human-readable scope label, e.g. 'Overmap' or "Bilbo Baggins" */
+  mapLabel: string
+}
+
+export interface SubMapImportMatch {
+  importedNodeId: string
+  importedLabel: string
+  importedType: string
+  targetNodeId: string
+  targetLabel: string
+  targetType: string
+  targetMapLabel: string
+  matchReason: 'name' | 'alias'
+  importedNotesPreview?: string
+}
+
 export interface CampaignSnapshot {
   id: string
   title: string
@@ -229,6 +278,7 @@ export interface CampaignSnapshot {
   playerVisible?: boolean
   nodes: DndNode[]
   edges: DndEdge[]
+  subMaps?: Record<string, SubMapDocument>
 }
 
 export interface CampaignFileV2 {
@@ -242,6 +292,7 @@ export interface CampaignFileV2 {
   customEntityTypes: CustomEntityType[]
   snapshots: CampaignSnapshot[]
   cameraBookmarks?: CameraBookmark[]
+  subMaps?: Record<string, SubMapDocument>
 }
 
 export interface PlayerWindowStatePayload {
@@ -253,6 +304,7 @@ export interface PlayerWindowStatePayload {
   customEntityTypes: CustomEntityType[]
   snapshots: CampaignSnapshot[]
   cameraBookmarks?: CameraBookmark[]
+  subMaps?: Record<string, SubMapDocument>
 }
 
 export type PlayerWindowCommand =
@@ -266,6 +318,7 @@ export type PlayerWindowCommand =
       centerY?: number
     }
   | { type: 'clearSpotlight' }
+  | { type: 'navigateMap'; mapStack: MapStackFrame[] }
 
 export interface ObsidianVaultEntry {
   relativePath: string

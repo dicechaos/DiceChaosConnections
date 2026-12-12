@@ -12,6 +12,7 @@ import {
   GroupPortraitMode,
   GroupShape,
   ItemRarity,
+  MapStackFrame,
   PartyDisposition,
   PerimeterSide,
   PortraitMode,
@@ -23,10 +24,13 @@ import {
   CircleDot,
   ArrowRight,
   ArrowLeftRight,
+  ArrowUpRight,
   Upload,
+  Download,
   Trash2,
   Lock,
   Unlock,
+  Unlink,
   Globe,
   Eye,
   Edit3,
@@ -45,6 +49,7 @@ import {
   Link2,
   FolderKanban,
   FolderMinus,
+  FolderPlus,
   PaintBucket,
   Shrink,
   LayoutGrid,
@@ -56,7 +61,8 @@ import {
   ArrowUp,
   ArrowDown,
   Layers,
-  Maximize2
+  Maximize2,
+  VenetianMask
 } from 'lucide-react'
 import { availableIcons, getIconColor } from '../utils/icons'
 import {
@@ -97,8 +103,16 @@ import { PortShapePreviewGlyph } from './nodes/CustomPerimeterHandles'
 import { compressImageFile } from '../utils/imageCompressor'
 import {
   computeEntityConnectionsAndBacklinks,
+  computeGlobalEntityBacklinks,
   resolveCategoryArchetype
 } from '../utils/wikiLinks'
+import {
+  collectAllMapNodes,
+  findCanonicalMatchForNode,
+  findLinkedOccurrencesInOtherMaps,
+  formatCrossMapDeleteMessage,
+  materializeCampaignGraphs
+} from '../utils/subMapPipeline'
 import { GROUP_TINT_PALETTE, resolveGroupTint } from './nodes/GroupNode'
 import { RichLoreView, WikiLinkTextarea } from './RichLoreView'
 import { ConfirmModal } from './NativeModal'
@@ -133,21 +147,29 @@ const EDGE_TABS: Array<{ id: EdgeInspectorTabId; label: string; Icon: typeof Pal
 interface SidebarProps {
   className?: string
   onNavigateToNode: (nodeId: string) => void
+  onNavigateGlobal?: (target: { nodeId?: string; edgeId?: string; mapPath: MapStackFrame[] }) => void
   onSpotlightNode?: (nodeId: string) => void
   onMysterySpotlightNode?: (nodeId: string) => void
   onSpotlightEdge?: (edgeId: string) => void
   onFilterByTag?: (tag: string) => void
   onRequestDeleteGroupWithContents?: (groupId: string) => void
+  onRequestImportSubMap?: (ownerNodeId: string) => void
+  onRequestExportSubMap?: (ownerNodeId: string) => void
+  onJumpCanonicalNode?: (canonicalNodeId: string) => void
 }
 
 export default function Sidebar({
   className,
   onNavigateToNode,
+  onNavigateGlobal,
   onSpotlightNode,
   onMysterySpotlightNode,
   onSpotlightEdge,
   onFilterByTag,
-  onRequestDeleteGroupWithContents
+  onRequestDeleteGroupWithContents,
+  onRequestImportSubMap,
+  onRequestExportSubMap,
+  onJumpCanonicalNode
 }: SidebarProps) {
   const {
     campaignEdition,
@@ -155,6 +177,17 @@ export default function Sidebar({
     isDarkMode,
     nodes,
     edges,
+    rootNodes,
+    rootEdges,
+    subMaps,
+    activeMapStack,
+    enterSubMap,
+    createBlankSubMap,
+    detachSubMap,
+    updateSubMapMeta,
+    linkNodeToCanonical,
+    unlinkNodeFromCanonical,
+    promoteNodeToOvermap,
     updateNodeData,
     renameEntityLabel,
     updateEdgeData,
@@ -211,6 +244,7 @@ export default function Sidebar({
     title: string
     message: string
     confirmLabel: string
+    secondaryAction?: { label: string; onClick: () => void }
     onConfirm: () => void
   } | null>(null)
 
@@ -235,6 +269,30 @@ export default function Sidebar({
       (singleSelectedNode.type === 'groupRegion' || singleSelectedNode.data?.isGroup)
   )
 
+  const activeMapId =
+    activeMapStack.length > 0 ? activeMapStack[activeMapStack.length - 1].subMapId : null
+
+  const campaignGraphs = useMemo(
+    () =>
+      materializeCampaignGraphs({
+        nodes,
+        edges,
+        rootNodes,
+        rootEdges,
+        subMaps,
+        activeMapStack
+      }),
+    [nodes, edges, rootNodes, rootEdges, subMaps, activeMapStack]
+  )
+
+  const globalNodes = useMemo(
+    () =>
+      Object.keys(campaignGraphs.subMaps).length > 0
+        ? collectAllMapNodes(campaignGraphs, activeMapId, isPlayerEdition)
+        : undefined,
+    [campaignGraphs, activeMapId, isPlayerEdition]
+  )
+
   const linkSummary = useMemo(() => {
     if (!singleSelectedNode) {
       return { total: 0, connectionsCount: 0, backlinksCount: 0 }
@@ -245,12 +303,21 @@ export default function Sidebar({
       edges,
       isPlayerEdition
     )
+    const backlinksCount =
+      Object.keys(campaignGraphs.subMaps).length > 0
+        ? computeGlobalEntityBacklinks(
+            singleSelectedNode,
+            campaignGraphs,
+            activeMapId,
+            isPlayerEdition
+          ).length
+        : res.backlinks.length
     return {
-      total: res.connections.length + res.backlinks.length,
+      total: res.connections.length + backlinksCount,
       connectionsCount: res.connections.length,
-      backlinksCount: res.backlinks.length
+      backlinksCount
     }
-  }, [singleSelectedNode?.id, nodes, edges, isPlayerEdition])
+  }, [singleSelectedNode, nodes, edges, campaignGraphs, activeMapId, isPlayerEdition])
 
   // Reset inline custom-category editor & scroll position when switching selections or tabs
   useEffect(() => {
@@ -500,7 +567,7 @@ export default function Sidebar({
       <>
         <aside
           aria-label={isPlayerEdition ? 'Theory link editor' : 'Connection editor'}
-          className={`h-full w-[352px] shrink-0 dcc-surface-panel shadow-xl border-l z-20 flex flex-col ${className || ''}`}
+          className={`h-full w-[352px] shrink-0 dcc-surface-panel dcc-panel-contain shadow-xl border-l z-20 flex flex-col ${className || ''}`}
         >
           {/* Pinned Header Bar */}
           <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-700/60 flex justify-between items-center dcc-chrome-bar shrink-0">
@@ -1171,6 +1238,8 @@ export default function Sidebar({
                     placeholder="Known history between these entities (use [[Name]] to link)..."
                     value={data.publicNotes || ''}
                     nodes={nodes}
+                    globalNodes={globalNodes}
+                    activeMapId={activeMapId}
                     hideSecrets={isPlayerEdition}
                     onCommitStart={() => useStore.getState().pushHistory(true)}
                     onChange={(val) => updateEdgeData(selectedEdge.id, { publicNotes: val }, false)}
@@ -1186,6 +1255,8 @@ export default function Sidebar({
                     placeholder="Player clues, hypotheses, or questions about this link..."
                     value={data.partyNotes || ''}
                     nodes={nodes}
+                    globalNodes={globalNodes}
+                    activeMapId={activeMapId}
                     hideSecrets={isPlayerEdition}
                     onCommitStart={() => useStore.getState().pushHistory(true)}
                     onChange={(val) => updateEdgeData(selectedEdge.id, { partyNotes: val }, false)}
@@ -1195,13 +1266,15 @@ export default function Sidebar({
                 {!isPlayerEdition && (
                   <div className="flex flex-col gap-1 p-2.5 rounded-lg bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/60">
                     <label className="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
-                      <Lock size={12} aria-hidden="true" /> DM Secret Notes
+                      <VenetianMask size={15} aria-hidden="true" /> DM Secret Notes
                     </label>
                     <WikiLinkTextarea
                       rows={3}
                       placeholder="Hidden motives, blackmail, true allegiance..."
                       value={data.dmNotes || ''}
                       nodes={nodes}
+                      globalNodes={globalNodes}
+                      activeMapId={activeMapId}
                       onCommitStart={() => useStore.getState().pushHistory(true)}
                       onChange={(val) => updateEdgeData(selectedEdge.id, { dmNotes: val }, false)}
                     />
@@ -1256,6 +1329,7 @@ export default function Sidebar({
           title={confirmState?.title || ''}
           message={confirmState?.message || ''}
           confirmLabel={confirmState?.confirmLabel}
+          secondaryAction={confirmState?.secondaryAction}
           onConfirm={() => confirmState?.onConfirm()}
           onCancel={() => setConfirmState(null)}
         />
@@ -1977,11 +2051,50 @@ export default function Sidebar({
         </button>
       </div>
 
+      {/* Local POV Notes (Unique to This Sub-Map on Linked Entities or When Present) */}
+      {(Boolean(data.linkedEntityId) || (activeMapStack.length > 0 && Boolean(data.povNotes?.trim()))) && (
+        <div className="flex flex-col gap-1 p-2.5 rounded-lg bg-violet-50/80 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-800/60">
+          <div className="flex items-center justify-between gap-1.5">
+            <label className="text-xs font-bold text-violet-800 dark:text-violet-300 flex items-center gap-1.5">
+              <Layers size={12} aria-hidden="true" /> POV Notes (This Sub-Map Only)
+            </label>
+            <span className="text-[9px] font-semibold uppercase tracking-wider text-violet-600/80 dark:text-violet-400/90">
+              Local
+            </span>
+          </div>
+          {previewLore ? (
+            <RichLoreView
+              text={data.povNotes || ''}
+              nodes={nodes}
+              globalNodes={globalNodes}
+              activeMapId={activeMapId}
+              onNavigateGlobal={onNavigateGlobal}
+              isPlayerView={isPlayerEdition}
+              onNavigateToNode={onNavigateToNode}
+              emptyText="No sub-map POV notes recorded."
+            />
+          ) : (
+            <WikiLinkTextarea
+              rows={4}
+              placeholder="Character-specific secrets, suspicions, or personal backstory notes (never overwrites Overmap card)..."
+              value={data.povNotes || ''}
+              nodes={nodes}
+              globalNodes={globalNodes}
+              activeMapId={activeMapId}
+              hideSecrets={isPlayerEdition}
+              onCommitStart={() => useStore.getState().pushHistory(true)}
+              onChange={(val) => updateNodeData(node.id, { povNotes: val }, false)}
+            />
+          )}
+        </div>
+      )}
+
       {/* Public Lore */}
       <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between">
           <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
-            <Globe size={12} className="text-blue-500" aria-hidden="true" /> {publicLabel}
+            <Globe size={12} className="text-blue-500" aria-hidden="true" />{' '}
+            {data.linkedEntityId ? `${publicLabel} (Synced)` : publicLabel}
           </label>
           {!isPlayerEdition && publicValue && !previewLore && (
             <button
@@ -2007,6 +2120,9 @@ export default function Sidebar({
             <RichLoreView
               text={publicValue}
               nodes={nodes}
+              globalNodes={globalNodes}
+              activeMapId={activeMapId}
+              onNavigateGlobal={onNavigateGlobal}
               isPlayerView={isPlayerEdition}
               onNavigateToNode={onNavigateToNode}
               emptyText="No summary recorded."
@@ -2018,6 +2134,8 @@ export default function Sidebar({
             placeholder="Known to players! Type [[ to link other entities..."
             value={publicValue}
             nodes={nodes}
+            globalNodes={globalNodes}
+            activeMapId={activeMapId}
             hideSecrets={isPlayerEdition}
             onCommitStart={() => useStore.getState().pushHistory(true)}
             onChange={(val) =>
@@ -2036,6 +2154,9 @@ export default function Sidebar({
           <RichLoreView
             text={data.partyNotes || ''}
             nodes={nodes}
+            globalNodes={globalNodes}
+            activeMapId={activeMapId}
+            onNavigateGlobal={onNavigateGlobal}
             isPlayerView={isPlayerEdition}
             onNavigateToNode={onNavigateToNode}
             emptyText="No party notes recorded."
@@ -2046,6 +2167,8 @@ export default function Sidebar({
             placeholder="Player deductions, suspicions, or [[Entity]] links..."
             value={data.partyNotes || ''}
             nodes={nodes}
+            globalNodes={globalNodes}
+            activeMapId={activeMapId}
             hideSecrets={isPlayerEdition}
             onCommitStart={() => useStore.getState().pushHistory(true)}
             onChange={(val) => updateNodeData(node.id, { partyNotes: val }, false)}
@@ -2057,12 +2180,15 @@ export default function Sidebar({
       {!isPlayerEdition && (
         <div className="flex flex-col gap-1 p-2.5 rounded-lg bg-amber-50/75 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/60">
           <label className="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
-            <Lock size={12} aria-hidden="true" /> DM Secrets (Never Shown in Player View)
+            <VenetianMask size={15} aria-hidden="true" /> DM Secrets (Never Shown in Player View)
           </label>
           {previewLore ? (
             <RichLoreView
               text={dmValue}
               nodes={nodes}
+              globalNodes={globalNodes}
+              activeMapId={activeMapId}
+              onNavigateGlobal={onNavigateGlobal}
               isPlayerView={false}
               onNavigateToNode={onNavigateToNode}
               emptyText="No private DM secrets."
@@ -2073,6 +2199,9 @@ export default function Sidebar({
               placeholder="True motives, plot twists, loot, secret [[Faction]] ties..."
               value={dmValue}
               nodes={nodes}
+              globalNodes={globalNodes}
+              activeMapId={activeMapId}
+              hideSecrets={isPlayerEdition}
               onCommitStart={() => useStore.getState().pushHistory(true)}
               onChange={(val) => updateNodeData(node.id, { dmNotes: val }, false)}
             />
@@ -2081,6 +2210,268 @@ export default function Sidebar({
       )}
     </div>
   )
+
+  const renderLinkedIdentityBanner = () => {
+    if (activeMapStack.length === 0) return null
+    const canonicalMatch = findCanonicalMatchForNode(node, campaignGraphs, activeMapStack)
+
+    if (data.linkedEntityId) {
+      return (
+        <div className="px-4 py-2 border-b border-sky-200/80 dark:border-sky-800/60 bg-sky-50/80 dark:bg-sky-950/35 shrink-0 flex items-center justify-between gap-2 text-[11px]">
+          <span className="flex items-center gap-1.5 font-semibold text-sky-800 dark:text-sky-200 min-w-0">
+            <Link2 size={12} className="text-sky-600 dark:text-sky-400 shrink-0" aria-hidden="true" />
+            <span className="truncate">Synced with Overmap entity</span>
+          </span>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (!data.linkedEntityId) return
+                if (onJumpCanonicalNode) {
+                  onJumpCanonicalNode(data.linkedEntityId)
+                } else {
+                  window.dispatchEvent(
+                    new CustomEvent('dcc:jump-canonical-node', {
+                      detail: { canonicalNodeId: data.linkedEntityId }
+                    })
+                  )
+                }
+              }}
+              className="px-1.5 py-0.5 rounded bg-sky-600 hover:bg-sky-700 text-white font-bold inline-flex items-center gap-0.5 transition-colors cursor-pointer"
+            >
+              <ArrowUpRight size={11} aria-hidden="true" />
+              <span>Overmap</span>
+            </button>
+            {(!isPlayerEdition || data.isPlayerCreated) && (
+              <button
+                type="button"
+                onClick={() => unlinkNodeFromCanonical(node.id)}
+                title="Unlink from Overmap entity (keeps local copy & notes)"
+                className="p-1 rounded text-slate-500 dark:text-slate-400 hover:text-amber-600 dark:hover:text-amber-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                aria-label="Unlink from Overmap entity"
+              >
+                <Unlink size={12} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
+      )
+    }
+
+    if (canonicalMatch && (!isPlayerEdition || data.isPlayerCreated)) {
+      return (
+        <div className="px-4 py-2 border-b border-amber-200/80 dark:border-amber-800/60 bg-amber-50/80 dark:bg-amber-950/30 shrink-0 flex items-center justify-between gap-2 text-[11px]">
+          <span className="text-amber-900 dark:text-amber-200 truncate">
+            Matches <strong>{canonicalMatch.targetNode.data.label}</strong> ({canonicalMatch.targetMapLabel})
+          </span>
+          <button
+            type="button"
+            onClick={() => linkNodeToCanonical(node.id, canonicalMatch.targetNode.id)}
+            className="shrink-0 px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-700 text-white font-bold transition-colors cursor-pointer"
+          >
+            Link as Same Entity
+          </button>
+        </div>
+      )
+    }
+
+    return null
+  }
+
+  const renderNestedMapSection = () => {
+    const canModify = !isPlayerEdition || Boolean(data.isPlayerCreated)
+    const attachedSubMap = data.subMapId ? subMaps[data.subMapId] : undefined
+    const canViewSubMap = Boolean(
+      attachedSubMap && (!isPlayerEdition || attachedSubMap.playerVisible)
+    )
+    const isInsideSubMap = activeMapStack.length > 0
+    const canonicalCandidates = isInsideSubMap && !data.linkedEntityId
+      ? campaignGraphs.rootNodes.filter((n) => !n.data?.linkedEntityId && n.id !== node.id)
+      : []
+
+    return (
+      <div className="flex flex-col gap-2 p-2.5 rounded-lg bg-slate-50/90 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+            <Layers size={13} className="text-sky-500 shrink-0" aria-hidden="true" />
+            <span>Nested Mind Map</span>
+          </span>
+          {canViewSubMap && attachedSubMap && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider inline-flex items-center gap-1 ${
+                attachedSubMap.playerVisible
+                  ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+              }`}
+            >
+              {attachedSubMap.playerVisible ? (
+                <>
+                  <Globe size={9} aria-hidden="true" /> Public
+                </>
+              ) : (
+                <>
+                  <Lock size={9} aria-hidden="true" /> Private
+                </>
+              )}
+            </span>
+          )}
+        </div>
+
+        {canViewSubMap && attachedSubMap ? (
+          <>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+              <strong>{attachedSubMap.title || `${data.label}'s Map`}</strong> —{' '}
+              {attachedSubMap.nodes.length}{' '}
+              {attachedSubMap.nodes.length === 1 ? 'entity' : 'entities'},{' '}
+              {attachedSubMap.edges.length}{' '}
+              {attachedSubMap.edges.length === 1 ? 'connection' : 'connections'}.
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => enterSubMap(node.id)}
+                className="px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <Layers size={11} aria-hidden="true" />
+                <span>Open Map</span>
+              </button>
+              {canModify && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateSubMapMeta(attachedSubMap.id, {
+                      playerVisible: !attachedSubMap.playerVisible
+                    })
+                  }
+                  className="px-2 py-1 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  {attachedSubMap.playerVisible ? (
+                    <>
+                      <Lock size={11} className="text-amber-500" aria-hidden="true" />
+                      <span>Make Private</span>
+                    </>
+                  ) : (
+                    <>
+                      <Globe size={11} className="text-emerald-500" aria-hidden="true" />
+                      <span>Make Public</span>
+                    </>
+                  )}
+                </button>
+              )}
+              {canModify && onRequestImportSubMap && (
+                <button
+                  type="button"
+                  onClick={() => onRequestImportSubMap(node.id)}
+                  className="px-2 py-1 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Upload size={11} aria-hidden="true" />
+                  <span>Import / Merge</span>
+                </button>
+              )}
+              {onRequestExportSubMap && (
+                <button
+                  type="button"
+                  onClick={() => onRequestExportSubMap(node.id)}
+                  className="px-2 py-1 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Download size={11} aria-hidden="true" />
+                  <span>Export .json</span>
+                </button>
+              )}
+              {canModify && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setConfirmState({
+                      title: 'Detach Nested Sub-Map?',
+                      message: `Detach "${attachedSubMap.title || `${data.label}'s Map`}" from "${data.label}"? (You can press Ctrl+Z to undo.)`,
+                      confirmLabel: 'Detach Sub-Map',
+                      onConfirm: () => detachSubMap(node.id)
+                    })
+                  }
+                  className="px-2 py-1 rounded-md bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-900/40 border border-rose-200 dark:border-rose-800/60 text-rose-600 dark:text-rose-400 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Unlink size={11} aria-hidden="true" />
+                  <span>Detach</span>
+                </button>
+              )}
+            </div>
+          </>
+        ) : canModify ? (
+          <>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              Stack a personal POV map, faction web, or interior sub-map inside{' '}
+              <strong>{data.label || 'this item'}</strong> without cluttering the main board.
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  createBlankSubMap(node.id, { playerVisible: false, autoEnter: true })
+                }
+                className="px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <FolderPlus size={11} aria-hidden="true" />
+                <span>Create Blank Map</span>
+              </button>
+              {onRequestImportSubMap && (
+                <button
+                  type="button"
+                  onClick={() => onRequestImportSubMap(node.id)}
+                  className="px-2.5 py-1 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Upload size={11} aria-hidden="true" />
+                  <span>Import .json…</span>
+                </button>
+              )}
+            </div>
+          </>
+        ) : (
+          <p className="text-[11px] italic text-slate-400">No public nested map attached.</p>
+        )}
+
+        {/* Sub-Map Entity Linking & Overmap Promotion Controls */}
+        {isInsideSubMap && canModify && !data.linkedEntityId && (
+          <div className="pt-2 mt-0.5 border-t border-slate-200/80 dark:border-slate-700/70 flex flex-col gap-1.5">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Overmap Relationship
+            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => promoteNodeToOvermap(node.id)}
+                title="Copy this sub-map entity onto the Overmap and link them as the same entity"
+                className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <ArrowUpRight size={11} aria-hidden="true" />
+                <span>Promote to Overmap</span>
+              </button>
+            </div>
+            {canonicalCandidates.length > 0 && (
+              <select
+                aria-label="Link to existing Overmap entity"
+                defaultValue=""
+                onChange={(e) => {
+                  if (e.target.value) {
+                    linkNodeToCanonical(node.id, e.target.value)
+                    e.target.value = ''
+                  }
+                }}
+                className="border border-slate-300 dark:border-slate-700 rounded p-1 text-[11px] bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                <option value="">Or link to existing Overmap entity…</option>
+                {canonicalCandidates.map((cand) => (
+                  <option key={cand.id} value={cand.id}>
+                    {cand.data.label} ({cand.data.entityType})
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
+      </div>
+    )
+  }
 
   const updateDndField = (patch: Partial<DndFields>, discrete = false) => {
     updateNodeData(node.id, { dndFields: { ...f, ...patch } }, discrete)
@@ -2285,7 +2676,7 @@ export default function Sidebar({
       <>
         <aside
           aria-label="Group editor"
-          className={`h-full w-[352px] shrink-0 dcc-surface-panel shadow-xl border-l z-20 flex flex-col ${className || ''}`}
+          className={`h-full w-[352px] shrink-0 dcc-surface-panel dcc-panel-contain shadow-xl border-l z-20 flex flex-col ${className || ''}`}
         >
           {/* Pinned Header Bar */}
           <div className="px-4 py-3 border-b flex justify-between items-center dcc-chrome-bar shrink-0">
@@ -2411,6 +2802,9 @@ export default function Sidebar({
               }}
             />
           </div>
+
+          {/* Linked Overmap Entity / Auto-Match Banner */}
+          {renderLinkedIdentityBanner()}
 
           {/* Single-Row Accessible 4-Tab Bar */}
           <div
@@ -2674,7 +3068,7 @@ export default function Sidebar({
                             htmlFor={`${baseId}-group-danger`}
                             className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1"
                           >
-                            <Lock size={10} aria-hidden="true" /> Danger / Threat Tier (DM Only)
+                            <VenetianMask size={13} aria-hidden="true" /> Danger / Threat Tier (DM Only)
                           </label>
                           <input
                             id={`${baseId}-group-danger`}
@@ -2866,12 +3260,39 @@ export default function Sidebar({
                         if (onRequestDeleteGroupWithContents) {
                           onRequestDeleteGroupWithContents(node.id)
                         } else {
-                          setConfirmState({
-                            title: 'Delete Group & Contents?',
-                            message: `Delete group "${data.label}" along with ${memberNodes.length} member ${memberNodes.length === 1 ? 'entity' : 'entities'}? Use "Ungroup (Keep Entities)" instead if you only want to remove the frame.`,
-                            confirmLabel: 'Delete Group & Contents',
-                            onConfirm: () => deleteGroupWithContents(node.id)
-                          })
+                          const groupAndMembers = [node.id, ...memberNodes.map((m) => m.id)]
+                          const linkedSummary = findLinkedOccurrencesInOtherMaps(
+                            groupAndMembers,
+                            campaignGraphs,
+                            activeMapId,
+                            { onlyPlayerCreated: isPlayerEdition, hideSecrets: isPlayerEdition }
+                          )
+                          if (linkedSummary.otherInstanceCount > 0) {
+                            setConfirmState({
+                              title: 'Delete Group & Contents?',
+                              message: formatCrossMapDeleteMessage({
+                                subjectLabel: `Group "${data.label}" and its contents`,
+                                isPlural: true,
+                                summary: linkedSummary,
+                                isInsideSubMap: activeMapStack.length > 0
+                              }),
+                              confirmLabel: 'Delete From All Maps',
+                              secondaryAction: {
+                                label: 'This Map Only',
+                                onClick: () =>
+                                  deleteGroupWithContents(node.id, { deleteAcrossAllMaps: false })
+                              },
+                              onConfirm: () =>
+                                deleteGroupWithContents(node.id, { deleteAcrossAllMaps: true })
+                            })
+                          } else {
+                            setConfirmState({
+                              title: 'Delete Group & Contents?',
+                              message: `Delete group "${data.label}" along with ${memberNodes.length} member ${memberNodes.length === 1 ? 'entity' : 'entities'}? Use "Ungroup (Keep Entities)" instead if you only want to remove the frame.`,
+                              confirmLabel: 'Delete Group & Contents',
+                              onConfirm: () => deleteGroupWithContents(node.id)
+                            })
+                          }
                         }
                       }}
                       className="w-full py-2 bg-red-50 dark:bg-red-900/25 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/45 rounded-md text-xs font-bold transition-colors border border-red-200 dark:border-red-800/60 cursor-pointer"
@@ -3351,6 +3772,7 @@ export default function Sidebar({
                     </code>{' '}
                     in Lore notes to build automatic backlinks.
                   </p>
+                  {renderNestedMapSection()}
                   {renderCustomPortsSection()}
                   <ConnectionsBacklinksSection
                     nodeId={node.id}
@@ -3359,6 +3781,9 @@ export default function Sidebar({
                     hideSecrets={isPlayerEdition}
                     hideTopBorder
                     defaultOpenEmpty
+                    campaignGraphs={campaignGraphs}
+                    activeMapId={activeMapId}
+                    onNavigateGlobal={onNavigateGlobal}
                     onNavigateToNode={onNavigateToNode}
                     onSelectEdge={(edgeId) => {
                       setNodes(nodes.map((n) => ({ ...n, selected: false })))
@@ -3376,6 +3801,7 @@ export default function Sidebar({
           title={confirmState?.title || ''}
           message={confirmState?.message || ''}
           confirmLabel={confirmState?.confirmLabel}
+          secondaryAction={confirmState?.secondaryAction}
           onConfirm={() => confirmState?.onConfirm()}
           onCancel={() => setConfirmState(null)}
         />
@@ -3516,6 +3942,9 @@ export default function Sidebar({
             }}
           />
         </div>
+
+        {/* Linked Overmap Entity / Auto-Match Banner */}
+        {renderLinkedIdentityBanner()}
 
         {/* Single-Row Accessible 4-Tab Bar (`Details` | `Lore` | `Style` | `Links`) */}
         <div
@@ -4199,14 +4628,37 @@ export default function Sidebar({
 
                 <button
                   type="button"
-                  onClick={() =>
-                    setConfirmState({
-                      title: isPlayerEdition ? 'Delete Theory Pin?' : 'Delete Entity?',
-                      message: `Are you sure you want to delete "${data.label}" and its attached connections?`,
-                      confirmLabel: isPlayerEdition ? 'Delete Theory Pin' : 'Delete Entity',
-                      onConfirm: () => deleteNode(node.id)
-                    })
-                  }
+                  onClick={() => {
+                    const linkedSummary = findLinkedOccurrencesInOtherMaps(
+                      [node.id],
+                      campaignGraphs,
+                      activeMapId,
+                      { onlyPlayerCreated: isPlayerEdition, hideSecrets: isPlayerEdition }
+                    )
+                    if (linkedSummary.otherInstanceCount > 0) {
+                      setConfirmState({
+                        title: isPlayerEdition ? 'Delete Theory Pin?' : 'Delete Entity?',
+                        message: formatCrossMapDeleteMessage({
+                          subjectLabel: `"${data.label}"`,
+                          summary: linkedSummary,
+                          isInsideSubMap: activeMapStack.length > 0
+                        }),
+                        confirmLabel: 'Delete From All Maps',
+                        secondaryAction: {
+                          label: 'This Map Only',
+                          onClick: () => deleteNode(node.id, { deleteAcrossAllMaps: false })
+                        },
+                        onConfirm: () => deleteNode(node.id, { deleteAcrossAllMaps: true })
+                      })
+                    } else {
+                      setConfirmState({
+                        title: isPlayerEdition ? 'Delete Theory Pin?' : 'Delete Entity?',
+                        message: `Are you sure you want to delete "${data.label}" and its attached connections?`,
+                        confirmLabel: isPlayerEdition ? 'Delete Theory Pin' : 'Delete Entity',
+                        onConfirm: () => deleteNode(node.id)
+                      })
+                    }
+                  }}
                   className="w-full py-2 bg-red-50 dark:bg-red-900/25 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/45 rounded-md text-xs font-bold transition-colors border border-red-200 dark:border-red-800/60 cursor-pointer"
                 >
                   {isPlayerEdition ? 'Delete Theory Pin' : 'Delete Entity'}
@@ -4692,6 +5144,7 @@ export default function Sidebar({
                   </code>{' '}
                   in Lore notes to build automatic backlinks.
                 </p>
+                {renderNestedMapSection()}
                 {renderCustomPortsSection()}
                 <ConnectionsBacklinksSection
                   nodeId={node.id}
@@ -4700,6 +5153,9 @@ export default function Sidebar({
                   hideSecrets={isPlayerEdition}
                   hideTopBorder
                   defaultOpenEmpty
+                  campaignGraphs={campaignGraphs}
+                  activeMapId={activeMapId}
+                  onNavigateGlobal={onNavigateGlobal}
                   onNavigateToNode={onNavigateToNode}
                   onSelectEdge={(edgeId) => {
                     setNodes(nodes.map((n) => ({ ...n, selected: false })))
@@ -4717,6 +5173,7 @@ export default function Sidebar({
         title={confirmState?.title || ''}
         message={confirmState?.message || ''}
         confirmLabel={confirmState?.confirmLabel}
+        secondaryAction={confirmState?.secondaryAction}
         onConfirm={() => confirmState?.onConfirm()}
         onCancel={() => setConfirmState(null)}
       />

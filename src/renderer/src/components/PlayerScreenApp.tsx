@@ -1,10 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ReactFlow,
-  Background,
   Controls,
   MiniMap,
-  BackgroundVariant,
   ConnectionMode,
   ReactFlowProvider,
   useReactFlow,
@@ -15,14 +13,18 @@ import { useStore } from '../store/useStore'
 import {
   CanvasTheme,
   FieldDiffEntry,
+  MapStackFrame,
   PlayerWindowCommand,
   PlayerWindowStatePayload
 } from '../types'
 import EntityNode from './nodes/EntityNode'
 import GroupNode, { resolveGroupTint } from './nodes/GroupNode'
 import CustomEdge from './edges/CustomEdge'
+import { SharedEdgeMarkers } from './edges/SharedEdgeMarkers'
+import { FastCanvasGrid } from './FastCanvasGrid'
 import Legend from './Legend'
 import PlayerInspector from './PlayerInspector'
+import MapBreadcrumbBar from './MapBreadcrumbBar'
 import TimelineBar, { SessionTimelineTray } from './TimelineBar'
 import BookmarksBar from './BookmarksBar'
 import CommandPaletteModal, { QuickCommandAction } from './CommandPaletteModal'
@@ -33,9 +35,24 @@ import {
   computeNodeDiffFields,
   computeSnapshotDiff
 } from '../utils/campaignSerializer'
+import {
+  collectAllMapNodes,
+  findGlobalNodeById,
+  hydrateMapNodesWithCanonical,
+  buildCanonicalEntityIndex,
+  materializeCampaignGraphs
+} from '../utils/subMapPipeline'
 import { OTHER_EDGE_FILTER_KEY } from '../utils/edgeFilters'
 import { normalizeHexColor } from '../utils/colorUtils'
 import { computeVisibleGraph, resolveNodeSize } from '../utils/graphPipeline'
+import {
+  CanvasPerfMode,
+  PERF_MODE_STORAGE_KEY,
+  applyPerfModeAttribute,
+  loadSavedPerfMode,
+  sanitizePerfMode,
+  shouldVirtualizeViewport
+} from '../utils/perfMode'
 import {
   Search,
   X,
@@ -52,7 +69,7 @@ import {
   ChevronDown
 } from 'lucide-react'
 
-function EdgeProxyNode({ data }: { data: any }) {
+const EdgeProxyNode = memo(function EdgeProxyNode({ data }: { data: any }) {
   const isVisible = !!data?.selected
   const opacityClass = isVisible ? 'opacity-100' : 'opacity-0'
   return (
@@ -73,7 +90,7 @@ function EdgeProxyNode({ data }: { data: any }) {
       />
     </div>
   )
-}
+})
 
 const nodeTypes = {
   entity: EntityNode,
@@ -100,6 +117,13 @@ function PlayerScreenCanvas() {
     setCanvasTheme,
     nodes,
     edges,
+    rootNodes,
+    rootEdges,
+    subMaps,
+    activeMapStack,
+    enterSubMap,
+    navigateMapStackTo,
+    navigateToMapPath,
     snapshots,
     cameraBookmarks,
     activeSnapshotId,
@@ -123,6 +147,9 @@ function PlayerScreenCanvas() {
   const [searchMatchIndex, setSearchMatchIndex] = useState(0)
   const [showCommandPalette, setShowCommandPalette] = useState(false)
   const [showMiniMap, setShowMiniMap] = useState(false)
+  const [perfMode, setPerfMode] = useState<CanvasPerfMode>(loadSavedPerfMode)
+  const mapWrapperRef = useRef<HTMLDivElement>(null)
+  const moveEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [timelineExpanded, setTimelineExpanded] = useState(false)
   const [previewSelection, setPreviewSelection] = useState<{
@@ -143,6 +170,40 @@ function PlayerScreenCanvas() {
   const hasFittedInitialRef = useRef(false)
   const localThemeOverrideRef = useRef(false)
 
+  // Mirror DM window performance preference live via localStorage
+  useEffect(() => {
+    applyPerfModeAttribute(perfMode)
+  }, [perfMode])
+
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === PERF_MODE_STORAGE_KEY) {
+        setPerfMode(sanitizePerfMode(e.newValue))
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      if (moveEndTimerRef.current) clearTimeout(moveEndTimerRef.current)
+    }
+  }, [])
+
+  const handleViewportMoveStart = useCallback(() => {
+    if (moveEndTimerRef.current) {
+      clearTimeout(moveEndTimerRef.current)
+      moveEndTimerRef.current = null
+    }
+    mapWrapperRef.current?.classList.add('dcc-viewport-moving')
+  }, [])
+
+  const handleViewportMoveEnd = useCallback(() => {
+    if (moveEndTimerRef.current) clearTimeout(moveEndTimerRef.current)
+    moveEndTimerRef.current = setTimeout(() => {
+      moveEndTimerRef.current = null
+      mapWrapperRef.current?.classList.remove('dcc-viewport-moving')
+    }, 120)
+  }, [])
+
   const isSnapshotPreview = activeSnapshotId !== null
 
   // Immediately wipe any starter DM state before first paint/sync
@@ -155,6 +216,10 @@ function PlayerScreenCanvas() {
       campaignTitle: 'Waiting for DM Screen...',
       nodes: [],
       edges: [],
+      rootNodes: [],
+      rootEdges: [],
+      subMaps: {},
+      activeMapStack: [],
       snapshots: [],
       cameraBookmarks: [],
       activeSnapshotId: null,
@@ -263,16 +328,47 @@ function PlayerScreenCanvas() {
             ? prev.activeSnapshotId
             : null
 
+        const nextSubMaps = payload.subMaps || {}
+        const nextRootNodes = payload.nodes || []
+        const nextRootEdges = payload.edges || []
+
+        // Keep player's active sub-map stack if every frame is still public & present; otherwise return to Overmap
+        const validStack: MapStackFrame[] = []
+        let checkParentNodes = nextRootNodes
+        for (const frame of prev.activeMapStack || []) {
+          const owner = checkParentNodes.find((n) => n.id === frame.ownerNodeId)
+          const sm = nextSubMaps[frame.subMapId]
+          if (!owner || !sm || !sm.playerVisible) break
+          validStack.push({ ...frame, ownerLabel: owner.data.label || frame.ownerLabel })
+          checkParentNodes = sm.nodes || []
+        }
+
+        const canonicalIdx = buildCanonicalEntityIndex({
+          rootNodes: nextRootNodes,
+          rootEdges: nextRootEdges,
+          subMaps: nextSubMaps
+        })
+        const activeSub =
+          validStack.length > 0 ? nextSubMaps[validStack[validStack.length - 1].subMapId] : null
+        const activeRawNodes = activeSub
+          ? hydrateMapNodesWithCanonical(activeSub.nodes || [], canonicalIdx)
+          : nextRootNodes
+        const activeRawEdges = activeSub ? activeSub.edges || [] : nextRootEdges
+
         return {
           campaignEdition: 'player',
           isPlayerView: true,
           campaignTitle: payload.campaignTitle || 'Campaign Map',
           canvasTheme: localThemeOverrideRef.current ? prev.canvasTheme : payload.canvasTheme,
-          nodes: (payload.nodes || []).map((n) => ({
+          rootNodes: nextRootNodes,
+          rootEdges: nextRootEdges,
+          subMaps: nextSubMaps,
+          activeMapStack: validStack,
+          nodes: activeRawNodes.map((n) => ({
             ...n,
             selected: selectedNodeIds.has(n.id)
           })),
-          edges: (payload.edges || []).map((e) => ({
+          edges: activeRawEdges.map((e) => ({
             ...e,
             selected: selectedEdgeIds.has(e.id)
           })),
@@ -317,6 +413,12 @@ function PlayerScreenCanvas() {
         setSpotlightTarget(null)
         setMysterySpotlight(null)
         setShowSpotlightCard(false)
+      } else if (cmd.type === 'navigateMap') {
+        useStore.getState().setActiveSnapshot(null)
+        useStore.getState().navigateToMapPath(cmd.mapStack || [])
+        requestAnimationFrame(() => {
+          fitView({ padding: 0.14, maxZoom: 1.15, duration: 350 })
+        })
       }
     })
 
@@ -327,6 +429,29 @@ function PlayerScreenCanvas() {
       offCommand()
     }
   }, [fitView, setCenter, centerOnSpotlight])
+
+  // Listen for canonical Overmap jump clicks from linked card pills
+  useEffect(() => {
+    const onJumpCanonical = (e: Event) => {
+      const canonicalNodeId = (e as CustomEvent<{ canonicalNodeId?: string }>).detail
+        ?.canonicalNodeId
+      if (!canonicalNodeId) return
+      const st = useStore.getState()
+      const graphs = materializeCampaignGraphs(st)
+      const ref = findGlobalNodeById(graphs, canonicalNodeId, true)
+      if (!ref) return
+      st.navigateToMapPath(ref.mapPath, ref.node.id)
+      requestAnimationFrame(() => {
+        const cur = useStore.getState().nodes.find((n) => n.id === ref.node.id)
+        if (cur) {
+          const { w, h } = resolveNodeSize(cur)
+          setCenter(cur.position.x + w / 2, cur.position.y + h / 2, { zoom: 1.15, duration: 420 })
+        }
+      })
+    }
+    window.addEventListener('dcc:jump-canonical-node', onJumpCanonical)
+    return () => window.removeEventListener('dcc:jump-canonical-node', onJumpCanonical)
+  }, [setCenter])
 
   // Keyboard shortcuts on Player Screen (Ctrl+K/Ctrl+F search, M MiniMap, F11 fullscreen, Esc exit)
   useEffect(() => {
@@ -526,7 +651,8 @@ function PlayerScreenCanvas() {
         connectionPresets,
         degrees,
         degreeMode,
-        searchQuery
+        searchQuery,
+        lazyEdgeProxies: true
       }),
     [
       decoratedBaseNodes,
@@ -606,17 +732,43 @@ function PlayerScreenCanvas() {
 
   const bgConfig =
     canvasTheme === 'arcane'
-      ? { variant: BackgroundVariant.Dots, color: '#4f46e5', size: 1.2, gap: 22 }
+      ? { variant: 'dots' as const, color: '#4f46e5', size: 1.2, gap: 22 }
       : canvasTheme === 'parchment'
-        ? { variant: BackgroundVariant.Lines, color: 'rgba(120, 88, 42, 0.14)', size: 1, gap: 32 }
+        ? { variant: 'lines' as const, color: 'rgba(120, 88, 42, 0.14)', size: 1, gap: 32 }
         : canvasTheme === 'corkboard'
-          ? { variant: BackgroundVariant.Dots, color: 'rgba(42, 24, 10, 0.25)', size: 1, gap: 24 }
+          ? { variant: 'dots' as const, color: 'rgba(42, 24, 10, 0.25)', size: 1, gap: 24 }
           : {
-              variant: BackgroundVariant.Dots,
+              variant: 'dots' as const,
               color: isDarkMode ? '#475569' : '#cbd5e1',
               size: 1.2,
               gap: 16
             }
+
+  const miniMapNodeColor = useCallback(
+    (n: any) => {
+      if (n.type === 'edgeProxy') return 'transparent'
+      if (n.type === 'groupRegion' || n.data?.isGroup) {
+        if (!n.data?.hasBackground) return 'transparent'
+        const tint = resolveGroupTint(
+          n.data?.groupColor as any,
+          n.data?.groupCustomColor as string | undefined
+        )
+        return `rgba(${tint.fillRgbLight}, 0.24)`
+      }
+      const customBg = normalizeHexColor(n.data?.bgColor as string | undefined)
+      if (customBg) return customBg
+      const et = n.data?.entityType
+      if (et === 'PC') return '#2563eb'
+      if (et === 'NPC') return '#059669'
+      if (et === 'Location') return '#d97706'
+      if (et === 'Item') return '#7c3aed'
+      if (et === 'Organization') return '#dc2626'
+      if (et === 'Event') return '#475569'
+      const ct = customEntityTypes.find((c) => c.label === et)
+      return ct?.color || '#6366f1'
+    },
+    [customEntityTypes]
+  )
 
   const hasVisibleBookmarks = cameraBookmarks.some((b) => b.playerVisible !== false)
   const hasVisibleTimeline =
@@ -769,13 +921,41 @@ function PlayerScreenCanvas() {
         </div>
       </header>
 
+      {/* Optional Nested Sub-Map Breadcrumb Strip */}
+      <MapBreadcrumbBar
+        campaignTitle={campaignTitle}
+        activeMapStack={activeMapStack}
+        activeSubMap={
+          activeMapStack.length > 0
+            ? subMaps[activeMapStack[activeMapStack.length - 1].subMapId] || null
+            : null
+        }
+        canEdit={false}
+        onNavigateDepth={(depth) => {
+          navigateMapStackTo(depth)
+          requestAnimationFrame(() => {
+            fitView({ padding: 0.14, maxZoom: 1.15, duration: 320 })
+          })
+        }}
+      />
+
       {/* Row 2: Main Canvas + Optional Timeline Tray + Docked Right Player Inspector */}
       <div className="flex-1 min-h-0 flex relative overflow-hidden">
         <div className="flex-1 min-w-0 h-full flex flex-col relative overflow-hidden">
-          <div className={`flex-1 min-h-0 relative canvas-theme-${canvasTheme}`}>
+          <div
+            ref={mapWrapperRef}
+            className={`flex-1 min-h-0 relative canvas-theme-${canvasTheme}`}
+          >
             <ReactFlow
               nodes={renderedNodes}
               edges={finalEdges}
+              onMoveStart={handleViewportMoveStart}
+              onMoveEnd={handleViewportMoveEnd}
+              onlyRenderVisibleElements={shouldVirtualizeViewport(
+                renderedNodes.length,
+                perfMode,
+                false
+              )}
               onNodesChange={(changes) => {
                 if (isSnapshotPreview) {
                   const sel = changes.find((c) => c.type === 'select' && c.selected)
@@ -814,7 +994,8 @@ function PlayerScreenCanvas() {
                 type: 'dndEdge'
               }}
             >
-          <Background
+          <SharedEdgeMarkers edges={finalEdges} />
+          <FastCanvasGrid
             variant={bgConfig.variant}
             gap={bgConfig.gap}
             size={bgConfig.size}
@@ -860,28 +1041,7 @@ function PlayerScreenCanvas() {
               maskStrokeWidth={1.5}
               pannable
               zoomable
-              nodeColor={(n) => {
-                if (n.type === 'edgeProxy') return 'transparent'
-                if (n.type === 'groupRegion' || n.data?.isGroup) {
-                  if (!n.data?.hasBackground) return 'transparent'
-                  const tint = resolveGroupTint(
-                    n.data?.groupColor as any,
-                    n.data?.groupCustomColor as string | undefined
-                  )
-                  return `rgba(${tint.fillRgbLight}, 0.24)`
-                }
-                const customBg = normalizeHexColor(n.data?.bgColor as string | undefined)
-                if (customBg) return customBg
-                const et = n.data?.entityType
-                if (et === 'PC') return '#2563eb'
-                if (et === 'NPC') return '#059669'
-                if (et === 'Location') return '#d97706'
-                if (et === 'Item') return '#7c3aed'
-                if (et === 'Organization') return '#dc2626'
-                if (et === 'Event') return '#475569'
-                const ct = customEntityTypes.find((c) => c.label === et)
-                return ct?.color || '#6366f1'
-              }}
+              nodeColor={miniMapNodeColor}
             />
           )}
         </ReactFlow>
@@ -943,7 +1103,7 @@ function PlayerScreenCanvas() {
         {selectedNode && (
           <div
             style={{ left: showMiniMap ? 258 : 54, bottom: 16 }}
-            className="absolute z-10 dcc-surface-panel backdrop-blur-md shadow-xl rounded-xl px-3 py-2.5 border w-64 flex flex-col gap-2 pointer-events-auto"
+            className="absolute z-10 dcc-surface-panel dcc-panel-contain shadow-xl rounded-xl px-3 py-2.5 border w-64 flex flex-col gap-2 pointer-events-auto"
           >
             <div className="flex justify-between items-center gap-2 border-b border-slate-200/80 dark:border-slate-700/60 pb-1.5">
               <h3 className="font-bold text-[11px] uppercase tracking-wider text-slate-600 dark:text-slate-300 shrink-0">
@@ -1049,31 +1209,89 @@ function PlayerScreenCanvas() {
         </div>
 
         {/* Docked Right-Hand Read-Only Player Inspector */}
-        <PlayerInspector
-          selectedNode={selectedNode}
-          selectedEdge={selectedEdge}
-          allNodes={baseNodes}
-          allEdges={baseEdges}
-          isPlayerView={true}
-          isSnapshotPreview={isSnapshotPreview}
-          diffEntries={selectedDiffEntries}
-          diffCompareLabel={diffCompareTarget.label}
-          onFilterByTag={(tag) => applyPinnedFilter(`#${tag}`)}
-          onSelectEdge={navigateToEdge}
-          onNavigateToNode={navigateToNode}
-          onClose={() => {
-            if (isSnapshotPreview) {
-              setPreviewSelection(null)
-            } else {
-              if (selectedNode) {
-                onNodesChange([{ id: selectedNode.id, type: 'select', selected: false }])
+        {(() => {
+          const activeMapId =
+            activeMapStack.length > 0 ? activeMapStack[activeMapStack.length - 1].subMapId : null
+          const playerGraphs = materializeCampaignGraphs({
+            nodes,
+            edges,
+            rootNodes,
+            rootEdges,
+            subMaps,
+            activeMapStack
+          })
+          const playerGlobalNodes =
+            Object.keys(playerGraphs.subMaps).length > 0
+              ? collectAllMapNodes(playerGraphs, activeMapId, true)
+              : undefined
+          const handlePlayerNavigateGlobal = (target: {
+            nodeId?: string
+            edgeId?: string
+            mapPath: MapStackFrame[]
+          }) => {
+            navigateToMapPath(target.mapPath, target.nodeId)
+            requestAnimationFrame(() => {
+              if (target.nodeId) {
+                const st = useStore.getState()
+                const found = st.nodes.find((n) => n.id === target.nodeId)
+                if (found) {
+                  const { w, h } = resolveNodeSize(found)
+                  setCenter(found.position.x + w / 2, found.position.y + h / 2, {
+                    zoom: 1.15,
+                    duration: 420
+                  })
+                }
+              } else {
+                fitView({ padding: 0.14, maxZoom: 1.15, duration: 350 })
               }
-              if (selectedEdge) {
-                onEdgesChange([{ id: selectedEdge.id, type: 'select', selected: false }])
-              }
-            }
-          }}
-        />
+            })
+          }
+          return (
+            <PlayerInspector
+              selectedNode={selectedNode}
+              selectedEdge={selectedEdge}
+              allNodes={baseNodes}
+              allEdges={baseEdges}
+              isPlayerView={true}
+              isSnapshotPreview={isSnapshotPreview}
+              diffEntries={selectedDiffEntries}
+              diffCompareLabel={diffCompareTarget.label}
+              globalNodes={playerGlobalNodes}
+              activeMapId={activeMapId}
+              campaignGraphs={playerGraphs}
+              subMaps={subMaps}
+              onOpenSubMap={(ownerId) => {
+                if (enterSubMap(ownerId)) {
+                  requestAnimationFrame(() => {
+                    fitView({ padding: 0.14, maxZoom: 1.15, duration: 320 })
+                  })
+                }
+              }}
+              onNavigateGlobal={handlePlayerNavigateGlobal}
+              onJumpCanonicalNode={(canonicalId) => {
+                const ref = findGlobalNodeById(playerGraphs, canonicalId, true)
+                if (ref) {
+                  handlePlayerNavigateGlobal({ nodeId: ref.node.id, mapPath: ref.mapPath })
+                }
+              }}
+              onFilterByTag={(tag) => applyPinnedFilter(`#${tag}`)}
+              onSelectEdge={navigateToEdge}
+              onNavigateToNode={navigateToNode}
+              onClose={() => {
+                if (isSnapshotPreview) {
+                  setPreviewSelection(null)
+                } else {
+                  if (selectedNode) {
+                    onNodesChange([{ id: selectedNode.id, type: 'select', selected: false }])
+                  }
+                  if (selectedEdge) {
+                    onEdgesChange([{ id: selectedEdge.id, type: 'select', selected: false }])
+                  }
+                }
+              }}
+            />
+          )
+        })()}
       </div>
 
       {/* Row 3: Dedicated Full-Width 36px Bottom Player Bar */}
@@ -1104,6 +1322,35 @@ function PlayerScreenCanvas() {
         onPinCanvasQuery={applyPinnedFilter}
         onSelectNode={navigateToNode}
         onSelectEdge={navigateToEdge}
+        globalNodes={
+          Object.keys(subMaps).length > 0
+            ? collectAllMapNodes(
+                materializeCampaignGraphs({
+                  nodes,
+                  edges,
+                  rootNodes,
+                  rootEdges,
+                  subMaps,
+                  activeMapStack
+                }),
+                activeMapStack.length > 0 ? activeMapStack[activeMapStack.length - 1].subMapId : null,
+                true
+              )
+            : undefined
+        }
+        activeMapId={
+          activeMapStack.length > 0 ? activeMapStack[activeMapStack.length - 1].subMapId : null
+        }
+        onSelectGlobalNode={({ nodeId, mapPath }) => {
+          navigateToMapPath(mapPath, nodeId)
+          requestAnimationFrame(() => {
+            const cur = useStore.getState().nodes.find((n) => n.id === nodeId)
+            if (cur) {
+              const { w, h } = resolveNodeSize(cur)
+              setCenter(cur.position.x + w / 2, cur.position.y + h / 2, { zoom: 1.15, duration: 420 })
+            }
+          })
+        }}
         onJumpBookmark={(bm) =>
           setCenter(bm.centerX, bm.centerY, { zoom: bm.zoom, duration: 480 })
         }

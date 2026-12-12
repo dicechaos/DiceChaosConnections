@@ -38,6 +38,11 @@ import {
   Maximize2
 } from 'lucide-react'
 import { ENTITY_BG_SWATCHES, normalizeHexColor } from '../utils/colorUtils'
+import {
+  findLinkedOccurrencesInOtherMaps,
+  formatCrossMapDeleteMessage,
+  materializeCampaignGraphs
+} from '../utils/subMapPipeline'
 
 interface MultiSelectPanelProps {
   selectedNodes: DndNode[]
@@ -58,6 +63,11 @@ export default function MultiSelectPanel({
   const {
     campaignEdition,
     nodes,
+    edges,
+    rootNodes,
+    rootEdges,
+    subMaps,
+    activeMapStack,
     setNodes,
     customEntityTypes,
     batchUpdateNodes,
@@ -202,7 +212,7 @@ export default function MultiSelectPanel({
 
   return (
     <aside
-      className={`dcc-scroll-y dcc-scroll-shadow h-full w-[352px] shrink-0 dcc-surface-panel border-l p-4 flex flex-col gap-4 shadow-xl z-20 overflow-y-auto overscroll-contain ${className}`}
+      className={`dcc-scroll-y dcc-scroll-shadow dcc-panel-contain h-full w-[352px] shrink-0 dcc-surface-panel border-l p-4 flex flex-col gap-4 shadow-xl z-20 overflow-y-auto overscroll-contain ${className}`}
     >
       <div className="flex justify-between items-center border-b border-slate-200 dark:border-slate-700 pb-2.5">
         <div className="flex items-center gap-2 min-w-0">
@@ -917,15 +927,61 @@ export default function MultiSelectPanel({
         </button>
       </div>
 
-      <ConfirmModal
-        open={confirmDeleteOpen}
-        onCancel={() => setConfirmDeleteOpen(false)}
-        onConfirm={() => batchDeleteNodes(selectedIds)}
-        title={`Delete ${selectedNodes.length} Entities?`}
-        message={`Remove all ${selectedNodes.length} selected entities and their connected lines? You can Undo with Ctrl+Z.`}
-        confirmLabel={`Delete ${selectedNodes.length} Entities`}
-        destructive
-      />
+      {(() => {
+        const activeMapId =
+          activeMapStack.length > 0 ? activeMapStack[activeMapStack.length - 1].subMapId : null
+        const linkedSummary = confirmDeleteOpen
+          ? findLinkedOccurrencesInOtherMaps(
+              selectedIds,
+              materializeCampaignGraphs({
+                nodes,
+                edges,
+                rootNodes,
+                rootEdges,
+                subMaps,
+                activeMapStack
+              }),
+              activeMapId,
+              { onlyPlayerCreated: isPlayerEdition, hideSecrets: isPlayerEdition }
+            )
+          : { otherInstanceCount: 0, otherMapLabels: [], includesOvermap: false }
+        const hasOtherMapLinks = linkedSummary.otherInstanceCount > 0
+        return (
+          <ConfirmModal
+            open={confirmDeleteOpen}
+            onCancel={() => setConfirmDeleteOpen(false)}
+            onConfirm={() =>
+              batchDeleteNodes(selectedIds, { deleteAcrossAllMaps: hasOtherMapLinks })
+            }
+            secondaryAction={
+              hasOtherMapLinks
+                ? {
+                    label: 'This Map Only',
+                    onClick: () =>
+                      batchDeleteNodes(selectedIds, { deleteAcrossAllMaps: false })
+                  }
+                : undefined
+            }
+            title={`Delete ${selectedNodes.length} Entities?`}
+            message={
+              hasOtherMapLinks
+                ? formatCrossMapDeleteMessage({
+                    subjectLabel: `Some of these ${selectedNodes.length} entities`,
+                    isPlural: true,
+                    summary: linkedSummary,
+                    isInsideSubMap: activeMapStack.length > 0
+                  })
+                : `Remove all ${selectedNodes.length} selected entities and their connected lines? You can Undo with Ctrl+Z.`
+            }
+            confirmLabel={
+              hasOtherMapLinks
+                ? 'Delete From All Maps'
+                : `Delete ${selectedNodes.length} Entities`
+            }
+            destructive
+          />
+        )
+      })()}
     </aside>
   )
 }

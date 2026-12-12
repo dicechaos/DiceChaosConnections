@@ -72,7 +72,13 @@ import {
   BringToFront,
   SendToBack,
   ArrowUp,
-  ArrowDown
+  ArrowDown,
+  Layers,
+  Upload,
+  Download,
+  Unlink,
+  ArrowUpRight,
+  FolderPlus
 } from 'lucide-react'
 
 export type ContextMenuState =
@@ -145,6 +151,9 @@ interface ContextMenuProps {
   onFocusDegrees?: (nodeId: string, degrees: number | '') => void
   activeFocusDegrees?: number | ''
   onFitView: () => void
+  onRequestImportSubMap?: (ownerNodeId: string) => void
+  onRequestExportSubMap?: (ownerNodeId: string) => void
+  onJumpCanonicalNode?: (canonicalNodeId: string) => void
 }
 
 const QUICK_ENTITY_TYPES = [
@@ -173,7 +182,10 @@ export default function ContextMenu({
   onSpotlightEdge,
   onFocusDegrees,
   activeFocusDegrees = '',
-  onFitView
+  onFitView,
+  onRequestImportSubMap,
+  onRequestExportSubMap,
+  onJumpCanonicalNode
 }: ContextMenuProps) {
   const anchorRef = useRef<HTMLDivElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
@@ -187,6 +199,13 @@ export default function ContextMenu({
     isDarkMode,
     nodes,
     edges,
+    subMaps,
+    activeMapStack,
+    enterSubMap,
+    createBlankSubMap,
+    detachSubMap,
+    unlinkNodeFromCanonical,
+    promoteNodeToOvermap,
     clipboard,
     customEntityTypes,
     connectionPresets,
@@ -475,6 +494,152 @@ export default function ContextMenu({
   const existingGroups = nodes.filter((n) => n.type === 'groupRegion' || n.data?.isGroup)
   let menuLabel = 'Canvas Actions'
   let widthClass = 'w-56'
+  const renderNestedMapMenuItems = (targetNode: typeof nodes[number], canModify: boolean) => {
+    const attachedSubMap = targetNode.data.subMapId ? subMaps[targetNode.data.subMapId] : undefined
+    const hideSecretsLocal = isPlayerEdition
+    const canSeeSubMap = Boolean(
+      attachedSubMap && (!hideSecretsLocal || attachedSubMap.playerVisible)
+    )
+    const isInsideSubMap = activeMapStack.length > 0
+    const isLinked = Boolean(targetNode.data.linkedEntityId)
+
+    if (!canSeeSubMap && !canModify && !isLinked) return null
+
+    return (
+      <>
+        <hr className="my-1 border-slate-200 dark:border-slate-700" />
+        <div className="px-3 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          Nested Map
+        </div>
+        {canSeeSubMap && attachedSubMap && (
+          <button
+            type="button"
+            onClick={() => {
+              enterSubMap(targetNode.id)
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2 font-bold text-sky-600 dark:text-sky-400">
+              <Layers size={13} /> Open Nested Map ({attachedSubMap.nodes.length})
+            </span>
+          </button>
+        )}
+        {!canSeeSubMap && canModify && (
+          <button
+            type="button"
+            onClick={() => {
+              createBlankSubMap(targetNode.id, { playerVisible: false, autoEnter: true })
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <FolderPlus size={13} className="text-sky-500" /> Create Blank Sub-Map
+            </span>
+          </button>
+        )}
+        {canModify && onRequestImportSubMap && (
+          <button
+            type="button"
+            onClick={() => {
+              onRequestImportSubMap(targetNode.id)
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <Upload size={13} className="text-indigo-500" />
+              {canSeeSubMap ? 'Import / Update Sub-Map (.json)…' : 'Attach / Import Sub-Map (.json)…'}
+            </span>
+          </button>
+        )}
+        {canSeeSubMap && onRequestExportSubMap && (
+          <button
+            type="button"
+            onClick={() => {
+              onRequestExportSubMap(targetNode.id)
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <Download size={13} className="text-emerald-500" /> Export Sub-Map (.json)…
+            </span>
+          </button>
+        )}
+        {canSeeSubMap && canModify && (
+          <button
+            type="button"
+            onClick={() => {
+              detachSubMap(targetNode.id)
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2 text-rose-600 dark:text-rose-400">
+              <Unlink size={13} /> Detach Sub-Map
+            </span>
+          </button>
+        )}
+        {isInsideSubMap && isLinked && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                if (targetNode.data.linkedEntityId) {
+                  if (onJumpCanonicalNode) {
+                    onJumpCanonicalNode(targetNode.data.linkedEntityId)
+                  } else {
+                    window.dispatchEvent(
+                      new CustomEvent('dcc:jump-canonical-node', {
+                        detail: { canonicalNodeId: targetNode.data.linkedEntityId }
+                      })
+                    )
+                  }
+                }
+                onClose()
+              }}
+              className={itemClass}
+            >
+              <span className="flex items-center gap-2 font-semibold text-sky-600 dark:text-sky-400">
+                <ArrowUpRight size={13} /> Jump to Overmap Entity
+              </span>
+            </button>
+            {canModify && (
+              <button
+                type="button"
+                onClick={() => {
+                  unlinkNodeFromCanonical(targetNode.id)
+                  onClose()
+                }}
+                className={itemClass}
+              >
+                <span className="flex items-center gap-2">
+                  <Unlink size={13} className="text-amber-500" /> Unlink from Overmap
+                </span>
+              </button>
+            )}
+          </>
+        )}
+        {isInsideSubMap && !isLinked && canModify && (
+          <button
+            type="button"
+            onClick={() => {
+              promoteNodeToOvermap(targetNode.id)
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2 font-semibold text-emerald-600 dark:text-emerald-400">
+              <ArrowUpRight size={13} /> Promote to Overmap
+            </span>
+          </button>
+        )}
+      </>
+    )
+  }
+
   let bodyContent: React.ReactNode = null
 
   if (menu?.mode === 'custom-port') {
@@ -1555,6 +1720,8 @@ export default function ContextMenu({
             </span>
           </button>
 
+          {renderNestedMapMenuItems(groupNode, canModifyGroup)}
+
           {canModifyGroup && (
             <>
               <hr className="my-1 border-slate-200 dark:border-slate-700" />
@@ -1607,6 +1774,7 @@ export default function ContextMenu({
           <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate border-b border-slate-100 dark:border-slate-700/70 mb-1">
             {targetNode.data.label}
           </div>
+          {renderNestedMapMenuItems(targetNode, canDeleteNode)}
           {canDeleteNode && (
             <div className="px-3 py-1.5 flex items-center justify-between gap-1 border-b border-slate-100 dark:border-slate-700/70 mb-0.5">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">

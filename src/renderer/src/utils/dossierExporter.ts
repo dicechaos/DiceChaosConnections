@@ -6,13 +6,19 @@ import {
   DndEdge,
   DndNode,
   DossierScope,
-  ObsidianVaultEntry
+  ObsidianVaultEntry,
+  SubMapDocument
 } from '../types'
-import { cleanEdgeForPersistence, cleanNodeForPersistence } from './campaignSerializer'
+import {
+  cleanEdgeForPersistence,
+  cleanNodeForPersistence,
+  cleanSubMapsRegistry
+} from './campaignSerializer'
 import { sanitizeCampaignForPlayers } from './playerSanitizer'
+import { AccessibleMapEntry, collectAccessibleMaps } from './subMapPipeline'
 import {
   BacklinkItem,
-  computeEntityConnectionsAndBacklinks,
+  computeGlobalEntityBacklinks,
   parseWikiToken,
   resolveWikiTargetNode
 } from './wikiLinks'
@@ -25,6 +31,7 @@ export interface DossierSourceInput {
   connectionPresets: ConnectionPreset[]
   customEntityTypes: CustomEntityType[]
   snapshots: CampaignSnapshot[]
+  subMaps?: Record<string, SubMapDocument>
 }
 
 interface ResolvedRelation {
@@ -45,6 +52,8 @@ interface PreparedDossier {
   scope: DossierScope
   exportedDate: string
   allNodes: DndNode[]
+  allGlobalNodes: DndNode[]
+  accessibleSubMaps: AccessibleMapEntry[]
   groups: Array<{
     typeKey: string
     groupTitle: string
@@ -174,8 +183,28 @@ function prepareDossierModel(rawInput: DossierSourceInput, scope: DossierScope):
           edges: rawInput.edges.map(cleanEdgeForPersistence),
           connectionPresets: rawInput.connectionPresets,
           customEntityTypes: rawInput.customEntityTypes,
-          snapshots: rawInput.snapshots
+          snapshots: rawInput.snapshots,
+          subMaps: cleanSubMapsRegistry(rawInput.subMaps)
         }
+
+  const sourceSubMaps = source.subMaps || {}
+  const graphs = {
+    rootNodes: source.nodes,
+    rootEdges: source.edges,
+    subMaps: sourceSubMaps
+  }
+  const accessibleMaps = collectAccessibleMaps(graphs, scope === 'player')
+  const accessibleSubMaps = accessibleMaps.filter((m) => m.mapId !== null)
+  const seenGlobalIds = new Set<string>()
+  const allGlobalNodes: DndNode[] = []
+  for (const m of accessibleMaps) {
+    for (const n of m.nodes) {
+      if (!seenGlobalIds.has(n.id)) {
+        seenGlobalIds.add(n.id)
+        allGlobalNodes.push(n)
+      }
+    }
+  }
 
   const nodeById = new Map<string, DndNode>(source.nodes.map((n) => [n.id, n]))
   const edgeById = new Map<string, DndEdge>(source.edges.map((e) => [e.id, e]))
@@ -316,12 +345,7 @@ function prepareDossierModel(rawInput: DossierSourceInput, scope: DossierScope):
 
   const backlinksByNodeId = new Map<string, BacklinkItem[]>()
   for (const n of source.nodes) {
-    const { backlinks } = computeEntityConnectionsAndBacklinks(
-      n.id,
-      source.nodes,
-      source.edges,
-      scope === 'player'
-    )
+    const backlinks = computeGlobalEntityBacklinks(n, graphs, null, scope === 'player')
     backlinksByNodeId.set(n.id, backlinks)
   }
 
@@ -334,6 +358,8 @@ function prepareDossierModel(rawInput: DossierSourceInput, scope: DossierScope):
       day: 'numeric'
     }),
     allNodes: source.nodes,
+    allGlobalNodes,
+    accessibleSubMaps,
     groups,
     relationsByNodeId,
     backlinksByNodeId,
@@ -398,7 +424,7 @@ function collectEntityMetaPairs(node: DndNode, scope: DossierScope): Array<{ lab
 export function generateMarkdownDossier(rawInput: DossierSourceInput, scope: DossierScope): string {
   const model = prepareDossierModel(rawInput, scope)
   const allVisibleNames = new Set(
-    model.groups.flatMap((g) => g.nodes.map((n) => (n.data.label || '').trim().toLowerCase()))
+    model.allGlobalNodes.map((n) => (n.data.label || '').trim().toLowerCase()).filter(Boolean)
   )
 
   const lines: string[] = []
@@ -409,10 +435,13 @@ export function generateMarkdownDossier(rawInput: DossierSourceInput, scope: Dos
   lines.push(`*${editionBadge} • Exported ${model.exportedDate}*`)
   lines.push('')
 
-  if (model.groups.length > 0) {
+  if (model.groups.length > 0 || model.accessibleSubMaps.length > 0) {
     lines.push('## Contents')
     for (const grp of model.groups) {
       lines.push(`- **${grp.groupTitle}** (${grp.nodes.length})`)
+    }
+    if (model.accessibleSubMaps.length > 0) {
+      lines.push(`- **Nested Entity Maps** (${model.accessibleSubMaps.length})`)
     }
     if (model.snapshots.length > 0) {
       lines.push(`- **Session Timeline & Recaps** (${model.snapshots.length})`)
@@ -442,7 +471,7 @@ export function generateMarkdownDossier(rawInput: DossierSourceInput, scope: Dos
 
       const pub = scrubMissingWikiLinksMarkdown(
         (d.publicNotes ?? d.description ?? '').trim(),
-        model.allNodes,
+        model.allGlobalNodes,
         scope
       )
       if (pub) {
@@ -450,7 +479,7 @@ export function generateMarkdownDossier(rawInput: DossierSourceInput, scope: Dos
         lines.push('')
       }
 
-      const party = scrubMissingWikiLinksMarkdown((d.partyNotes || '').trim(), model.allNodes, scope)
+      const party = scrubMissingWikiLinksMarkdown((d.partyNotes || '').trim(), model.allGlobalNodes, scope)
       if (party) {
         lines.push('> **Party Notes & Theories:**')
         party.split('\n').forEach((l) => lines.push(`> ${l}`))
@@ -496,10 +525,10 @@ export function generateMarkdownDossier(rawInput: DossierSourceInput, scope: Dos
           const rf = relFlags.length > 0 ? ` *(${relFlags.join(', ')})*` : ''
           lines.push(`- **${r.label}** ${r.arrowSymbol} ${targetWiki}${rf}`)
           if (r.publicNotes.trim()) {
-            lines.push(`  - *Lore:* ${scrubMissingWikiLinksMarkdown(r.publicNotes.trim(), model.allNodes, scope)}`)
+            lines.push(`  - *Lore:* ${scrubMissingWikiLinksMarkdown(r.publicNotes.trim(), model.allGlobalNodes, scope)}`)
           }
           if (r.partyNotes.trim()) {
-            lines.push(`  - *Party Note:* ${scrubMissingWikiLinksMarkdown(r.partyNotes.trim(), model.allNodes, scope)}`)
+            lines.push(`  - *Party Note:* ${scrubMissingWikiLinksMarkdown(r.partyNotes.trim(), model.allGlobalNodes, scope)}`)
           }
           if (scope === 'dm' && r.dmNotes.trim()) {
             lines.push(`  - *DM Secret:* ${r.dmNotes.trim()}`)
@@ -512,8 +541,111 @@ export function generateMarkdownDossier(rawInput: DossierSourceInput, scope: Dos
       if (backlinks.length > 0) {
         lines.push('**Referenced In:**')
         for (const b of backlinks) {
-          const scopeFlag = b.noteScope === 'DM Secret' ? ' *(DM Secret)*' : b.noteScope === 'Party Note' ? ' *(Party Note)*' : ''
-          lines.push(`- **${b.title}**${scopeFlag} — *${b.snippet}*`)
+          const scopeFlag =
+            b.noteScope === 'DM Secret'
+              ? ' *(DM Secret)*'
+              : b.noteScope === 'Party Note'
+                ? ' *(Party Note)*'
+                : b.noteScope === 'POV Note'
+                  ? ' *(POV Note)*'
+                  : ''
+          const mapFlag = b.mapLabel ? ` *(in ${b.mapLabel})*` : ''
+          lines.push(`- **${b.title}**${scopeFlag}${mapFlag} — *${b.snippet}*`)
+        }
+        lines.push('')
+      }
+    }
+  }
+
+  if (model.accessibleSubMaps.length > 0) {
+    lines.push('---')
+    lines.push('## Nested Entity Maps')
+    lines.push('')
+    for (const sm of model.accessibleSubMaps) {
+      const visFlag = scope === 'dm' && !sm.playerVisible ? ' *(DM Private Sub-Map)*' : ''
+      const pathStr = ['Overmap', ...sm.mapPath.map((f) => f.ownerLabel)].join(' › ')
+      lines.push(`### ${sm.mapLabel}${visFlag}`)
+      lines.push(`*Path: ${pathStr} • ${sm.nodes.length} entities, ${sm.edges.length} connections*`)
+      lines.push('')
+
+      const smNodeById = new Map(sm.nodes.map((n) => [n.id, n]))
+      const sortedSmNodes = [...sm.nodes].sort((a, b) =>
+        (a.data.label || '').localeCompare(b.data.label || '')
+      )
+      for (const sn of sortedSmNodes) {
+        const sd = sn.data
+        const snFlags: string[] = []
+        if (sd.linkedEntityId) snFlags.push('Linked to Overmap')
+        if (sd.isPlayerCreated) snFlags.push('Party Theory')
+        if (scope === 'dm' && sd.isHidden) snFlags.push('DM Hidden')
+        const snSuffix = snFlags.length > 0 ? ` *(${snFlags.join(' • ')})*` : ''
+        lines.push(`#### ${sd.label || 'Unnamed Entity'}${snSuffix}`)
+
+        if (sd.linkedEntityId) {
+          lines.push(`*Linked canonical entity — see Overmap entry [[${sd.label || 'Unnamed Entity'}]] for shared lore.*`)
+          lines.push('')
+        } else {
+          const meta = collectEntityMetaPairs(sn, scope)
+          if (meta.length > 0) {
+            lines.push(meta.map((m) => `**${m.label}:** ${m.value}`).join(' | '))
+            lines.push('')
+          }
+          const snPub = scrubMissingWikiLinksMarkdown(
+            (sd.publicNotes ?? sd.description ?? '').trim(),
+            model.allGlobalNodes,
+            scope
+          )
+          if (snPub) {
+            lines.push(snPub)
+            lines.push('')
+          }
+          const snParty = scrubMissingWikiLinksMarkdown((sd.partyNotes || '').trim(), model.allGlobalNodes, scope)
+          if (snParty) {
+            lines.push('> **Party Notes & Theories:**')
+            snParty.split('\n').forEach((l) => lines.push(`> ${l}`))
+            lines.push('')
+          }
+          if (scope === 'dm' && (sd.dmNotes?.trim() || sd.dndFields?.voiceCue?.trim())) {
+            lines.push('> [!WARNING] DM Secrets')
+            if (sd.dndFields?.voiceCue?.trim()) {
+              lines.push(`> **Voice / Mannerism:** ${sd.dndFields.voiceCue.trim()}`)
+            }
+            if (sd.dmNotes?.trim()) {
+              sd.dmNotes
+                .trim()
+                .split('\n')
+                .forEach((l) => lines.push(`> ${l}`))
+            }
+            lines.push('')
+          }
+        }
+
+        const pov = scrubMissingWikiLinksMarkdown((sd.povNotes || '').trim(), model.allGlobalNodes, scope)
+        if (pov) {
+          lines.push(`> **POV Notes (${sm.mapLabel}):**`)
+          pov.split('\n').forEach((l) => lines.push(`> ${l}`))
+          lines.push('')
+        }
+      }
+
+      if (sm.edges.length > 0) {
+        lines.push(`**Connections in ${sm.mapLabel}:**`)
+        for (const se of sm.edges) {
+          const sLabel = smNodeById.get(se.source)?.data.label || 'Entity'
+          const tLabel = smNodeById.get(se.target)?.data.label || 'Entity'
+          const dir = se.data?.direction || 'none'
+          const arrow = dir === 'forward' ? '→' : dir === 'reverse' ? '←' : dir === 'bidirectional' ? '↔' : '—'
+          const lbl = se.data?.label?.trim() || se.data?.preset || 'Connected to'
+          lines.push(`- [[${sLabel}]] **${lbl}** ${arrow} [[${tLabel}]]`)
+          if (se.data?.publicNotes?.trim()) {
+            lines.push(`  - *Lore:* ${scrubMissingWikiLinksMarkdown(se.data.publicNotes.trim(), model.allGlobalNodes, scope)}`)
+          }
+          if (se.data?.partyNotes?.trim()) {
+            lines.push(`  - *Party Note:* ${scrubMissingWikiLinksMarkdown(se.data.partyNotes.trim(), model.allGlobalNodes, scope)}`)
+          }
+          if (scope === 'dm' && se.data?.dmNotes?.trim()) {
+            lines.push(`  - *DM Secret:* ${se.data.dmNotes.trim()}`)
+          }
         }
         lines.push('')
       }
@@ -531,7 +663,7 @@ export function generateMarkdownDossier(rawInput: DossierSourceInput, scope: Dos
       const visFlag = scope === 'dm' && snap.playerVisible === false ? ' *(DM Only)*' : ''
       lines.push(`### ${heading}${visFlag}`)
       if (snap.summary?.trim()) {
-        lines.push(scrubMissingWikiLinksMarkdown(snap.summary.trim(), model.allNodes, scope))
+        lines.push(scrubMissingWikiLinksMarkdown(snap.summary.trim(), model.allGlobalNodes, scope))
       } else {
         lines.push('*No session summary recorded.*')
       }
@@ -562,6 +694,28 @@ export function generateObsidianVaultEntries(
     for (const node of grp.nodes) {
       const stem = sanitizeObsidianFileStem(node.data.label || 'Unnamed Entity', usedStems)
       stemByNodeId.set(node.id, stem)
+    }
+  }
+
+  // Register stems for sub-map entities (sub-map-only get their own note; linked reuse canonical Overmap stem)
+  const subMapFolderById = new Map<string, string>()
+  const subMapMocStemById = new Map<string, string>()
+  for (const sm of model.accessibleSubMaps) {
+    const safeSegments = sm.mapPath.map(
+      (f) => f.ownerLabel.replace(/[<>:"/\\|?*\x00-\x1F]+/g, '-').trim() || 'Sub-Map'
+    )
+    const folderPath = `Sub-Maps/${safeSegments.join('/')}`
+    subMapFolderById.set(sm.mapId!, folderPath)
+    const mocStem = sanitizeObsidianFileStem(`${sm.mapLabel} Map`, usedStems)
+    subMapMocStemById.set(sm.mapId!, mocStem)
+
+    for (const node of sm.nodes) {
+      if (node.data.linkedEntityId && stemByNodeId.has(node.data.linkedEntityId)) {
+        stemByNodeId.set(node.id, stemByNodeId.get(node.data.linkedEntityId)!)
+      } else if (!stemByNodeId.has(node.id)) {
+        const stem = sanitizeObsidianFileStem(node.data.label || 'Unnamed Entity', usedStems)
+        stemByNodeId.set(node.id, stem)
+      }
     }
   }
 
@@ -650,7 +804,7 @@ export function generateObsidianVaultEntries(
 
       const pub = scrubMissingWikiLinksMarkdown(
         (d.publicNotes ?? d.description ?? '').trim(),
-        model.allNodes,
+        model.allGlobalNodes,
         scope,
         stemByNodeId
       )
@@ -659,7 +813,7 @@ export function generateObsidianVaultEntries(
 
       const party = scrubMissingWikiLinksMarkdown(
         (d.partyNotes || '').trim(),
-        model.allNodes,
+        model.allGlobalNodes,
         scope,
         stemByNodeId
       )
@@ -674,7 +828,7 @@ export function generateObsidianVaultEntries(
         }
         if (d.dmNotes?.trim()) {
           body.push(
-            scrubMissingWikiLinksMarkdown(d.dmNotes.trim(), model.allNodes, scope, stemByNodeId)
+            scrubMissingWikiLinksMarkdown(d.dmNotes.trim(), model.allGlobalNodes, scope, stemByNodeId)
           )
         }
       }
@@ -705,17 +859,17 @@ export function generateObsidianVaultEntries(
           body.push(`- **${r.label}** ${r.arrowSymbol} ${linkStr}${flagText}`)
           if (r.publicNotes.trim()) {
             body.push(
-              `  - ${scrubMissingWikiLinksMarkdown(r.publicNotes.trim(), model.allNodes, scope, stemByNodeId)}`
+              `  - ${scrubMissingWikiLinksMarkdown(r.publicNotes.trim(), model.allGlobalNodes, scope, stemByNodeId)}`
             )
           }
           if (r.partyNotes.trim()) {
             body.push(
-              `  - *Party Note:* ${scrubMissingWikiLinksMarkdown(r.partyNotes.trim(), model.allNodes, scope, stemByNodeId)}`
+              `  - *Party Note:* ${scrubMissingWikiLinksMarkdown(r.partyNotes.trim(), model.allGlobalNodes, scope, stemByNodeId)}`
             )
           }
           if (scope === 'dm' && r.dmNotes.trim()) {
             body.push(
-              `  - *DM Secret:* ${scrubMissingWikiLinksMarkdown(r.dmNotes.trim(), model.allNodes, scope, stemByNodeId)}`
+              `  - *DM Secret:* ${scrubMissingWikiLinksMarkdown(r.dmNotes.trim(), model.allGlobalNodes, scope, stemByNodeId)}`
             )
           }
         }
@@ -732,9 +886,17 @@ export function generateObsidianVaultEntries(
               ? ' *(DM Secret)*'
               : b.noteScope === 'Party Note'
                 ? ' *(Party Note)*'
-                : ''
-          body.push(`- ${sourceLink}${scopeFlag} — *${b.snippet}*`)
+                : b.noteScope === 'POV Note'
+                  ? ' *(POV Note)*'
+                  : ''
+          const mapFlag = b.mapLabel ? ` *(in ${b.mapLabel})*` : ''
+          body.push(`- ${sourceLink}${scopeFlag}${mapFlag} — *${b.snippet}*`)
         }
+      }
+
+      if (d.subMapId && subMapMocStemById.has(d.subMapId)) {
+        const mocStem = subMapMocStemById.get(d.subMapId)!
+        body.push('', '## Nested Sub-Map', `- Open nested map: [[${mocStem}]]`)
       }
 
       entries.push({
@@ -743,6 +905,161 @@ export function generateObsidianVaultEntries(
         encoding: 'utf8'
       })
     }
+  }
+
+  // Generate Obsidian Sub-Map notes and MOC index files under Sub-Maps/<Owner>/
+  for (const sm of model.accessibleSubMaps) {
+    const smFolder = subMapFolderById.get(sm.mapId!) || 'Sub-Maps/Nested'
+    const mocStem = subMapMocStemById.get(sm.mapId!) || `${sm.mapLabel} Map`
+    const pathStr = ['Overmap', ...sm.mapPath.map((f) => f.ownerLabel)].join(' › ')
+    const smNodeById = new Map(sm.nodes.map((n) => [n.id, n]))
+
+    const mocLines: string[] = [
+      '---',
+      `type: "SubMap"`,
+      `sub_map: ${yamlEscape(sm.mapLabel)}`,
+      `path: ${yamlEscape(pathStr)}`,
+      `player_visible: ${sm.playerVisible ? 'true' : 'false'}`,
+      '---',
+      '',
+      `# ${sm.mapLabel}`,
+      `*Nested Sub-Map • Path: ${pathStr}${scope === 'dm' && !sm.playerVisible ? ' • DM Private' : ''}*`,
+      ''
+    ]
+
+    const linkedNodes = sm.nodes.filter((n) => Boolean(n.data.linkedEntityId))
+    const localNodes = sm.nodes.filter((n) => !n.data.linkedEntityId)
+
+    if (linkedNodes.length > 0) {
+      mocLines.push('## Shared Overmap Entities')
+      for (const ln of linkedNodes) {
+        const link = formatObsidianLink(ln.id, ln.data.label || 'Unnamed Entity')
+        mocLines.push(`- ${link}`)
+        if (ln.data.povNotes?.trim()) {
+          const pov = scrubMissingWikiLinksMarkdown(
+            ln.data.povNotes.trim(),
+            model.allGlobalNodes,
+            scope,
+            stemByNodeId
+          )
+          mocLines.push(`  - *POV Note:* ${pov.replace(/\n+/g, ' ')}`)
+        }
+      }
+      mocLines.push('')
+    }
+
+    if (localNodes.length > 0) {
+      mocLines.push('## Sub-Map Entities')
+      for (const sn of localNodes) {
+        const sd = sn.data
+        const sf = sd.dndFields || {}
+        const rawLabel = (sd.label || 'Unnamed Entity').trim()
+        const stem = stemByNodeId.get(sn.id)!
+        mocLines.push(`- ${formatObsidianLink(sn.id, rawLabel)}`)
+
+        let portraitEmbed = ''
+        if (sd.portrait && sd.portrait.startsWith('data:image/')) {
+          const match = sd.portrait.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/)
+          if (match) {
+            const ext =
+              match[1] === 'jpeg' ? 'jpg' : match[1] === 'svg+xml' ? 'svg' : match[1]
+            const assetFile = `${slugifyAsset(rawLabel, assetCounter++)}.${ext}`
+            entries.push({
+              relativePath: `assets/${assetFile}`,
+              content: match[2],
+              encoding: 'base64'
+            })
+            portraitEmbed = `![[assets/${assetFile}|260]]`
+          }
+        }
+
+        const yaml: string[] = [
+          '---',
+          `type: ${yamlEscape(sn.type === 'groupRegion' || sd.isGroup ? 'GroupRegion' : String(sd.entityType || 'Entity'))}`,
+          `sub_map: ${yamlEscape(sm.mapLabel)}`
+        ]
+        if (sd.aliases && sd.aliases.length > 0) {
+          yaml.push(`aliases: [${sd.aliases.filter(Boolean).map(yamlEscape).join(', ')}]`)
+        }
+        if (sd.tags && sd.tags.length > 0) {
+          const cleanTags = sd.tags.map((t) => t.replace(/^#+/, '').trim()).filter(Boolean)
+          if (cleanTags.length > 0) {
+            yaml.push(`tags: [${cleanTags.map(yamlEscape).join(', ')}]`)
+          }
+        }
+        if (sd.isPlayerCreated) yaml.push('player_theory: true')
+        if (scope === 'dm' && sd.isHidden) yaml.push('dm_hidden: true')
+        yaml.push('---')
+
+        const body: string[] = [...yaml, '', `# ${rawLabel}`, `*In Sub-Map: [[${mocStem}|${sm.mapLabel}]]*`]
+        if (portraitEmbed) body.push('', portraitEmbed)
+        const meta = collectEntityMetaPairs(sn, scope)
+        if (meta.length > 0) {
+          body.push('')
+          for (const m of meta) body.push(`- **${m.label}:** ${m.value}`)
+        }
+        const snPub = scrubMissingWikiLinksMarkdown(
+          (sd.publicNotes ?? sd.description ?? '').trim(),
+          model.allGlobalNodes,
+          scope,
+          stemByNodeId
+        )
+        body.push('', '## Lore & Notes', snPub || '*No lore recorded yet.*')
+        if (sd.povNotes?.trim()) {
+          body.push(
+            '',
+            `## POV Notes (${sm.mapLabel})`,
+            scrubMissingWikiLinksMarkdown(sd.povNotes.trim(), model.allGlobalNodes, scope, stemByNodeId)
+          )
+        }
+        if (sd.partyNotes?.trim()) {
+          body.push(
+            '',
+            '## Party Notes & Theories',
+            scrubMissingWikiLinksMarkdown(sd.partyNotes.trim(), model.allGlobalNodes, scope, stemByNodeId)
+          )
+        }
+        if (scope === 'dm' && (sd.dmNotes?.trim() || sf.voiceCue?.trim())) {
+          body.push('', '## DM Secrets')
+          if (sf.voiceCue?.trim()) body.push(`> **Voice / Mannerism:** ${sf.voiceCue.trim()}`, '')
+          if (sd.dmNotes?.trim()) {
+            body.push(
+              scrubMissingWikiLinksMarkdown(sd.dmNotes.trim(), model.allGlobalNodes, scope, stemByNodeId)
+            )
+          }
+        }
+        if (sd.subMapId && subMapMocStemById.has(sd.subMapId)) {
+          body.push('', '## Nested Sub-Map', `- Open nested map: [[${subMapMocStemById.get(sd.subMapId)!}]]`)
+        }
+        entries.push({
+          relativePath: `${smFolder}/${stem}.md`,
+          content: body.join('\n'),
+          encoding: 'utf8'
+        })
+      }
+      mocLines.push('')
+    }
+
+    if (sm.edges.length > 0) {
+      mocLines.push('## Local Connections')
+      for (const se of sm.edges) {
+        const sNode = smNodeById.get(se.source)
+        const tNode = smNodeById.get(se.target)
+        const sLink = sNode ? formatObsidianLink(sNode.id, sNode.data.label || 'Entity') : 'Entity'
+        const tLink = tNode ? formatObsidianLink(tNode.id, tNode.data.label || 'Entity') : 'Entity'
+        const dir = se.data?.direction || 'none'
+        const arrow = dir === 'forward' ? '→' : dir === 'reverse' ? '←' : dir === 'bidirectional' ? '↔' : '—'
+        const lbl = se.data?.label?.trim() || se.data?.preset || 'Connected to'
+        mocLines.push(`- ${sLink} **${lbl}** ${arrow} ${tLink}`)
+      }
+      mocLines.push('')
+    }
+
+    entries.push({
+      relativePath: `${smFolder}/${mocStem}.md`,
+      content: mocLines.join('\n'),
+      encoding: 'utf8'
+    })
   }
 
   // Build _Campaign Index.md
@@ -772,6 +1089,17 @@ export function generateObsidianVaultEntries(
     indexLines.push('')
   }
 
+  if (model.accessibleSubMaps.length > 0) {
+    indexLines.push('## Nested Entity Maps')
+    for (const sm of model.accessibleSubMaps) {
+      const mocStem = subMapMocStemById.get(sm.mapId!) || `${sm.mapLabel} Map`
+      const pathStr = ['Overmap', ...sm.mapPath.map((f) => f.ownerLabel)].join(' › ')
+      const visFlag = scope === 'dm' && !sm.playerVisible ? ' *(DM Private)*' : ''
+      indexLines.push(`- [[${mocStem}|${sm.mapLabel}]] — *${pathStr}*${visFlag}`)
+    }
+    indexLines.push('')
+  }
+
   if (model.snapshots.length > 0) {
     indexLines.push('## Session Timeline')
     for (const snap of model.snapshots) {
@@ -781,7 +1109,7 @@ export function generateObsidianVaultEntries(
       indexLines.push(`### ${heading}`)
       if (snap.summary?.trim()) {
         indexLines.push(
-          scrubMissingWikiLinksMarkdown(snap.summary.trim(), model.allNodes, scope, stemByNodeId)
+          scrubMissingWikiLinksMarkdown(snap.summary.trim(), model.allGlobalNodes, scope, stemByNodeId)
         )
       }
       indexLines.push('')
@@ -817,13 +1145,13 @@ export function generatePdfDossierHtml(rawInput: DossierSourceInput, scope: Doss
           const meta = collectEntityMetaPairs(node, scope)
           const pubHtml = renderParagraphsHtml(
             d.publicNotes ?? d.description ?? '',
-            model.allNodes,
+            model.allGlobalNodes,
             hideSecrets
           )
-          const partyHtml = renderParagraphsHtml(d.partyNotes || '', model.allNodes, hideSecrets)
+          const partyHtml = renderParagraphsHtml(d.partyNotes || '', model.allGlobalNodes, hideSecrets)
           const dmHtml =
             scope === 'dm'
-              ? renderParagraphsHtml(d.dmNotes || '', model.allNodes, false)
+              ? renderParagraphsHtml(d.dmNotes || '', model.allGlobalNodes, false)
               : ''
           const voiceCue = scope === 'dm' ? d.dndFields?.voiceCue?.trim() || '' : ''
           const members = getGroupMembersForDossier(node, model.allNodes)
@@ -889,17 +1217,17 @@ export function generatePdfDossierHtml(rawInput: DossierSourceInput, scope: Doss
                           const notesParts: string[] = []
                           if (r.publicNotes.trim()) {
                             notesParts.push(
-                              formatInlineHtml(r.publicNotes.trim(), model.allNodes, hideSecrets)
+                              formatInlineHtml(r.publicNotes.trim(), model.allGlobalNodes, hideSecrets)
                             )
                           }
                           if (r.partyNotes.trim()) {
                             notesParts.push(
-                              `<em>Party:</em> ${formatInlineHtml(r.partyNotes.trim(), model.allNodes, hideSecrets)}`
+                              `<em>Party:</em> ${formatInlineHtml(r.partyNotes.trim(), model.allGlobalNodes, hideSecrets)}`
                             )
                           }
                           if (scope === 'dm' && r.dmNotes.trim()) {
                             notesParts.push(
-                              `<strong class="dm-inline">DM:</strong> ${formatInlineHtml(r.dmNotes.trim(), model.allNodes, false)}`
+                              `<strong class="dm-inline">DM:</strong> ${formatInlineHtml(r.dmNotes.trim(), model.allGlobalNodes, false)}`
                             )
                           }
                           const relFlag =
@@ -932,8 +1260,11 @@ export function generatePdfDossierHtml(rawInput: DossierSourceInput, scope: Doss
                             ? ' <strong class="dm-inline">[DM Secret]</strong>'
                             : b.noteScope === 'Party Note'
                               ? ' <span class="mini-theory">[Party Note]</span>'
-                              : ''
-                        return `<li><strong>${escapeHtml(b.title)}</strong>${scopeTag} — <em>${escapeHtml(b.snippet)}</em></li>`
+                              : b.noteScope === 'POV Note'
+                                ? ' <span class="mini-theory">[POV Note]</span>'
+                                : ''
+                        const mapTag = b.mapLabel ? ` <span class="muted">(in ${escapeHtml(b.mapLabel)})</span>` : ''
+                        return `<li><strong>${escapeHtml(b.title)}</strong>${scopeTag}${mapTag} — <em>${escapeHtml(b.snippet)}</em></li>`
                       })
                       .join('')}
                   </ul>
@@ -995,6 +1326,110 @@ export function generatePdfDossierHtml(rawInput: DossierSourceInput, scope: Doss
     })
     .join('\n')
 
+  const subMapsHtml =
+    model.accessibleSubMaps.length > 0
+      ? `<section class="type-section">
+          <h2 class="section-heading" style="--accent: #0284c7">
+            <span class="section-dot" aria-hidden="true"></span>
+            Nested Entity Maps
+            <span class="section-count">${model.accessibleSubMaps.length}</span>
+          </h2>
+          <div class="cards-stack">
+            ${model.accessibleSubMaps
+              .map((sm) => {
+                const pathStr = ['Overmap', ...sm.mapPath.map((f) => f.ownerLabel)].join(' › ')
+                const smNodeById = new Map(sm.nodes.map((n) => [n.id, n]))
+                const smNodesHtml = [...sm.nodes]
+                  .sort((a, b) => (a.data.label || '').localeCompare(b.data.label || ''))
+                  .map((sn) => {
+                    const sd = sn.data
+                    const povHtml = renderParagraphsHtml(sd.povNotes || '', model.allGlobalNodes, hideSecrets)
+                    const snPubHtml = sd.linkedEntityId
+                      ? `<p class="muted">Linked canonical Overmap entity.</p>`
+                      : renderParagraphsHtml(
+                          sd.publicNotes ?? sd.description ?? '',
+                          model.allGlobalNodes,
+                          hideSecrets
+                        )
+                    const snDmHtml =
+                      !sd.linkedEntityId && scope === 'dm'
+                        ? renderParagraphsHtml(sd.dmNotes || '', model.allGlobalNodes, false)
+                        : ''
+                    const snBadges: string[] = []
+                    if (sd.linkedEntityId) {
+                      snBadges.push('<span class="flag-badge theory-badge">Linked Overmap</span>')
+                    }
+                    if (scope === 'dm' && sd.isHidden) {
+                      snBadges.push('<span class="flag-badge hidden-badge">DM Hidden</span>')
+                    }
+                    return `<div style="margin-top:8px; padding-top:8px; border-top:1px solid #e2e8f0;">
+                      <div class="title-row">
+                        <strong style="font-size:10.5pt;">${escapeHtml(sd.label || 'Unnamed Entity')}</strong>
+                        <span class="entity-sub" style="margin-top:0;">${escapeHtml(String(sd.entityType || 'Entity'))}</span>
+                        ${snBadges.join('')}
+                      </div>
+                      ${snPubHtml ? `<div class="lore-block">${snPubHtml}</div>` : ''}
+                      ${
+                        povHtml
+                          ? `<div class="callout party-callout">
+                              <div class="callout-title">POV Notes (${escapeHtml(sm.mapLabel)})</div>
+                              ${povHtml}
+                            </div>`
+                          : ''
+                      }
+                      ${
+                        snDmHtml
+                          ? `<div class="callout dm-callout">
+                              <div class="callout-title">DM Secrets</div>
+                              ${snDmHtml}
+                            </div>`
+                          : ''
+                      }
+                    </div>`
+                  })
+                  .join('\n')
+
+                const smEdgesHtml =
+                  sm.edges.length > 0
+                    ? `<div class="rels-section">
+                        <h4>Connections in ${escapeHtml(sm.mapLabel)}</h4>
+                        <ul style="margin: 4px 0 0 18px; padding: 0; font-size: 8.8pt; color: #334155;">
+                          ${sm.edges
+                            .map((se) => {
+                              const sLbl = smNodeById.get(se.source)?.data.label || 'Entity'
+                              const tLbl = smNodeById.get(se.target)?.data.label || 'Entity'
+                              const dir = se.data?.direction || 'none'
+                              const arrow =
+                                dir === 'forward'
+                                  ? '→'
+                                  : dir === 'reverse'
+                                    ? '←'
+                                    : dir === 'bidirectional'
+                                      ? '↔'
+                                      : '—'
+                              const rLbl = se.data?.label?.trim() || se.data?.preset || 'Connected to'
+                              return `<li><strong>${escapeHtml(sLbl)}</strong> ${escapeHtml(rLbl)} ${escapeHtml(arrow)} <strong>${escapeHtml(tLbl)}</strong></li>`
+                            })
+                            .join('')}
+                        </ul>
+                      </div>`
+                    : ''
+
+                return `<article class="entity-card" style="--accent: #0284c7">
+                  <div class="title-row">
+                    <h3>${escapeHtml(sm.mapLabel)}</h3>
+                    ${scope === 'dm' && !sm.playerVisible ? '<span class="flag-badge hidden-badge">DM Private</span>' : ''}
+                  </div>
+                  <div class="entity-sub">${escapeHtml(pathStr)} • ${sm.nodes.length} entities, ${sm.edges.length} connections</div>
+                  ${smNodesHtml}
+                  ${smEdgesHtml}
+                </article>`
+              })
+              .join('\n')}
+          </div>
+        </section>`
+      : ''
+
   const timelineHtml =
     model.snapshots.length > 0
       ? `<section class="type-section">
@@ -1010,7 +1445,7 @@ export function generatePdfDossierHtml(rawInput: DossierSourceInput, scope: Doss
                   ? `Session ${s.sessionNumber}: ${s.title}`
                   : s.title
                 const sumHtml = s.summary?.trim()
-                  ? renderParagraphsHtml(s.summary, model.allNodes, hideSecrets)
+                  ? renderParagraphsHtml(s.summary, model.allGlobalNodes, hideSecrets)
                   : '<p class="muted">No session summary recorded.</p>'
                 return `<article class="entity-card" style="--accent: #2563eb">
                   <div class="title-row">
@@ -1319,6 +1754,7 @@ export function generatePdfDossierHtml(rawInput: DossierSourceInput, scope: Doss
   </header>
   <main>
     ${sectionsHtml || '<p class="muted">No entities recorded on this map yet.</p>'}
+    ${subMapsHtml}
     ${timelineHtml}
   </main>
 </body>

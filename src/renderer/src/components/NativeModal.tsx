@@ -111,6 +111,10 @@ interface ConfirmModalProps {
   message: string
   confirmLabel?: string
   destructive?: boolean
+  secondaryAction?: {
+    label: string
+    onClick: () => void
+  }
   onConfirm: () => void
   onCancel: () => void
 }
@@ -121,28 +125,46 @@ export function ConfirmModal({
   message,
   confirmLabel = 'Confirm',
   destructive = true,
+  secondaryAction,
   onConfirm,
   onCancel
 }: ConfirmModalProps) {
   return (
-    <NativeModal open={open} onClose={onCancel} title={title} maxWidthClass="max-w-sm">
+    <NativeModal
+      open={open}
+      onClose={onCancel}
+      title={title}
+      maxWidthClass={secondaryAction ? 'max-w-md' : 'max-w-sm'}
+    >
       <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed mb-5">{message}</p>
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <button
           type="button"
           autoFocus
           onClick={onCancel}
-          className="px-3.5 py-1.5 rounded-md text-sm font-medium bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 transition-colors"
+          className="px-3.5 py-1.5 rounded-md text-sm font-medium bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
         >
           Cancel
         </button>
+        {secondaryAction && (
+          <button
+            type="button"
+            onClick={() => {
+              secondaryAction.onClick()
+              onCancel()
+            }}
+            className="px-3.5 py-1.5 rounded-md text-sm font-semibold bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/50 dark:hover:bg-amber-900/75 text-amber-900 dark:text-amber-100 border border-amber-300/80 dark:border-amber-700/70 transition-colors cursor-pointer"
+          >
+            {secondaryAction.label}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => {
             onConfirm()
             onCancel()
           }}
-          className={`px-3.5 py-1.5 rounded-md text-sm font-semibold text-white transition-colors ${
+          className={`px-3.5 py-1.5 rounded-md text-sm font-semibold text-white transition-colors cursor-pointer ${
             destructive
               ? 'bg-red-600 hover:bg-red-700'
               : 'bg-blue-600 hover:bg-blue-700'

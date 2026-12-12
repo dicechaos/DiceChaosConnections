@@ -247,6 +247,8 @@ export function computeVisibleGraph(params: {
   degrees: number | ''
   degreeMode: 'fade' | 'hide'
   searchQuery: string
+  /** When true, only materialize EdgeProxyNodes for selected edges or edges that have proxy-attached child edges */
+  lazyEdgeProxies?: boolean
 }): {
   displayNodes: DndNode[]
   displayEdges: DndEdge[]
@@ -267,7 +269,8 @@ export function computeVisibleGraph(params: {
     connectionPresets,
     degrees,
     degreeMode,
-    searchQuery
+    searchQuery,
+    lazyEdgeProxies = false
   } = params
 
   // 1. Filter visible entity & group region nodes
@@ -403,6 +406,19 @@ export function computeVisibleGraph(params: {
   //    Band 3 (z-index: 1500)    -> `.react-flow__edgelabel-renderer` (edge labels)
   //    Band 4 (zIndex: 2000+)    -> Entity cards (`entity`) — ordered by `nodes[]` rank, never overridden on select
   //    Band 5 (zIndex: 9000)     -> Edge-to-edge midpoint proxy handles (`edgeProxy`)
+  // Precompute per-node connection degree once in O(E) so autoScale entities & edges read scale in O(1)
+  let degreeByNodeId: Map<string, number> | null = null
+  const hasAnyAutoScale = finalNodes.some((n) => Boolean(n.data?.autoScale))
+  if (hasAnyAutoScale) {
+    degreeByNodeId = new Map<string, number>()
+    for (const e of baseEdges) {
+      degreeByNodeId.set(e.source, (degreeByNodeId.get(e.source) || 0) + 1)
+      if (e.target !== e.source) {
+        degreeByNodeId.set(e.target, (degreeByNodeId.get(e.target) || 0) + 1)
+      }
+    }
+  }
+
   let groupRank = 0
   let entityRank = 0
   finalNodes = finalNodes.map((n) => {
@@ -435,8 +451,19 @@ export function computeVisibleGraph(params: {
     if (entityH !== undefined) nextStyle.height = entityH
     else delete nextStyle.height
 
+    let nextData = n.data
+    if (n.data?.autoScale && degreeByNodeId) {
+      const connCount = degreeByNodeId.get(n.id) || 0
+      let computed = (n.data.baseScale || 1) * Math.min(1 + connCount * 0.1, 2.5)
+      if (n.data.isSearchFaded || n.data.isDegreeFaded) computed *= 0.98
+      if (n.data._computedScale !== computed) {
+        nextData = { ...n.data, _computedScale: computed }
+      }
+    }
+
     return {
       ...n,
+      data: nextData,
       width: entityW,
       height: entityH,
       zIndex: entityZ,
@@ -450,44 +477,68 @@ export function computeVisibleGraph(params: {
     zIndex: e.selected ? 1001 : 1000
   }))
 
-  // 6. Build Proxy Nodes for visible labeled edges so edge-to-label links anchor accurately
-  //    Uses waypoint-aware curve midpoints and `pointerEvents: 'none'` on the outer `.react-flow__node`
-  //    wrapper so only the inner left/right `<Handle>` dots receive pointer events (never occluding labels or anchors).
+  // 6. Build Proxy Nodes for labeled edges so edge-to-label links anchor accurately.
+  //    Uses O(1) Map lookup + optional `lazyEdgeProxies` mode that omits unused invisible proxy nodes
+  //    during normal pan/zoom (mounting them on-demand when an edge is selected, has attached sub-edges,
+  //    or when the user starts dragging a connection wire).
   const proxyNodes: any[] = []
-  const getNodeOrProxy = (id: string) =>
-    finalNodes.find((n) => n.id === id) || proxyNodes.find((p) => p.id === id)
+  const nodeAndProxyById = new Map<string, any>(finalNodes.map((n) => [n.id, n]))
 
-  finalEdges.forEach((e) => {
-    if (e.data?.label) {
-      let lx = 0
-      let ly = 0
-      const s = getNodeOrProxy(e.source)
-      const t = getNodeOrProxy(e.target)
-      if (s && t) {
-        const { w: sw, h: sh } = resolveNodeSize(s)
-        const { w: tw, h: th } = resolveNodeSize(t)
-
-        const sx = s.position.x + sw / 2
-        const sy = s.position.y + sh / 2
-        const tx = t.position.x + tw / 2
-        const ty = t.position.y + th / 2
-
-        const mid = computeEdgeCurveMidpoint(sx, sy, tx, ty, e.data.waypoints, e.data.labelPos)
-        lx = mid.x
-        ly = mid.y
-      }
-      proxyNodes.push({
-        id: `proxy-${e.id}`,
-        type: 'edgeProxy',
-        position: { x: lx - 30, y: ly - 10 },
-        data: { edgeId: e.id, label: e.data.label, selected: e.selected },
-        selectable: false,
-        draggable: false,
-        zIndex: 9000,
-        style: { width: 60, height: 20, zIndex: 9000, pointerEvents: 'none' }
-      })
+  let requiredProxyEdgeIds: Set<string> | null = null
+  if (lazyEdgeProxies) {
+    requiredProxyEdgeIds = new Set<string>()
+    const edgeById = new Map(finalEdges.map((e) => [e.id, e]))
+    const markProxyChain = (edgeId: string) => {
+      if (requiredProxyEdgeIds!.has(edgeId)) return
+      requiredProxyEdgeIds!.add(edgeId)
+      const parent = edgeById.get(edgeId)
+      if (!parent) return
+      if (parent.source.startsWith('proxy-')) markProxyChain(parent.source.slice(6))
+      if (parent.target.startsWith('proxy-')) markProxyChain(parent.target.slice(6))
     }
-  })
+    for (const e of finalEdges) {
+      if (e.selected && e.data?.label) {
+        markProxyChain(e.id)
+      }
+      if (e.source.startsWith('proxy-')) markProxyChain(e.source.slice(6))
+      if (e.target.startsWith('proxy-')) markProxyChain(e.target.slice(6))
+    }
+  }
+
+  for (const e of finalEdges) {
+    if (!e.data?.label) continue
+    if (requiredProxyEdgeIds && !requiredProxyEdgeIds.has(e.id)) continue
+
+    let lx = 0
+    let ly = 0
+    const s = nodeAndProxyById.get(e.source)
+    const t = nodeAndProxyById.get(e.target)
+    if (s && t) {
+      const { w: sw, h: sh } = resolveNodeSize(s)
+      const { w: tw, h: th } = resolveNodeSize(t)
+
+      const sx = s.position.x + sw / 2
+      const sy = s.position.y + sh / 2
+      const tx = t.position.x + tw / 2
+      const ty = t.position.y + th / 2
+
+      const mid = computeEdgeCurveMidpoint(sx, sy, tx, ty, e.data.waypoints, e.data.labelPos)
+      lx = mid.x
+      ly = mid.y
+    }
+    const proxyNode = {
+      id: `proxy-${e.id}`,
+      type: 'edgeProxy',
+      position: { x: lx - 30, y: ly - 10 },
+      data: { edgeId: e.id, label: e.data.label, selected: e.selected },
+      selectable: false,
+      draggable: false,
+      zIndex: 9000,
+      style: { width: 60, height: 20, zIndex: 9000, pointerEvents: 'none' }
+    }
+    proxyNodes.push(proxyNode)
+    nodeAndProxyById.set(proxyNode.id, proxyNode)
+  }
 
   return {
     displayNodes,
@@ -708,6 +759,19 @@ export function computeEntityVisualScale(
     const connectionCount = edges.filter((e) => e.source === nodeId || e.target === nodeId).length
     scaleFactor *= Math.min(1 + connectionCount * 0.1, 2.5)
   }
+  if (data?.isSearchFaded || data?.isDegreeFaded) scaleFactor *= 0.98
+  return scaleFactor
+}
+
+/**
+ * O(1) entity visual scale reader using `_computedScale` stamped by `computeVisibleGraph`
+ * so `EntityNode` and `CustomEdge` never need to subscribe to or scan the full `edges[]` array.
+ */
+export function resolveFastEntityScale(data: EntityNodeData | undefined): number {
+  if (data?.autoScale && typeof data._computedScale === 'number') {
+    return data._computedScale
+  }
+  let scaleFactor = data?.baseScale || 1
   if (data?.isSearchFaded || data?.isDegreeFaded) scaleFactor *= 0.98
   return scaleFactor
 }

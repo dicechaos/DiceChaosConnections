@@ -26,6 +26,7 @@ jobs:
             platform_flag: --win
             asset_globs: |
               dist/*.exe
+              dist/*.blockmap
               dist/*-portable.zip
               dist/SHA256SUMS.txt
               dist/latest*.yml
@@ -33,6 +34,7 @@ jobs:
             platform_flag: --mac
             asset_globs: |
               dist/*.dmg
+              dist/*.blockmap
               dist/*-mac.zip
               dist/latest-mac*.yml
           - os: ubuntu-latest

@@ -4,6 +4,7 @@ import * as fs from 'fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import iconPng from '../../resources/icon.png?asset'
 import iconIco from '../../resources/icon.ico?asset'
+import { registerUpdaterIpc } from './updater'
 
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.dicechaos.connections')
@@ -361,6 +362,48 @@ app.whenReady().then(() => {
     return { success: false, canceled: true }
   })
 
+  // ==================== STACKED SUB-MAP IMPORT & EXPORT ====================
+  // Note: Neither handler mutates `activeCampaignPath`, keeping the master campaign file safe!
+  ipcMain.handle('dialog:importSubMapFile', async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const result = await dialog.showOpenDialog(window!, {
+      title: 'Import Campaign / POV Map (.json) as Nested Sub-Map',
+      filters: [{ name: 'Campaign JSON Files', extensions: ['json'] }],
+      properties: ['openFile']
+    })
+
+    if (!result.canceled && result.filePaths.length > 0) {
+      try {
+        const filePath = result.filePaths[0]
+        const data = fs.readFileSync(filePath, 'utf-8')
+        return { success: true, data, filePath }
+      } catch (e: any) {
+        return { success: false, error: e.message }
+      }
+    }
+    return { success: false, canceled: true }
+  })
+
+  ipcMain.handle('dialog:exportSubMapFile', async (event, data: string, suggestedTitle?: string) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const defaultFile = `${sanitizeFileStem(suggestedTitle, 'sub-map')}.json`
+    const result = await dialog.showSaveDialog(window!, {
+      title: 'Export Nested Sub-Map as Standalone Campaign (.json)',
+      defaultPath: defaultFile,
+      filters: [{ name: 'Campaign JSON Files', extensions: ['json'] }]
+    })
+
+    if (!result.canceled && result.filePath) {
+      try {
+        writeFileAtomicSync(result.filePath, data)
+        return { success: true, filePath: result.filePath }
+      } catch (e: any) {
+        return { success: false, error: e.message }
+      }
+    }
+    return { success: false, canceled: true }
+  })
+
   // ==================== PNG, MARKDOWN, OBSIDIAN VAULT & PDF EXPORTS ====================
   ipcMain.handle('dialog:savePng', async (event, dataUrl: string, suggestedName?: string) => {
     const window = BrowserWindow.fromWebContents(event.sender)
@@ -561,6 +604,16 @@ app.whenReady().then(() => {
     const next = !win.isFullScreen()
     win.setFullScreen(next)
     return { isFullScreen: next }
+  })
+
+  // ==================== GITHUB AUTO-UPDATER IPC ====================
+  registerUpdaterIpc({
+    getMainWindow: () => mainWindow,
+    prepareForQuitAndInstall: () => {
+      isQuitting = true
+      hasUnsavedChanges = false
+      closePlayerWindow()
+    }
   })
 
   createWindow()

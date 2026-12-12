@@ -1,5 +1,6 @@
-import { memo, useEffect, useRef } from 'react'
+import { memo, useEffect, useMemo, useRef } from 'react'
 import { NodeResizer, NodeProps, useUpdateNodeInternals } from '@xyflow/react'
+import { useShallow } from 'zustand/react/shallow'
 import { DndNode, PartyDisposition } from '../../types'
 import {
   User,
@@ -9,10 +10,12 @@ import {
   Shield,
   Calendar,
   EyeOff,
-  Lock,
+  VenetianMask,
   Pin,
   Compass,
-  MessageSquareText
+  MessageSquareText,
+  Layers,
+  ArrowUpRight
 } from 'lucide-react'
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
@@ -24,8 +27,8 @@ import {
   resolveDefaultNodePortAccent
 } from '../../utils/colorUtils'
 import {
-  computeEntityVisualScale,
   resolveEntityExplicitSize,
+  resolveFastEntityScale,
   resolveNodePerimeterPorts,
   resolveNodeShapeKey
 } from '../../utils/graphPipeline'
@@ -158,18 +161,62 @@ const legacyMap: Record<string, string> = {
 
 function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
   const {
-    nodes,
-    customEntityTypes,
-    edges,
     canvasTheme,
     isDarkMode,
     isPlayerView,
     campaignEdition,
     activeSnapshotId,
+    enterSubMap,
     pushHistory,
     resizeEntityNode
-  } = useStore()
+  } = useStore(
+    useShallow((s) => ({
+      canvasTheme: s.canvasTheme,
+      isDarkMode: s.isDarkMode,
+      isPlayerView: s.isPlayerView,
+      campaignEdition: s.campaignEdition,
+      activeSnapshotId: s.activeSnapshotId,
+      enterSubMap: s.enterSubMap,
+      pushHistory: s.pushHistory,
+      resizeEntityNode: s.resizeEntityNode
+    }))
+  )
+  const isBuiltIn = Boolean(modernLightColorMap[data.entityType])
+  const customType = useStore((s) =>
+    isBuiltIn ? undefined : s.customEntityTypes.find((t) => t.label === data.entityType)
+  )
+  const measuredSize = useStore(
+    useShallow((s) => {
+      const self = s.nodes.find((n) => n.id === id)
+      return { w: self?.measured?.width, h: self?.measured?.height }
+    })
+  )
+  const isParentLocked = useStore((s) =>
+    Boolean(data.groupId && s.nodes.find((n) => n.id === data.groupId)?.data?.isLocked)
+  )
+  const isSingleSelected = useStore((s) =>
+    Boolean(selected && s.nodes.filter((n) => n.selected).length === 1)
+  )
+  const attachedSubMapBadge = useStore(
+    useShallow((s) => {
+      if (!data.subMapId || s.activeSnapshotId !== null) return null
+      const sm = s.subMaps[data.subMapId]
+      if (!sm) return null
+      const hideLocal = s.isPlayerView || s.campaignEdition === 'player'
+      if (hideLocal && !sm.playerVisible) return null
+      const visibleSubCount = hideLocal
+        ? sm.nodes.filter((n) => !n.data?.isHidden).length
+        : sm.nodes.length
+      return {
+        title: sm.title || '',
+        playerVisible: Boolean(sm.playerVisible),
+        visibleSubCount,
+        hideLocal
+      }
+    })
+  )
   const updateNodeInternals = useUpdateNodeInternals()
+  const hasMountedInternalsRef = useRef(false)
   const resizeStartRef = useRef<{
     x: number
     y: number
@@ -178,9 +225,6 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
     scale: number
     hadExplicitH: boolean
   } | null>(null)
-
-  const isBuiltIn = Boolean(modernLightColorMap[data.entityType])
-  const customType = customEntityTypes.find((t) => t.label === data.entityType)
 
   let Icon = iconMap[data.entityType]
   if (!Icon && customType?.icon) {
@@ -287,7 +331,7 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
   if (shape === 'sticky') shapeClass = 'rounded-none shadow-xl border-b-[8px]'
 
   const isFaded = Boolean(data.isSearchFaded || data.isDegreeFaded)
-  const scaleFactor = computeEntityVisualScale(id, data, selected, edges)
+  const scaleFactor = resolveFastEntityScale(data)
   const explicitSize = resolveEntityExplicitSize(data)
   const hasExplicitW = explicitSize.width !== undefined
   const hasExplicitH = explicitSize.height !== undefined
@@ -295,16 +339,19 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
 
   const isReadOnly =
     isPlayerView || activeSnapshotId !== null || (campaignEdition === 'player' && !data.isPlayerCreated)
-  const selfNode = nodes.find((n) => n.id === id)
-  const localWidth = explicitSize.width ?? selfNode?.measured?.width ?? 225
+  const localWidth = explicitSize.width ?? measuredSize.w ?? 225
   const localHeight =
     explicitSize.height ??
-    selfNode?.measured?.height ??
+    measuredSize.h ??
     (portraitMode === 'card' && data.portrait ? 195 : 88)
-  const parentGroup = data.groupId ? nodes.find((n) => n.id === data.groupId) : undefined
-  const effectivelyLocked = Boolean(data.isLocked || parentGroup?.data?.isLocked)
-  const isSingleSelected = Boolean(selected && nodes.filter((n) => n.selected).length === 1)
+  const effectivelyLocked = Boolean(data.isLocked || isParentLocked)
   const canResize = Boolean(isSingleSelected && !isReadOnly && !effectivelyLocked)
+
+  const perimeterPorts = useMemo(
+    () => resolveNodePerimeterPorts(data, false),
+    [data.customPorts, data.shape]
+  )
+  const perimeterShapeKey = resolveNodeShapeKey(data, false)
 
   let transformStr = ''
   if (scaleFactor !== 1) transformStr += `scale(${scaleFactor}) `
@@ -315,8 +362,12 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
 
   const ovalLabelRef = useRef<HTMLDivElement | null>(null)
 
-  // Refresh React Flow cached handle bounds whenever shape, scale, explicit dimensions, portrait layout, or oval text/rows change
+  // Refresh React Flow cached handle bounds only when layout-affecting props actually change after mount
   useEffect(() => {
+    if (!hasMountedInternalsRef.current) {
+      hasMountedInternalsRef.current = true
+      return
+    }
     updateNodeInternals(id)
   }, [
     id,
@@ -479,22 +530,78 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
         />
       )}
 
-      {/* Timeline Visual Diff Pill */}
-      {data.diffStatus && (
-        <div
+      {/* Bottom-Left: Timeline Diff Pill + Linked Overmap Jump Pill (positioned below perimeter handles so bl/b/br ports never occlude clicks) */}
+      {(data.diffStatus || data.linkedEntityId) && (
+        <div className="absolute top-[calc(100%+7px)] left-1.5 flex items-center gap-1 z-[45]">
+          {data.diffStatus && (
+            <div
+              className={cn(
+                'px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border shadow-sm',
+                data.diffStatus === 'added' && 'bg-emerald-600 text-white border-emerald-400',
+                data.diffStatus === 'modified' && 'bg-amber-500 text-slate-950 border-amber-300',
+                data.diffStatus === 'removed' && 'bg-rose-700 text-white border-rose-400'
+              )}
+            >
+              {data.diffStatus === 'added'
+                ? '+ New'
+                : data.diffStatus === 'modified'
+                  ? '~ Changed'
+                  : 'Removed'}
+            </div>
+          )}
+          {data.linkedEntityId && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation()
+                window.dispatchEvent(
+                  new CustomEvent('dcc:jump-canonical-node', {
+                    detail: { canonicalNodeId: data.linkedEntityId }
+                  })
+                )
+              }}
+              title="Linked to Overmap entity — click to jump to Overmap"
+              aria-label={`Jump to ${data.label} on Overmap`}
+              className="nodrag nopan px-1.5 py-0.5 rounded-full bg-sky-600 hover:bg-sky-500 text-white border border-sky-300/80 shadow-sm inline-flex items-center gap-0.5 text-[9px] font-bold tracking-wide transition-colors cursor-pointer"
+            >
+              <ArrowUpRight size={10} strokeWidth={2.5} aria-hidden="true" />
+              <span>Overmap</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Bottom-Right: Stacked Nested Sub-Map Pill (positioned below perimeter handles so br port never occludes clicks) */}
+      {attachedSubMapBadge && (
+        <button
+          type="button"
+          onMouseDown={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            enterSubMap(id)
+          }}
+          title={
+            attachedSubMapBadge.playerVisible
+              ? `Open nested map "${attachedSubMapBadge.title || `${data.label}'s Map`}" (${attachedSubMapBadge.visibleSubCount} items · Player-Visible)`
+              : `Open nested map "${attachedSubMapBadge.title || `${data.label}'s Map`}" (${attachedSubMapBadge.visibleSubCount} items · Private DM Only)`
+          }
+          aria-label={`Open ${data.label} nested map (${attachedSubMapBadge.visibleSubCount} items)`}
           className={cn(
-            'absolute -bottom-3 left-3 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border shadow-sm z-20',
-            data.diffStatus === 'added' && 'bg-emerald-600 text-white border-emerald-400',
-            data.diffStatus === 'modified' && 'bg-amber-500 text-slate-950 border-amber-300',
-            data.diffStatus === 'removed' && 'bg-rose-700 text-white border-rose-400'
+            'nodrag nopan absolute top-[calc(100%+7px)] right-1.5 z-[45] px-1.5 py-0.5 rounded-full border shadow-sm inline-flex items-center gap-1 text-[9px] font-bold tracking-wide transition-colors cursor-pointer',
+            attachedSubMapBadge.playerVisible
+              ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-300/80'
+              : 'bg-indigo-700 hover:bg-indigo-600 text-white border-indigo-400/80'
           )}
         >
-          {data.diffStatus === 'added'
-            ? '+ New'
-            : data.diffStatus === 'modified'
-              ? '~ Changed'
-              : 'Removed'}
-        </div>
+          <Layers size={10} strokeWidth={2.5} aria-hidden="true" />
+          <span>{attachedSubMapBadge.visibleSubCount}</span>
+          {!attachedSubMapBadge.hideLocal && !attachedSubMapBadge.playerVisible && (
+            <EyeOff size={8} strokeWidth={2.5} className="text-amber-300" aria-hidden="true" />
+          )}
+        </button>
       )}
 
       {/* Top-Left Badges: DM Hidden / Locked / DM Secrets + Party Theory / Party Notes */}
@@ -522,9 +629,9 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
           {hasDmSecrets && !isPlayerView && (
             <div
               title="Has Private DM Secrets"
-              className="bg-amber-400 text-slate-950 border border-amber-600/50 p-1 rounded-full shadow-sm"
+              className="w-5 h-5 flex items-center justify-center bg-amber-400 text-slate-950 border border-amber-600/50 rounded-full shadow-sm"
             >
-              <Lock size={10} strokeWidth={2.5} />
+              <VenetianMask size={14} strokeWidth={2.2} aria-hidden="true" />
             </div>
           )}
           {isTheoryPin && (
@@ -573,10 +680,10 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
       {/* Unified Perimeter Connection Points (pre-populated + custom, fully movable & customizable) */}
       <CustomPerimeterHandles
         nodeId={id}
-        ports={resolveNodePerimeterPorts(data, false)}
+        ports={perimeterPorts}
         localWidth={localWidth}
         localHeight={localHeight}
-        shapeKey={resolveNodeShapeKey(data, false)}
+        shapeKey={perimeterShapeKey}
         defaultAccentColor={resolveDefaultNodePortAccent({
           entityType: data.entityType,
           customCategoryColor: !isBuiltIn ? baseCustomColor : undefined,
@@ -600,6 +707,9 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
           <img
             src={data.portrait}
             alt={data.label}
+            width={270}
+            height={112}
+            decoding="async"
             className="w-full h-full object-cover object-top pointer-events-none select-none"
           />
         </div>
@@ -617,6 +727,9 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
           <img
             src={data.portrait}
             alt={data.label}
+            width={40}
+            height={40}
+            decoding="async"
             className="entity-card-token w-10 h-10 rounded-full object-cover border-2 border-current/40 shrink-0 shadow-sm pointer-events-none select-none"
           />
         ) : (

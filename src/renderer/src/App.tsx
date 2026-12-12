@@ -1,10 +1,8 @@
-import { useMemo, useEffect, useState, useRef, useCallback } from 'react'
+import { memo, useMemo, useEffect, useState, useRef, useCallback } from 'react'
 import {
   ReactFlow,
-  Background,
   Controls,
   MiniMap,
-  BackgroundVariant,
   ConnectionMode,
   ReactFlowProvider,
   useReactFlow,
@@ -20,20 +18,27 @@ import {
   CanvasTheme,
   DragSnapOption,
   FieldDiffEntry,
+  MapStackFrame,
   PlayerWindowCommand
 } from './types'
 import EntityNode from './components/nodes/EntityNode'
 import GroupNode, { resolveGroupTint } from './components/nodes/GroupNode'
 import CustomEdge from './components/edges/CustomEdge'
+import { SharedEdgeMarkers } from './components/edges/SharedEdgeMarkers'
+import { FastCanvasGrid } from './components/FastCanvasGrid'
 import Legend, { LegendExportStamp } from './components/Legend'
 import Sidebar from './components/Sidebar'
 import PlayerInspector from './components/PlayerInspector'
+import MapBreadcrumbBar from './components/MapBreadcrumbBar'
+import SubMapImportModal, { PendingSubMapImport } from './components/SubMapImportModal'
 import ContextMenu, { ContextMenuState } from './components/ContextMenu'
 import TimelineBar, { SessionTimelineTray } from './components/TimelineBar'
 import BookmarksBar from './components/BookmarksBar'
 import CommandPaletteModal, { QuickCommandAction } from './components/CommandPaletteModal'
 import ShareExportModal, { ShareTabId } from './components/ShareExportModal'
 import FeatureTourCard from './components/FeatureTourCard'
+import { UpdateModal } from './components/UpdateModal'
+import { UpdateToast } from './components/UpdateToast'
 import { AppLogoIcon } from './components/AppLogoIcon'
 import { NativeModal, ConfirmModal } from './components/NativeModal'
 import {
@@ -42,9 +47,19 @@ import {
   computeNodeDiffFields,
   computeSnapshotDiff,
   hasPersistentCampaignDiff,
+  migrateLoadedCampaign,
   PersistentCampaignSlice,
-  serializeCampaign
+  serializeCampaign,
+  serializeSubMapAsStandaloneCampaign
 } from './utils/campaignSerializer'
+import {
+  collectAllMapNodes,
+  findGlobalNodeById,
+  findLinkedOccurrencesInOtherMaps,
+  findSubMapImportMatches,
+  formatCrossMapDeleteMessage,
+  materializeCampaignGraphs
+} from './utils/subMapPipeline'
 import { sanitizeCampaignForPlayers } from './utils/playerSanitizer'
 import { normalizeHexColor } from './utils/colorUtils'
 import {
@@ -54,6 +69,22 @@ import {
   DRAG_SNAP_OPTIONS,
   resolveNodeSize
 } from './utils/graphPipeline'
+import {
+  CanvasPerfMode,
+  PERF_MODE_LABELS,
+  applyPerfModeAttribute,
+  loadSavedPerfMode,
+  persistPerfMode,
+  shouldVirtualizeViewport
+} from './utils/perfMode'
+import {
+  UpdateStateSnapshot,
+  buildReleasePageUrl,
+  loadAutoCheckEnabled,
+  loadSkippedVersion,
+  persistAutoCheckEnabled,
+  persistSkippedVersion
+} from '../../shared/updaterUtils'
 import { toPng } from 'html-to-image'
 import {
   Search,
@@ -79,8 +110,15 @@ import {
   Grid3x3,
   ChevronUp,
   ChevronDown,
-  Eye
+  Eye,
+  Gauge,
+  Download,
+  RefreshCw,
+  RotateCcw
 } from 'lucide-react'
+
+const INITIAL_APP_VERSION =
+  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.0.1'
 
 const AUTO_SAVE_STORAGE_KEY = 'dcc:auto-save-enabled'
 const AUTO_SAVE_DEBOUNCE_MS = 2000
@@ -89,7 +127,7 @@ function formatSavedClock(): string {
   return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
-function EdgeProxyNode({ data }: { data: any }) {
+const EdgeProxyNode = memo(function EdgeProxyNode({ data }: { data: any }) {
   const isVisible = !!data?.selected
   const opacityClass = isVisible ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
   return (
@@ -110,7 +148,7 @@ function EdgeProxyNode({ data }: { data: any }) {
       />
     </div>
   )
-}
+})
 
 const nodeTypes = {
   entity: EntityNode,
@@ -139,6 +177,15 @@ function FlowCanvas() {
     setCanvasTheme,
     nodes,
     edges,
+    rootNodes,
+    rootEdges,
+    subMaps,
+    activeMapStack,
+    enterSubMap,
+    navigateMapStackTo,
+    navigateToMapPath,
+    importSubMapForOwner,
+    updateSubMapMeta,
     snapshots,
     cameraBookmarks,
     activeSnapshotId,
@@ -207,6 +254,11 @@ function FlowCanvas() {
   const [searchMatchIndex, setSearchMatchIndex] = useState(0)
   const [showCommandPalette, setShowCommandPalette] = useState(false)
   const [showMiniMap, setShowMiniMap] = useState(false)
+  const [perfMode, setPerfMode] = useState<CanvasPerfMode>(loadSavedPerfMode)
+  const [isConnectingWire, setIsConnectingWire] = useState(false)
+  const mapWrapperRef = useRef<HTMLDivElement>(null)
+  const moveEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const playerSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [isAltPressed, setIsAltPressed] = useState(false)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [previewSelection, setPreviewSelection] = useState<{
@@ -239,6 +291,25 @@ function FlowCanvas() {
   const queuedPlayerCommandRef = useRef<PlayerWindowCommand | null>(null)
 
   const [showHelpModal, setShowHelpModal] = useState(false)
+  const [showUpdateModal, setShowUpdateModal] = useState(false)
+  const [autoCheckUpdates, setAutoCheckUpdates] = useState<boolean>(loadAutoCheckEnabled)
+  const [skippedUpdateVersion, setSkippedUpdateVersion] = useState<string | null>(
+    loadSkippedVersion
+  )
+  const [dismissedToastKey, setDismissedToastKey] = useState<string | null>(null)
+  const hasElectronUpdaterApi = Boolean(
+    typeof window !== 'undefined' && window.api?.checkForUpdates
+  )
+  const [updateState, setUpdateState] = useState<UpdateStateSnapshot>(() => ({
+    phase: 'idle',
+    currentVersion: INITIAL_APP_VERSION,
+    releaseUrl: buildReleasePageUrl(),
+    installMode: hasElectronUpdaterApi ? 'auto' : 'dev',
+    installModeReason: hasElectronUpdaterApi
+      ? undefined
+      : 'Browser dev preview — download packaged desktop installers from GitHub Releases.',
+    lastCheckManual: false
+  }))
   const [showTour, setShowTour] = useState(false)
   const [showLoadDemoConfirm, setShowLoadDemoConfirm] = useState(false)
   const [timelineExpanded, setTimelineExpanded] = useState(false)
@@ -248,6 +319,28 @@ function FlowCanvas() {
   const [pendingDeleteEdgeId, setPendingDeleteEdgeId] = useState<string | null>(null)
   const [pendingDeleteGroupId, setPendingDeleteGroupId] = useState<string | null>(null)
   const [pendingDeleteSelectionIds, setPendingDeleteSelectionIds] = useState<string[] | null>(null)
+  const [pendingSubMapImport, setPendingSubMapImport] = useState<PendingSubMapImport | null>(null)
+  const subMapFileInputRef = useRef<HTMLInputElement>(null)
+  const pendingSubMapOwnerIdRef = useRef<string | null>(null)
+  const skipNextMapSwitchFitRef = useRef(false)
+  const prevActiveMapIdRef = useRef<string | null>(null)
+
+  const captureLiveSlice = useCallback((): PersistentCampaignSlice => {
+    const st = useStore.getState()
+    const graphs = materializeCampaignGraphs(st)
+    return capturePersistentCampaignSlice({
+      campaignEdition: st.campaignEdition,
+      campaignTitle: st.campaignTitle,
+      canvasTheme: st.canvasTheme,
+      nodes: graphs.rootNodes,
+      edges: graphs.rootEdges,
+      connectionPresets: st.connectionPresets,
+      customEntityTypes: st.customEntityTypes,
+      snapshots: st.snapshots,
+      cameraBookmarks: st.cameraBookmarks,
+      subMaps: graphs.subMaps
+    })
+  }, [])
 
   const tourTriggerRef = useRef<HTMLButtonElement>(null)
   const topToolbarRef = useRef<HTMLElement>(null)
@@ -264,7 +357,7 @@ function FlowCanvas() {
   activeFilePathRef.current = activeFilePath
 
   if (!lastSavedSliceRef.current) {
-    lastSavedSliceRef.current = capturePersistentCampaignSlice(useStore.getState())
+    lastSavedSliceRef.current = captureLiveSlice()
   }
 
   const activeFileName = useMemo(
@@ -527,15 +620,17 @@ function FlowCanvas() {
     if (!window.api?.pushPlayerWindowState) return
     const st = useStore.getState()
     if (st.campaignEdition === 'player') return
+    const graphs = materializeCampaignGraphs(st)
     const payload = sanitizeCampaignForPlayers({
       campaignTitle: st.campaignTitle,
       canvasTheme: st.canvasTheme,
-      nodes: st.nodes,
-      edges: st.edges,
+      nodes: graphs.rootNodes,
+      edges: graphs.rootEdges,
       connectionPresets: st.connectionPresets,
       customEntityTypes: st.customEntityTypes,
       snapshots: st.snapshots,
-      cameraBookmarks: st.cameraBookmarks
+      cameraBookmarks: st.cameraBookmarks,
+      subMaps: graphs.subMaps
     })
     window.api.pushPlayerWindowState(payload)
   }, [])
@@ -579,9 +674,52 @@ function FlowCanvas() {
     return () => window.removeEventListener('dcc:announce', onAnnounce)
   }, [])
 
+  const isAnyNodeInteracting = useMemo(
+    () => nodes.some((n) => Boolean(n.dragging || n.resizing)),
+    [nodes]
+  )
+
+  useEffect(() => {
+    applyPerfModeAttribute(perfMode)
+  }, [perfMode])
+
+  useEffect(() => {
+    return () => {
+      if (moveEndTimerRef.current) clearTimeout(moveEndTimerRef.current)
+      if (playerSyncTimerRef.current) clearTimeout(playerSyncTimerRef.current)
+    }
+  }, [])
+
+  const handleChangePerfMode = useCallback((next: CanvasPerfMode) => {
+    setPerfMode(next)
+    persistPerfMode(next)
+    applyPerfModeAttribute(next)
+    setPoliteSaveAnnouncement(`Canvas performance set to ${PERF_MODE_LABELS[next]}`)
+  }, [])
+
+  const handleViewportMoveStart = useCallback(() => {
+    if (moveEndTimerRef.current) {
+      clearTimeout(moveEndTimerRef.current)
+      moveEndTimerRef.current = null
+    }
+    mapWrapperRef.current?.classList.add('dcc-viewport-moving')
+  }, [])
+
+  const handleViewportMoveEnd = useCallback(() => {
+    if (moveEndTimerRef.current) clearTimeout(moveEndTimerRef.current)
+    moveEndTimerRef.current = setTimeout(() => {
+      moveEndTimerRef.current = null
+      mapWrapperRef.current?.classList.remove('dcc-viewport-moving')
+    }, 120)
+  }, [])
+
   // Live-sync public graph changes to Player Screen unless paused or in Player Edition
   useEffect(() => {
     if (isPlayerEdition) {
+      if (playerSyncTimerRef.current) {
+        clearTimeout(playerSyncTimerRef.current)
+        playerSyncTimerRef.current = null
+      }
       if (isPlayerScreenOpen) {
         window.api?.closePlayerWindow?.()
         setIsPlayerScreenOpen(false)
@@ -590,14 +728,39 @@ function FlowCanvas() {
       }
       return
     }
-    if (!isPlayerScreenOpen || isPlayerSyncPaused) return
+    if (!isPlayerScreenOpen || isPlayerSyncPaused) {
+      if (playerSyncTimerRef.current) {
+        clearTimeout(playerSyncTimerRef.current)
+        playerSyncTimerRef.current = null
+      }
+      return
+    }
+    // Throttle IPC cloning & sanitization to ~8Hz while actively dragging/resizing; push immediately on drop
+    if (isAnyNodeInteracting) {
+      if (!playerSyncTimerRef.current) {
+        playerSyncTimerRef.current = setTimeout(() => {
+          playerSyncTimerRef.current = null
+          pushSanitizedStateToPlayerWindow()
+        }, 120)
+      }
+      return
+    }
+    if (playerSyncTimerRef.current) {
+      clearTimeout(playerSyncTimerRef.current)
+      playerSyncTimerRef.current = null
+    }
     pushSanitizedStateToPlayerWindow()
   }, [
     isPlayerEdition,
     isPlayerScreenOpen,
     isPlayerSyncPaused,
+    isAnyNodeInteracting,
     nodes,
     edges,
+    rootNodes,
+    rootEdges,
+    subMaps,
+    activeMapStack,
     connectionPresets,
     customEntityTypes,
     snapshots,
@@ -788,47 +951,69 @@ function FlowCanvas() {
 
   const buildSerializedPayload = useCallback(() => {
     const st = useStore.getState()
+    const graphs = materializeCampaignGraphs(st)
     return serializeCampaign({
       edition: st.campaignEdition,
       campaignTitle: st.campaignTitle,
       canvasTheme: st.canvasTheme,
-      nodes: st.nodes,
-      edges: st.edges,
+      nodes: graphs.rootNodes,
+      edges: graphs.rootEdges,
       connectionPresets: st.connectionPresets,
       customEntityTypes: st.customEntityTypes,
       snapshots: st.snapshots,
-      cameraBookmarks: st.cameraBookmarks
+      cameraBookmarks: st.cameraBookmarks,
+      subMaps: graphs.subMaps
     })
   }, [])
+
+  const materializedCampaignGraphs = useMemo(
+    () =>
+      materializeCampaignGraphs({
+        nodes,
+        edges,
+        rootNodes,
+        rootEdges,
+        subMaps,
+        activeMapStack
+      }),
+    [nodes, edges, rootNodes, rootEdges, subMaps, activeMapStack]
+  )
+
+  const activeMapId =
+    activeMapStack.length > 0 ? activeMapStack[activeMapStack.length - 1].subMapId : null
+  const activeSubMap = activeMapId ? subMaps[activeMapId] || null : null
+
+  const globalAccessibleNodes = useMemo(
+    () =>
+      Object.keys(materializedCampaignGraphs.subMaps).length > 0
+        ? collectAllMapNodes(materializedCampaignGraphs, activeMapId, hideSecrets)
+        : undefined,
+    [materializedCampaignGraphs, activeMapId, hideSecrets]
+  )
 
   const currentPersistentSlice = useMemo<PersistentCampaignSlice>(
     () => ({
       campaignEdition,
       campaignTitle,
       canvasTheme,
-      nodes,
-      edges,
+      nodes: materializedCampaignGraphs.rootNodes,
+      edges: materializedCampaignGraphs.rootEdges,
       connectionPresets,
       customEntityTypes,
       snapshots,
-      cameraBookmarks
+      cameraBookmarks,
+      subMaps: materializedCampaignGraphs.subMaps
     }),
     [
       campaignEdition,
       campaignTitle,
       canvasTheme,
-      nodes,
-      edges,
+      materializedCampaignGraphs,
       connectionPresets,
       customEntityTypes,
       snapshots,
       cameraBookmarks
     ]
-  )
-
-  const isAnyNodeInteracting = useMemo(
-    () => nodes.some((n) => Boolean(n.dragging || n.resizing)),
-    [nodes]
   )
 
   // Sync dirty state to main process so window close only prompts when real changes are unsaved
@@ -855,6 +1040,15 @@ function FlowCanvas() {
 
   // Persistent-Content Dirty Tracking & Debounced Auto-Save
   useEffect(() => {
+    // Defer deep diffing & disk writes while a card or group is actively mid-drag or mid-resize
+    if (isAnyNodeInteracting) {
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current)
+        timeoutRef.current = null
+      }
+      return
+    }
+
     const dirtyNow = hasPersistentCampaignDiff(lastSavedSliceRef.current, currentPersistentSlice)
     setIsDirty(dirtyNow)
 
@@ -892,16 +1086,11 @@ function FlowCanvas() {
 
     setSaveStatus(activeFilePath ? 'Unsaved…' : 'Pick file (Ctrl+S)')
 
-    // Defer disk writes while a card or group is actively mid-drag or mid-resize
-    if (isAnyNodeInteracting) {
-      return
-    }
-
     timeoutRef.current = setTimeout(async () => {
       timeoutRef.current = null
       if (!autoSaveEnabledRef.current) return
 
-      const savingSlice = capturePersistentCampaignSlice(useStore.getState())
+      const savingSlice = captureLiveSlice()
       if (!hasPersistentCampaignDiff(lastSavedSliceRef.current, savingSlice)) {
         setIsDirty(false)
         return
@@ -920,10 +1109,7 @@ function FlowCanvas() {
         lastSavedSliceRef.current = savingSlice
         if (res.filePath) setActiveFilePath(res.filePath)
         setLastSavedAt(formatSavedClock())
-        const stillDirty = hasPersistentCampaignDiff(
-          savingSlice,
-          capturePersistentCampaignSlice(useStore.getState())
-        )
+        const stillDirty = hasPersistentCampaignDiff(savingSlice, captureLiveSlice())
         setIsDirty(stillDirty)
         if (!stillDirty) {
           setSaveStatus('Auto-saved')
@@ -958,7 +1144,7 @@ function FlowCanvas() {
         clearTimeout(timeoutRef.current)
         timeoutRef.current = null
       }
-      const savingSlice = capturePersistentCampaignSlice(useStore.getState())
+      const savingSlice = captureLiveSlice()
       const data = buildSerializedPayload()
       setIsSaving(true)
       setSaveStatus('Saving…')
@@ -971,10 +1157,7 @@ function FlowCanvas() {
         lastSavedSliceRef.current = savingSlice
         if (res.filePath) setActiveFilePath(res.filePath)
         setLastSavedAt(formatSavedClock())
-        const stillDirty = hasPersistentCampaignDiff(
-          savingSlice,
-          capturePersistentCampaignSlice(useStore.getState())
-        )
+        const stillDirty = hasPersistentCampaignDiff(savingSlice, captureLiveSlice())
         setIsDirty(stillDirty)
         if (!stillDirty) {
           setSaveStatus('Saved')
@@ -982,10 +1165,7 @@ function FlowCanvas() {
         }
         return true
       } else if (res?.canceled) {
-        const nowDirty = hasPersistentCampaignDiff(
-          lastSavedSliceRef.current,
-          capturePersistentCampaignSlice(useStore.getState())
-        )
+        const nowDirty = hasPersistentCampaignDiff(lastSavedSliceRef.current, captureLiveSlice())
         setIsDirty(nowDirty)
         setSaveStatus(
           nowDirty
@@ -1008,6 +1188,341 @@ function FlowCanvas() {
 
   const handleSave = useCallback(() => performManualSave(false), [performManualSave])
   const handleSaveAs = useCallback(() => performManualSave(true), [performManualSave])
+
+  // GitHub Auto-Updater subscription & 4s deferred startup check (offline-silent, opt-out)
+  useEffect(() => {
+    const api = window.api
+    if (!api?.getUpdateState || !api?.onUpdateState) return
+    let cancelled = false
+    api
+      .getUpdateState()
+      .then((snapshot) => {
+        if (!cancelled && snapshot) setUpdateState(snapshot)
+      })
+      .catch(() => {
+        // Ignore IPC startup read failure
+      })
+    const off = api.onUpdateState((next) => {
+      if (!cancelled && next) setUpdateState(next)
+    })
+    let startupTimer: ReturnType<typeof setTimeout> | null = null
+    if (loadAutoCheckEnabled() && api.checkForUpdates) {
+      startupTimer = setTimeout(() => {
+        void api.checkForUpdates({ manual: false })
+      }, 4000)
+    }
+    return () => {
+      cancelled = true
+      off()
+      if (startupTimer) clearTimeout(startupTimer)
+    }
+  }, [])
+
+  const handleCheckForUpdatesNow = useCallback(async () => {
+    if (!window.api?.checkForUpdates) return
+    await window.api.checkForUpdates({ manual: true })
+  }, [])
+
+  const handleOpenUpdateModal = useCallback(
+    (triggerCheck = false) => {
+      setShowUpdateModal(true)
+      if (
+        triggerCheck &&
+        window.api?.checkForUpdates &&
+        (updateState.phase === 'idle' ||
+          updateState.phase === 'not-available' ||
+          updateState.phase === 'error')
+      ) {
+        void window.api.checkForUpdates({ manual: true })
+      }
+    },
+    [updateState.phase]
+  )
+
+  const handleDownloadUpdateNow = useCallback(async () => {
+    if (!window.api?.downloadUpdate) return
+    await window.api.downloadUpdate()
+  }, [])
+
+  const handleInstallUpdateNow = useCallback(async () => {
+    if (!window.api?.installUpdate) return
+    await window.api.installUpdate()
+  }, [])
+
+  const handleSaveAndInstallUpdate = useCallback(async () => {
+    const saved = await handleSave()
+    if (!saved) return
+    await window.api?.installUpdate?.()
+  }, [handleSave])
+
+  const handleOpenUpdateReleasePage = useCallback((version?: string) => {
+    if (window.api?.openUpdateReleasePage) {
+      void window.api.openUpdateReleasePage(version)
+      return
+    }
+    window.open(buildReleasePageUrl(version), '_blank', 'noopener,noreferrer')
+  }, [])
+
+  const handleToggleAutoCheckUpdates = useCallback((enabled: boolean) => {
+    setAutoCheckUpdates(enabled)
+    persistAutoCheckEnabled(enabled)
+    setPoliteSaveAnnouncement(
+      enabled ? 'Automatic update checks enabled' : 'Automatic update checks disabled'
+    )
+  }, [])
+
+  const handleSkipUpdateVersion = useCallback((version: string | null) => {
+    setSkippedUpdateVersion(version)
+    persistSkippedVersion(version)
+    setPoliteSaveAnnouncement(
+      version ? `Skipped update notifications for v${version}` : 'Update notifications restored'
+    )
+  }, [])
+
+  const handleNavigateGlobal = useCallback(
+    (target: { nodeId?: string; edgeId?: string; mapPath: MapStackFrame[] }) => {
+      const stBefore = useStore.getState()
+      const currentMapId =
+        stBefore.activeMapStack.length > 0
+          ? stBefore.activeMapStack[stBefore.activeMapStack.length - 1].subMapId
+          : null
+      const targetMapId =
+        target.mapPath.length > 0 ? target.mapPath[target.mapPath.length - 1].subMapId : null
+      if (targetMapId !== currentMapId) {
+        skipNextMapSwitchFitRef.current = true
+      }
+      navigateToMapPath(target.mapPath, target.nodeId)
+      requestAnimationFrame(() => {
+        const st = useStore.getState()
+        if (target.nodeId) {
+          const found = st.nodes.find((n) => n.id === target.nodeId)
+          if (found) {
+            const { w, h } = resolveNodeSize(found)
+            setCenter(found.position.x + w / 2, found.position.y + h / 2, {
+              zoom: found.type === 'groupRegion' || found.data?.isGroup ? 0.92 : 1.15,
+              duration: 420
+            })
+            return
+          }
+        } else if (target.edgeId) {
+          st.setNodes(st.nodes.map((n) => ({ ...n, selected: false })))
+          st.setEdges(st.edges.map((e) => ({ ...e, selected: e.id === target.edgeId })))
+          const edge = st.edges.find((e) => e.id === target.edgeId)
+          if (edge) {
+            const s = st.nodes.find((n) => n.id === edge.source)
+            const t = st.nodes.find((n) => n.id === edge.target)
+            if (s && t) {
+              const { w: sw, h: sh } = resolveNodeSize(s)
+              const { w: tw, h: th } = resolveNodeSize(t)
+              setCenter(
+                (s.position.x + sw / 2 + t.position.x + tw / 2) / 2,
+                (s.position.y + sh / 2 + t.position.y + th / 2) / 2,
+                { zoom: 1.08, duration: 420 }
+              )
+              return
+            }
+          }
+        }
+        fitView({ padding: 0.14, maxZoom: 1.15, duration: 350 })
+      })
+    },
+    [navigateToMapPath, setCenter, fitView]
+  )
+
+  const handleJumpCanonicalNode = useCallback(
+    (canonicalNodeId: string) => {
+      const st = useStore.getState()
+      const graphs = materializeCampaignGraphs(st)
+      const hideLocal = st.isPlayerView || st.campaignEdition === 'player'
+      const ref = findGlobalNodeById(graphs, canonicalNodeId, hideLocal)
+      if (!ref) return
+      handleNavigateGlobal({ nodeId: ref.node.id, mapPath: ref.mapPath })
+    },
+    [handleNavigateGlobal]
+  )
+
+  // Listen for canonical Overmap jump clicks from linked card pills
+  useEffect(() => {
+    const onJumpCanonical = (e: Event) => {
+      const canonicalNodeId = (e as CustomEvent<{ canonicalNodeId?: string }>).detail
+        ?.canonicalNodeId
+      if (canonicalNodeId) {
+        handleJumpCanonicalNode(canonicalNodeId)
+      }
+    }
+    window.addEventListener('dcc:jump-canonical-node', onJumpCanonical)
+    return () => window.removeEventListener('dcc:jump-canonical-node', onJumpCanonical)
+  }, [handleJumpCanonicalNode])
+
+  // Smoothly frame the newly entered map whenever switching between Overmap & Sub-Maps
+  useEffect(() => {
+    if (prevActiveMapIdRef.current === activeMapId) return
+    prevActiveMapIdRef.current = activeMapId
+    if (skipNextMapSwitchFitRef.current) {
+      skipNextMapSwitchFitRef.current = false
+      return
+    }
+    const timer = setTimeout(() => {
+      const st = useStore.getState()
+      if (st.nodes.length > 0) {
+        fitView({ padding: 0.2, maxZoom: 1.1, duration: 300 })
+      }
+    }, 110)
+    return () => clearTimeout(timer)
+  }, [activeMapId, fitView])
+
+  const openSubMapImportReview = useCallback((ownerNodeId: string, rawText: string, fileName?: string) => {
+    try {
+      const parsed = JSON.parse(rawText)
+      if (!parsed || !Array.isArray(parsed.nodes)) {
+        setSaveStatus('Invalid file format')
+        setPoliteSaveAnnouncement('Selected file is not a valid campaign map JSON')
+        return
+      }
+      const st = useStore.getState()
+      const graphs = materializeCampaignGraphs(st)
+      const activeFrame =
+        st.activeMapStack.length > 0 ? st.activeMapStack[st.activeMapStack.length - 1] : null
+      const isUpdatingActiveSubMap = Boolean(activeFrame && activeFrame.ownerNodeId === ownerNodeId)
+      let owner = st.nodes.find((n) => n.id === ownerNodeId)
+      if (!owner && isUpdatingActiveSubMap && activeFrame) {
+        const parentMapId =
+          st.activeMapStack.length > 1
+            ? st.activeMapStack[st.activeMapStack.length - 2].subMapId
+            : null
+        const parentNodes = parentMapId
+          ? graphs.subMaps[parentMapId]?.nodes || []
+          : graphs.rootNodes
+        owner = parentNodes.find((n) => n.id === ownerNodeId)
+      }
+      if (!owner) return
+      const migrated = migrateLoadedCampaign(parsed)
+      const ancestorStack = isUpdatingActiveSubMap
+        ? st.activeMapStack.slice(0, -1)
+        : st.activeMapStack
+      const matches = findSubMapImportMatches(migrated.nodes, graphs, ancestorStack)
+      const existingSubId = isUpdatingActiveSubMap ? activeFrame!.subMapId : owner.data.subMapId
+      const existingSub = existingSubId ? graphs.subMaps[existingSubId] : undefined
+
+      setPendingSubMapImport({
+        ownerNodeId,
+        ownerLabel: owner.data.label || 'Unnamed Entity',
+        hasExistingSubMap: Boolean(existingSub),
+        existingNodeCount: existingSub?.nodes.length || 0,
+        fileName,
+        rawCampaign: parsed,
+        importedTitle: migrated.campaignTitle,
+        importedNodeCount: migrated.nodes.length,
+        importedEdgeCount: migrated.edges.length,
+        importedNestedSubMapCount: Object.keys(migrated.subMaps || {}).length,
+        matches
+      })
+    } catch {
+      setSaveStatus('Invalid file format')
+      setPoliteSaveAnnouncement('Could not parse sub-map JSON file')
+    }
+  }, [])
+
+  const handleRequestImportSubMap = useCallback(
+    async (ownerNodeId: string) => {
+      if (window.api?.importSubMapFile) {
+        const res = await window.api.importSubMapFile()
+        if (res.success && res.data) {
+          const shortName = res.filePath ? res.filePath.split(/[\\/]/).pop() : undefined
+          openSubMapImportReview(ownerNodeId, res.data, shortName)
+        }
+        return
+      }
+      // Browser dev fallback via hidden <input type="file">
+      pendingSubMapOwnerIdRef.current = ownerNodeId
+      if (subMapFileInputRef.current) {
+        subMapFileInputRef.current.value = ''
+        subMapFileInputRef.current.click()
+      }
+    },
+    [openSubMapImportReview]
+  )
+
+  const handleConfirmSubMapImport = useCallback(
+    (options: {
+      mode: 'replace' | 'merge'
+      playerVisible: boolean
+      linkMap: Record<string, string>
+      title: string
+    }) => {
+      if (!pendingSubMapImport) return
+      const res = importSubMapForOwner(
+        pendingSubMapImport.ownerNodeId,
+        pendingSubMapImport.rawCampaign,
+        { ...options, autoEnter: true }
+      )
+      setPendingSubMapImport(null)
+      if (res) {
+        setPoliteSaveAnnouncement(
+          `Attached nested map (${res.importedNodes} entities, ${res.linkedCount} linked to Overmap)`
+        )
+      }
+    },
+    [pendingSubMapImport, importSubMapForOwner]
+  )
+
+  const handleRequestExportSubMap = useCallback(async (ownerNodeIdOrActive: string, isCurrentActive = false) => {
+    const st = useStore.getState()
+    const graphs = materializeCampaignGraphs(st)
+    let targetSub = isCurrentActive && st.activeMapStack.length > 0
+      ? graphs.subMaps[st.activeMapStack[st.activeMapStack.length - 1].subMapId]
+      : undefined
+    let fallbackLabel = isCurrentActive && st.activeMapStack.length > 0
+      ? `${st.activeMapStack[st.activeMapStack.length - 1].ownerLabel} Map`
+      : 'Nested Map'
+
+    if (!isCurrentActive) {
+      const owner = st.nodes.find((n) => n.id === ownerNodeIdOrActive)
+      if (owner?.data?.subMapId) {
+        targetSub = graphs.subMaps[owner.data.subMapId]
+        fallbackLabel = `${owner.data.label || 'Entity'} Map`
+      }
+    }
+    if (!targetSub) return
+
+    const json = serializeSubMapAsStandaloneCampaign({
+      subMap: targetSub,
+      fallbackTitle: fallbackLabel,
+      fallbackTheme: st.canvasTheme,
+      connectionPresets: st.connectionPresets,
+      customEntityTypes: st.customEntityTypes,
+      allSubMaps: graphs.subMaps
+    })
+    const suggestedName = targetSub.title?.trim() || fallbackLabel
+
+    if (window.api?.exportSubMapFile) {
+      const res = await window.api.exportSubMapFile(json, suggestedName)
+      if (res.success) {
+        setPoliteSaveAnnouncement(`Exported nested map "${suggestedName}"`)
+      }
+      return
+    }
+    // Browser fallback download
+    const blob = new Blob([json], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${suggestedName.replace(/[<>:"/\\|?*]+/g, '-')}.json`
+    a.click()
+    URL.revokeObjectURL(url)
+  }, [])
+
+  const handleSyncSubMapToPlayerWindow = useCallback(() => {
+    const st = useStore.getState()
+    if (!isPlayerScreenOpen || st.activeMapStack.length === 0) return
+    const cur = st.subMaps[st.activeMapStack[st.activeMapStack.length - 1].subMapId]
+    if (!cur?.playerVisible) return
+    pushSanitizedStateToPlayerWindow()
+    window.api?.pushPlayerWindowCommand?.({
+      type: 'navigateMap',
+      mapStack: st.activeMapStack
+    })
+  }, [isPlayerScreenOpen, pushSanitizedStateToPlayerWindow])
 
   // Global Keyboard Shortcuts
   useEffect(() => {
@@ -1040,6 +1555,16 @@ function FlowCanvas() {
       }
 
       if (isTyping) return
+
+      // Alt+ArrowLeft or Alt+Backspace pops up one level from a nested sub-map
+      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'Backspace')) {
+        const stackLen = useStore.getState().activeMapStack.length
+        if (stackLen > 0) {
+          e.preventDefault()
+          navigateMapStackTo(stackLen - 1)
+          return
+        }
+      }
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault()
@@ -1268,7 +1793,7 @@ function FlowCanvas() {
     }
     await window.api.clearActiveCampaign?.('Untitled Campaign')
     useStore.getState().resetBlankMap()
-    lastSavedSliceRef.current = capturePersistentCampaignSlice(useStore.getState())
+    lastSavedSliceRef.current = captureLiveSlice()
     setActiveFilePath(null)
     setIsDirty(false)
     setLastSavedAt(null)
@@ -1286,7 +1811,7 @@ function FlowCanvas() {
           timeoutRef.current = null
         }
         useStore.getState().loadCampaignState(parsed)
-        lastSavedSliceRef.current = capturePersistentCampaignSlice(useStore.getState())
+        lastSavedSliceRef.current = captureLiveSlice()
         setActiveFilePath(res.filePath || null)
         setIsDirty(false)
         setLastSavedAt(formatSavedClock())
@@ -1363,6 +1888,7 @@ function FlowCanvas() {
   // Rapid creation when dragging a connection into empty space
   const handleConnectStart: OnConnectStart = useCallback((_, params) => {
     if (!params.nodeId) return
+    setIsConnectingWire(true)
     connectingFromRef.current = {
       nodeId: params.nodeId,
       handleId: params.handleId,
@@ -1372,6 +1898,7 @@ function FlowCanvas() {
 
   const handleConnectEnd: OnConnectEnd = useCallback(
     (event, connectionState) => {
+      setIsConnectingWire(false)
       const from = connectingFromRef.current
       connectingFromRef.current = null
       if (isReadOnlyCanvas || !from || connectionState.isValid) return
@@ -1481,7 +2008,8 @@ function FlowCanvas() {
         connectionPresets,
         degrees,
         degreeMode,
-        searchQuery
+        searchQuery,
+        lazyEdgeProxies: !isConnectingWire
       }),
     [
       baseNodes,
@@ -1492,7 +2020,8 @@ function FlowCanvas() {
       connectionPresets,
       degrees,
       degreeMode,
-      searchQuery
+      searchQuery,
+      isConnectingWire
     ]
   )
 
@@ -1646,6 +2175,24 @@ function FlowCanvas() {
       category: 'Navigation',
       onRun: () => fitView({ padding: 0.16, maxZoom: 1.15, duration: 350 })
     })
+    if (activeMapStack.length > 0) {
+      actions.push({
+        id: 'return-overmap',
+        label: 'Return to Campaign Overmap',
+        shortcut: 'Alt+←',
+        category: 'Navigation',
+        onRun: () => navigateMapStackTo(0)
+      })
+    }
+    if (!isReadOnlyCanvas && selectedNodes.length === 1) {
+      const selOne = selectedNodes[0]
+      actions.push({
+        id: 'import-submap-selected',
+        label: `Attach / Import Nested Map onto "${selOne.data.label}"…`,
+        category: 'Nested Maps',
+        onRun: () => void handleRequestImportSubMap(selOne.id)
+      })
+    }
     actions.push({
       id: 'toggle-minimap',
       label: showMiniMap ? 'Hide MiniMap Radar' : 'Show MiniMap Radar',
@@ -1738,6 +2285,27 @@ function FlowCanvas() {
       onRun: toggleDarkMode
     })
     actions.push({
+      id: 'cycle-perf-mode',
+      label: `Canvas Performance: ${PERF_MODE_LABELS[perfMode]} (Cycle)`,
+      category: 'Appearance',
+      onRun: () => {
+        const order: CanvasPerfMode[] = ['auto', 'low-spec', 'quality']
+        const next = order[(order.indexOf(perfMode) + 1) % order.length]
+        handleChangePerfMode(next)
+      }
+    })
+    actions.push({
+      id: 'check-updates',
+      label:
+        updateState.phase === 'downloaded' && updateState.availableVersion
+          ? `Restart & Install Update (v${updateState.availableVersion})`
+          : updateState.phase === 'available' && updateState.availableVersion
+            ? `View Available Update (v${updateState.availableVersion})`
+            : 'Check for App Updates (GitHub)',
+      category: 'Help',
+      onRun: () => handleOpenUpdateModal(true)
+    })
+    actions.push({
       id: 'open-tour',
       label: 'Launch Interactive 5-Step Feature Tour',
       category: 'Help',
@@ -1773,7 +2341,12 @@ function FlowCanvas() {
     dragSnapEnabled,
     dragSnapSize,
     toggleDragSnap,
-    setDragSnapOption
+    setDragSnapOption,
+    perfMode,
+    handleChangePerfMode,
+    updateState.phase,
+    updateState.availableVersion,
+    handleOpenUpdateModal
   ])
 
   const effectiveSnapToGrid = isAltPressed ? !dragSnapEnabled : dragSnapEnabled
@@ -1781,27 +2354,53 @@ function FlowCanvas() {
 
   const bgConfig =
     canvasTheme === 'arcane'
-      ? { variant: BackgroundVariant.Dots, color: '#4f46e5', size: 1.2, gap: harmonizedGap }
+      ? { variant: 'dots' as const, color: '#4f46e5', size: 1.2, gap: harmonizedGap }
       : canvasTheme === 'parchment'
         ? {
-            variant: BackgroundVariant.Lines,
+            variant: 'lines' as const,
             color: 'rgba(120, 88, 42, 0.14)',
             size: 1,
             gap: harmonizedGap
           }
         : canvasTheme === 'corkboard'
           ? {
-              variant: BackgroundVariant.Dots,
+              variant: 'dots' as const,
               color: 'rgba(42, 24, 10, 0.25)',
               size: 1,
               gap: harmonizedGap
             }
           : {
-              variant: BackgroundVariant.Dots,
+              variant: 'dots' as const,
               color: isDarkMode ? '#475569' : '#cbd5e1',
               size: 1.2,
               gap: harmonizedGap
             }
+
+  const miniMapNodeColor = useCallback(
+    (n: any) => {
+      if (n.type === 'edgeProxy') return 'transparent'
+      if (n.type === 'groupRegion' || n.data?.isGroup) {
+        if (!n.data?.hasBackground) return 'transparent'
+        const tint = resolveGroupTint(
+          n.data?.groupColor as any,
+          n.data?.groupCustomColor as string | undefined
+        )
+        return `rgba(${tint.fillRgbLight}, 0.24)`
+      }
+      const customBg = normalizeHexColor(n.data?.bgColor as string | undefined)
+      if (customBg) return customBg
+      const et = n.data?.entityType
+      if (et === 'PC') return '#2563eb'
+      if (et === 'NPC') return '#059669'
+      if (et === 'Location') return '#d97706'
+      if (et === 'Item') return '#7c3aed'
+      if (et === 'Organization') return '#dc2626'
+      if (et === 'Event') return '#475569'
+      const ct = customEntityTypes.find((c) => c.label === et)
+      return ct?.color || '#6366f1'
+    },
+    [customEntityTypes]
+  )
 
   const showSidebarInspector =
     !isSnapshotPreview &&
@@ -2022,6 +2621,83 @@ function FlowCanvas() {
                   </span>
                 </button>
               )}
+              <button
+                type="button"
+                data-testid="dcc-file-check-updates"
+                onClick={() => {
+                  closeFileMenu()
+                  handleOpenUpdateModal(true)
+                }}
+                className={fileMenuItemClass}
+              >
+                <span className="flex items-center gap-2">
+                  <RefreshCw size={13} className="text-emerald-500" aria-hidden="true" />
+                  Check for Updates…
+                </span>
+                {updateState.availableVersion &&
+                  (updateState.phase === 'available' ||
+                    updateState.phase === 'downloading' ||
+                    updateState.phase === 'downloaded') && (
+                    <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                      {updateState.phase === 'downloaded'
+                        ? 'Ready'
+                        : `v${updateState.availableVersion}`}
+                    </span>
+                  )}
+              </button>
+              <hr className="my-1 border-slate-200/80 dark:border-slate-700/70" />
+              <div className="px-3 py-1.5" data-testid="dcc-perf-mode-section">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    <Gauge size={12} className="text-sky-500" aria-hidden="true" />
+                    Canvas Performance
+                  </span>
+                  <span className="text-[10px] font-medium text-slate-400">60fps target</span>
+                </div>
+                <div
+                  role="group"
+                  aria-label="Canvas Performance Mode"
+                  className="grid grid-cols-3 rounded-md border border-slate-300/80 dark:border-slate-700 overflow-hidden text-[10px] font-semibold"
+                >
+                  {(
+                    [
+                      {
+                        id: 'auto',
+                        short: 'Auto',
+                        title: 'Auto (60fps Balanced): smooth motion fast-path while panning/zooming, full crisp shadows at rest'
+                      },
+                      {
+                        id: 'low-spec',
+                        short: 'Low-Spec',
+                        title: 'Low-Spec (Max FPS): disables heavy card shadows, animations, and modal blur for weak GPUs'
+                      },
+                      {
+                        id: 'quality',
+                        short: 'Quality',
+                        title: 'High Quality: keeps full shadows even during active pan & zoom'
+                      }
+                    ] as Array<{ id: CanvasPerfMode; short: string; title: string }>
+                  ).map((opt) => {
+                    const active = perfMode === opt.id
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        title={opt.title}
+                        onClick={() => handleChangePerfMode(opt.id)}
+                        className={`px-1.5 py-1 text-center transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-sky-600 text-white'
+                            : 'bg-white dark:bg-[#172342] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1f2e54]'
+                        }`}
+                      >
+                        {opt.short}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -2415,6 +3091,43 @@ function FlowCanvas() {
             <span className="hidden xl:inline">Tour</span>
           </button>
 
+          {updateState.availableVersion &&
+            (updateState.phase === 'downloading' ||
+              updateState.phase === 'downloaded' ||
+              (updateState.phase === 'available' &&
+                skippedUpdateVersion !== updateState.availableVersion)) && (
+              <button
+                type="button"
+                data-testid="dcc-toolbar-update-pill"
+                onClick={() => handleOpenUpdateModal(false)}
+                title={
+                  updateState.phase === 'downloaded'
+                    ? `Update v${updateState.availableVersion} ready — click to review and restart`
+                    : updateState.phase === 'downloading'
+                      ? `Downloading v${updateState.availableVersion} (${Math.round(updateState.progress?.percent ?? 0)}%)`
+                      : `Update v${updateState.availableVersion} available on GitHub`
+                }
+                className="px-2 py-1 min-h-7 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {updateState.phase === 'downloaded' ? (
+                  <>
+                    <RotateCcw size={12} aria-hidden="true" />
+                    <span>Restart</span>
+                  </>
+                ) : updateState.phase === 'downloading' ? (
+                  <>
+                    <Download size={12} aria-hidden="true" />
+                    <span>{Math.round(updateState.progress?.percent ?? 0)}%</span>
+                  </>
+                ) : (
+                  <>
+                    <Download size={12} aria-hidden="true" />
+                    <span>v{updateState.availableVersion}</span>
+                  </>
+                )}
+              </button>
+            )}
+
           <button
             type="button"
             onClick={() => setShowHelpModal(true)}
@@ -2427,16 +3140,45 @@ function FlowCanvas() {
         </div>
       </header>
 
+      {/* Optional Stacked Sub-Map Breadcrumb Bar (34px, shown only when drilled into a nested map) */}
+      <MapBreadcrumbBar
+        campaignTitle={campaignTitle}
+        activeMapStack={activeMapStack}
+        activeSubMap={activeSubMap}
+        canEdit={!isReadOnlyCanvas && !isPlayerEdition}
+        isPlayerScreenOpen={isPlayerScreenOpen}
+        onNavigateDepth={navigateMapStackTo}
+        onToggleVisibility={() => {
+          if (!activeSubMap) return
+          updateSubMapMeta(activeSubMap.id, { playerVisible: !activeSubMap.playerVisible })
+        }}
+        onImportUpdate={() => {
+          const curFrame = activeMapStack[activeMapStack.length - 1]
+          if (!curFrame) return
+          void handleRequestImportSubMap(curFrame.ownerNodeId)
+        }}
+        onExportSubMap={() => void handleRequestExportSubMap('', true)}
+        onSyncMapToPlayerScreen={handleSyncSubMapToPlayerWindow}
+      />
+
       {/* Row 2: Main Workspace (Infinite Canvas + Optional Timeline Tray + Docked Right Inspector Rail) */}
       <div className="flex-1 min-h-0 flex relative overflow-hidden">
         <div className="flex-1 min-w-0 h-full flex flex-col relative overflow-hidden">
           <div
+            ref={mapWrapperRef}
             id="map-export-wrapper"
             className={`flex-1 min-h-0 relative canvas-theme-${canvasTheme}`}
           >
         <ReactFlow
           nodes={renderedNodes}
           edges={finalEdges}
+          onMoveStart={handleViewportMoveStart}
+          onMoveEnd={handleViewportMoveEnd}
+          onlyRenderVisibleElements={shouldVirtualizeViewport(
+            renderedNodes.length,
+            perfMode,
+            isExportingRender
+          )}
           onNodesChange={(changes) => {
             if (isSnapshotPreview) {
               const sel = changes.find((c) => c.type === 'select' && c.selected)
@@ -2572,6 +3314,45 @@ function FlowCanvas() {
               flowY: flowPos.y
             })
           }}
+          onBeforeDelete={async ({ nodes: deletingNodes }) => {
+            if (isReadOnlyCanvas) return false
+            if (deletingNodes.length === 0) return true
+            const st = useStore.getState()
+            if (Object.keys(st.subMaps).length === 0) return true
+            const nodeById = new Map(st.nodes.map((n) => [n.id, n]))
+            const deletableIds = deletingNodes
+              .filter((dn) => {
+                const full = nodeById.get(dn.id)
+                if (!full) return false
+                if (full.data?.isLocked) return false
+                if (full.data?.groupId && nodeById.get(full.data.groupId)?.data?.isLocked) {
+                  return false
+                }
+                if (isPlayerEdition && !full.data?.isPlayerCreated) return false
+                return true
+              })
+              .map((dn) => dn.id)
+            if (deletableIds.length === 0) return true
+            const curMapId =
+              st.activeMapStack.length > 0
+                ? st.activeMapStack[st.activeMapStack.length - 1].subMapId
+                : null
+            const linkedSummary = findLinkedOccurrencesInOtherMaps(
+              deletableIds,
+              materializeCampaignGraphs(st),
+              curMapId,
+              { onlyPlayerCreated: isPlayerEdition, hideSecrets: isPlayerEdition }
+            )
+            if (linkedSummary.otherInstanceCount > 0) {
+              if (deletableIds.length === 1) {
+                setPendingDeleteNodeId(deletableIds[0])
+              } else {
+                setPendingDeleteSelectionIds(deletableIds)
+              }
+              return false
+            }
+            return true
+          }}
           nodeTypes={memoizedNodeTypes}
           edgeTypes={memoizedEdgeTypes}
           connectionMode={ConnectionMode.Loose}
@@ -2594,7 +3375,8 @@ function FlowCanvas() {
             type: 'dndEdge'
           }}
         >
-          <Background
+          <SharedEdgeMarkers edges={finalEdges} />
+          <FastCanvasGrid
             variant={bgConfig.variant}
             gap={bgConfig.gap}
             size={bgConfig.size}
@@ -2640,28 +3422,7 @@ function FlowCanvas() {
               maskStrokeWidth={1.5}
               pannable
               zoomable
-              nodeColor={(n) => {
-                if (n.type === 'edgeProxy') return 'transparent'
-                if (n.type === 'groupRegion' || n.data?.isGroup) {
-                  if (!n.data?.hasBackground) return 'transparent'
-                  const tint = resolveGroupTint(
-                    n.data?.groupColor as any,
-                    n.data?.groupCustomColor as string | undefined
-                  )
-                  return `rgba(${tint.fillRgbLight}, 0.24)`
-                }
-                const customBg = normalizeHexColor(n.data?.bgColor as string | undefined)
-                if (customBg) return customBg
-                const et = n.data?.entityType
-                if (et === 'PC') return '#2563eb'
-                if (et === 'NPC') return '#059669'
-                if (et === 'Location') return '#d97706'
-                if (et === 'Item') return '#7c3aed'
-                if (et === 'Organization') return '#dc2626'
-                if (et === 'Event') return '#475569'
-                const ct = customEntityTypes.find((c) => c.label === et)
-                return ct?.color || '#6366f1'
-              }}
+              nodeColor={miniMapNodeColor}
             />
           )}
         </ReactFlow>
@@ -2770,7 +3531,7 @@ function FlowCanvas() {
         {selectedNodes.length === 1 && selectedNode && (
           <div
             style={{ left: showMiniMap ? 258 : 54, bottom: 16 }}
-            className="no-export absolute z-10 dcc-surface-panel backdrop-blur-md shadow-xl rounded-xl px-3 py-2.5 border w-64 flex flex-col gap-2 pointer-events-auto"
+            className="no-export absolute z-10 dcc-surface-panel dcc-panel-contain shadow-xl rounded-xl px-3 py-2.5 border w-64 flex flex-col gap-2 pointer-events-auto"
           >
             <div className="flex justify-between items-center gap-2 border-b border-slate-200/80 dark:border-slate-700/60 pb-1.5">
               <h3 className="font-bold text-[11px] uppercase tracking-wider text-slate-600 dark:text-slate-300 shrink-0">
@@ -2893,6 +3654,9 @@ function FlowCanvas() {
           }}
           activeFocusDegrees={degrees}
           onFitView={() => fitView({ padding: 0.14, maxZoom: 1.15, duration: 350 })}
+          onRequestImportSubMap={(ownerId) => void handleRequestImportSubMap(ownerId)}
+          onRequestExportSubMap={(ownerId) => void handleRequestExportSubMap(ownerId, false)}
+          onJumpCanonicalNode={handleJumpCanonicalNode}
         />
         </div>
 
@@ -2909,11 +3673,15 @@ function FlowCanvas() {
           <Sidebar
             className="no-export"
             onNavigateToNode={navigateToNode}
+            onNavigateGlobal={handleNavigateGlobal}
             onSpotlightNode={!isPlayerEdition ? handleSpotlightNode : undefined}
             onMysterySpotlightNode={!isPlayerEdition ? handleMysterySpotlightNode : undefined}
             onSpotlightEdge={!isPlayerEdition ? handleSpotlightEdge : undefined}
             onFilterByTag={(tag) => applyPinnedFilter(`#${tag}`)}
             onRequestDeleteGroupWithContents={(gId) => setPendingDeleteGroupId(gId)}
+            onRequestImportSubMap={(ownerId) => void handleRequestImportSubMap(ownerId)}
+            onRequestExportSubMap={(ownerId) => void handleRequestExportSubMap(ownerId, false)}
+            onJumpCanonicalNode={handleJumpCanonicalNode}
           />
         ) : (
           <PlayerInspector
@@ -2926,6 +3694,15 @@ function FlowCanvas() {
             diffEntries={selectedDiffEntries}
             diffCompareLabel={diffCompareTarget.label}
             editablePartyNotes={isPlayerEdition && !isSnapshotPreview}
+            globalNodes={globalAccessibleNodes}
+            activeMapId={activeMapId}
+            campaignGraphs={materializedCampaignGraphs}
+            subMaps={subMaps}
+            onOpenSubMap={(ownerId) => {
+              enterSubMap(ownerId)
+            }}
+            onNavigateGlobal={handleNavigateGlobal}
+            onJumpCanonicalNode={handleJumpCanonicalNode}
             onCommitPartyNotesStart={() => useStore.getState().pushHistory(false)}
             onUpdateNodePartyNotes={(id, partyNotes) => updateNodeData(id, { partyNotes })}
             onUpdateEdgePartyNotes={(id, partyNotes) => updateEdgeData(id, { partyNotes })}
@@ -2983,10 +3760,42 @@ function FlowCanvas() {
         onPinCanvasQuery={applyPinnedFilter}
         onSelectNode={navigateToNode}
         onSelectEdge={navigateToEdge}
+        globalNodes={globalAccessibleNodes}
+        activeMapId={activeMapId}
+        onSelectGlobalNode={({ nodeId, mapPath }) =>
+          handleNavigateGlobal({ nodeId, mapPath })
+        }
         onJumpBookmark={(bm) =>
           setCenter(bm.centerX, bm.centerY, { zoom: bm.zoom, duration: 480 })
         }
         quickActions={quickActions}
+      />
+
+      {/* Hidden browser file input fallback for importing sub-maps in non-Electron dev mode */}
+      <input
+        ref={subMapFileInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0]
+          const ownerId = pendingSubMapOwnerIdRef.current
+          if (!file || !ownerId) return
+          const reader = new FileReader()
+          reader.onload = () => {
+            if (typeof reader.result === 'string') {
+              openSubMapImportReview(ownerId, reader.result, file.name)
+            }
+          }
+          reader.readAsText(file)
+        }}
+      />
+
+      {/* Stacked Sub-Map Import & Shared-Entity Match Review Modal */}
+      <SubMapImportModal
+        pending={pendingSubMapImport}
+        onCancel={() => setPendingSubMapImport(null)}
+        onConfirm={handleConfirmSubMapImport}
       />
 
       {/* Unified Share, Sync & Export Modal */}
@@ -3019,9 +3828,28 @@ function FlowCanvas() {
               <div>
                 <div className="flex items-center gap-1.5">
                   <span className="text-xs font-bold tracking-tight">Dice Chaos Connections</span>
-                  <span className="px-1.5 py-0.2 rounded text-[10px] font-bold tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                    v1.0.1
+                  <span
+                    data-testid="dcc-help-version-badge"
+                    className="px-1.5 py-0.2 rounded text-[10px] font-bold tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                  >
+                    v{updateState.currentVersion}
                   </span>
+                  <button
+                    type="button"
+                    data-testid="dcc-help-check-updates"
+                    onClick={() => {
+                      setShowHelpModal(false)
+                      handleOpenUpdateModal(true)
+                    }}
+                    className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/35 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <RefreshCw size={10} aria-hidden="true" />
+                    {updateState.phase === 'downloaded'
+                      ? 'Install Update'
+                      : updateState.phase === 'available' && updateState.availableVersion
+                        ? `v${updateState.availableVersion} Available`
+                        : 'Check Updates'}
+                  </button>
                 </div>
                 <div className="text-[11px] text-slate-400">
                   TTRPG Campaign Mind-Map, Conspiracy Board &amp; Live Player Table
@@ -3302,17 +4130,62 @@ function FlowCanvas() {
         onCancel={() => setPendingSpotlightReveal(null)}
       />
 
-      {/* Context Menu Delete Confirmations */}
-      <ConfirmModal
-        open={pendingDeleteNodeId !== null}
-        title="Delete Entity?"
-        message="Are you sure you want to delete this entity and its attached connections?"
-        confirmLabel="Delete Entity"
-        onConfirm={() => {
-          if (pendingDeleteNodeId) deleteNode(pendingDeleteNodeId)
-        }}
-        onCancel={() => setPendingDeleteNodeId(null)}
-      />
+      {/* Context Menu & Keyboard Delete Confirmations (Cross-Map Linked Aware) */}
+      {(() => {
+        const targetNode = pendingDeleteNodeId
+          ? nodes.find((n) => n.id === pendingDeleteNodeId)
+          : undefined
+        const linkedSummary = pendingDeleteNodeId
+          ? findLinkedOccurrencesInOtherMaps(
+              [pendingDeleteNodeId],
+              materializedCampaignGraphs,
+              activeMapId,
+              { onlyPlayerCreated: isPlayerEdition, hideSecrets: isPlayerEdition }
+            )
+          : { otherInstanceCount: 0, otherMapLabels: [], includesOvermap: false }
+        const hasOtherMapLinks = linkedSummary.otherInstanceCount > 0
+        const nodeLabel = targetNode?.data?.label || 'this entity'
+        return (
+          <ConfirmModal
+            open={pendingDeleteNodeId !== null}
+            title={isPlayerEdition ? 'Delete Theory Pin?' : 'Delete Entity?'}
+            message={
+              hasOtherMapLinks
+                ? formatCrossMapDeleteMessage({
+                    subjectLabel: `"${nodeLabel}"`,
+                    summary: linkedSummary,
+                    isInsideSubMap: activeMapStack.length > 0
+                  })
+                : `Are you sure you want to delete "${nodeLabel}" and its attached connections?`
+            }
+            confirmLabel={
+              hasOtherMapLinks
+                ? 'Delete From All Maps'
+                : isPlayerEdition
+                  ? 'Delete Theory Pin'
+                  : 'Delete Entity'
+            }
+            secondaryAction={
+              hasOtherMapLinks
+                ? {
+                    label: 'This Map Only',
+                    onClick: () => {
+                      if (pendingDeleteNodeId) {
+                        deleteNode(pendingDeleteNodeId, { deleteAcrossAllMaps: false })
+                      }
+                    }
+                  }
+                : undefined
+            }
+            onConfirm={() => {
+              if (pendingDeleteNodeId) {
+                deleteNode(pendingDeleteNodeId, { deleteAcrossAllMaps: hasOtherMapLinks })
+              }
+            }}
+            onCancel={() => setPendingDeleteNodeId(null)}
+          />
+        )
+      })()}
 
       <ConfirmModal
         open={pendingDeleteEdgeId !== null}
@@ -3325,29 +4198,125 @@ function FlowCanvas() {
         onCancel={() => setPendingDeleteEdgeId(null)}
       />
 
-      <ConfirmModal
-        open={pendingDeleteGroupId !== null}
-        title="Delete Group & Contents?"
-        message="This will delete both the group region frame and every entity inside it (plus their connections). Use 'Ungroup (Keep Entities)' instead if you only want to remove the frame."
-        confirmLabel="Delete Group & Contents"
-        onConfirm={() => {
-          if (pendingDeleteGroupId) deleteGroupWithContents(pendingDeleteGroupId)
-          setPendingDeleteGroupId(null)
-        }}
-        onCancel={() => setPendingDeleteGroupId(null)}
-      />
+      {(() => {
+        const groupNode = pendingDeleteGroupId
+          ? nodes.find((n) => n.id === pendingDeleteGroupId)
+          : undefined
+        const groupMemberIds = pendingDeleteGroupId
+          ? nodes
+              .filter((n) => n.id === pendingDeleteGroupId || n.data?.groupId === pendingDeleteGroupId)
+              .map((n) => n.id)
+          : []
+        const linkedSummary =
+          pendingDeleteGroupId && groupMemberIds.length > 0
+            ? findLinkedOccurrencesInOtherMaps(
+                groupMemberIds,
+                materializedCampaignGraphs,
+                activeMapId,
+                {
+                  onlyPlayerCreated: isPlayerEdition,
+                  hideSecrets: isPlayerEdition
+                }
+              )
+            : { otherInstanceCount: 0, otherMapLabels: [], includesOvermap: false }
+        const hasOtherMapLinks = linkedSummary.otherInstanceCount > 0
+        return (
+          <ConfirmModal
+            open={pendingDeleteGroupId !== null}
+            title="Delete Group & Contents?"
+            message={
+              hasOtherMapLinks
+                ? formatCrossMapDeleteMessage({
+                    subjectLabel: `Group "${groupNode?.data?.label || 'Group'}" and its contents`,
+                    isPlural: true,
+                    summary: linkedSummary,
+                    isInsideSubMap: activeMapStack.length > 0
+                  })
+                : "This will delete both the group region frame and every entity inside it (plus their connections). Use 'Ungroup (Keep Entities)' instead if you only want to remove the frame."
+            }
+            confirmLabel={hasOtherMapLinks ? 'Delete From All Maps' : 'Delete Group & Contents'}
+            secondaryAction={
+              hasOtherMapLinks
+                ? {
+                    label: 'This Map Only',
+                    onClick: () => {
+                      if (pendingDeleteGroupId) {
+                        deleteGroupWithContents(pendingDeleteGroupId, {
+                          deleteAcrossAllMaps: false
+                        })
+                      }
+                      setPendingDeleteGroupId(null)
+                    }
+                  }
+                : undefined
+            }
+            onConfirm={() => {
+              if (pendingDeleteGroupId) {
+                deleteGroupWithContents(pendingDeleteGroupId, {
+                  deleteAcrossAllMaps: hasOtherMapLinks
+                })
+              }
+              setPendingDeleteGroupId(null)
+            }}
+            onCancel={() => setPendingDeleteGroupId(null)}
+          />
+        )
+      })()}
 
-      <ConfirmModal
-        open={pendingDeleteSelectionIds !== null}
-        title="Delete Selected Items?"
-        message={`Are you sure you want to delete all ${pendingDeleteSelectionIds?.length || 0} selected items and their connections?`}
-        confirmLabel="Delete Selected"
-        onConfirm={() => {
-          if (pendingDeleteSelectionIds) batchDeleteNodes(pendingDeleteSelectionIds)
-          setPendingDeleteSelectionIds(null)
-        }}
-        onCancel={() => setPendingDeleteSelectionIds(null)}
-      />
+      {(() => {
+        const linkedSummary =
+          pendingDeleteSelectionIds && pendingDeleteSelectionIds.length > 0
+            ? findLinkedOccurrencesInOtherMaps(
+                pendingDeleteSelectionIds,
+                materializedCampaignGraphs,
+                activeMapId,
+                { onlyPlayerCreated: isPlayerEdition, hideSecrets: isPlayerEdition }
+              )
+            : { otherInstanceCount: 0, otherMapLabels: [], includesOvermap: false }
+        const hasOtherMapLinks = linkedSummary.otherInstanceCount > 0
+        const count = pendingDeleteSelectionIds?.length || 0
+        return (
+          <ConfirmModal
+            open={pendingDeleteSelectionIds !== null}
+            title="Delete Selected Items?"
+            message={
+              hasOtherMapLinks
+                ? formatCrossMapDeleteMessage({
+                    subjectLabel: `Some of these ${count} selected items`,
+                    isPlural: true,
+                    summary: linkedSummary,
+                    isInsideSubMap: activeMapStack.length > 0
+                  })
+                : `Are you sure you want to delete all ${count} selected items and their connections?`
+            }
+            confirmLabel={hasOtherMapLinks ? 'Delete From All Maps' : 'Delete Selected'}
+            secondaryAction={
+              hasOtherMapLinks
+                ? {
+                    label: 'This Map Only',
+                    onClick: () => {
+                      if (pendingDeleteSelectionIds) {
+                        batchDeleteNodes(pendingDeleteSelectionIds, {
+                          deleteAcrossAllMaps: false
+                        })
+                      }
+                      setPendingDeleteSelectionIds(null)
+                    }
+                  }
+                : undefined
+            }
+            onConfirm={() => {
+              if (pendingDeleteSelectionIds) {
+                batchDeleteNodes(pendingDeleteSelectionIds, {
+                  deleteAcrossAllMaps: hasOtherMapLinks
+                })
+              }
+              setPendingDeleteSelectionIds(null)
+            }}
+            onCancel={() => setPendingDeleteSelectionIds(null)}
+          />
+        )
+      })()}
 
       <ConfirmModal
         open={showLoadDemoConfirm}
@@ -3362,7 +4331,7 @@ function FlowCanvas() {
           }
           await window.api.clearActiveCampaign?.(STARTER_CAMPAIGN_TITLE)
           useStore.getState().loadStarterDemo()
-          lastSavedSliceRef.current = capturePersistentCampaignSlice(useStore.getState())
+          lastSavedSliceRef.current = captureLiveSlice()
           setActiveFilePath(null)
           setIsDirty(false)
           setLastSavedAt(null)
@@ -3372,6 +4341,61 @@ function FlowCanvas() {
           requestAnimationFrame(() => fitView({ padding: 0.16, duration: 350 }))
         }}
         onCancel={() => setShowLoadDemoConfirm(false)}
+      />
+
+      <UpdateModal
+        open={showUpdateModal}
+        onClose={() => setShowUpdateModal(false)}
+        state={updateState}
+        isDirty={isDirty}
+        autoCheckEnabled={autoCheckUpdates}
+        skippedVersion={skippedUpdateVersion}
+        hasElectronUpdaterApi={hasElectronUpdaterApi}
+        onToggleAutoCheck={handleToggleAutoCheckUpdates}
+        onCheckNow={() => void handleCheckForUpdatesNow()}
+        onDownloadNow={() => void handleDownloadUpdateNow()}
+        onInstallNow={() => void handleInstallUpdateNow()}
+        onSaveAndInstall={handleSaveAndInstallUpdate}
+        onOpenReleasePage={handleOpenUpdateReleasePage}
+        onSkipVersion={handleSkipUpdateVersion}
+      />
+
+      <UpdateToast
+        open={Boolean(
+          updateState.availableVersion &&
+            (updateState.phase === 'available' || updateState.phase === 'downloaded') &&
+            skippedUpdateVersion !== updateState.availableVersion &&
+            dismissedToastKey !== `${updateState.phase}:${updateState.availableVersion}` &&
+            !isPlayerView &&
+            !isPlayerEdition
+        )}
+        suppressed={
+          showHelpModal ||
+          showShareModal ||
+          showCommandPalette ||
+          showUpdateModal ||
+          showLoadDemoConfirm ||
+          pendingSpotlightReveal !== null ||
+          pendingDeleteNodeId !== null ||
+          pendingDeleteEdgeId !== null ||
+          pendingDeleteGroupId !== null ||
+          pendingDeleteSelectionIds !== null ||
+          pendingSubMapImport !== null
+        }
+        version={updateState.availableVersion || ''}
+        phase={updateState.phase === 'downloaded' ? 'downloaded' : 'available'}
+        canSelfInstall={hasElectronUpdaterApi && updateState.installMode === 'auto'}
+        onOpenModal={() => handleOpenUpdateModal(false)}
+        onSkipVersion={() => {
+          if (updateState.availableVersion) {
+            handleSkipUpdateVersion(updateState.availableVersion)
+          }
+        }}
+        onDismiss={() => {
+          if (updateState.availableVersion) {
+            setDismissedToastKey(`${updateState.phase}:${updateState.availableVersion}`)
+          }
+        }}
       />
     </div>
   )

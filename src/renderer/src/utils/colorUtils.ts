@@ -135,3 +135,23 @@ export function isHexColorDark(hex?: string | null): boolean {
   if (!norm) return false
   return getRelativeLuminance(norm) <= WCAG_LUMINANCE_THRESHOLD
 }
+
+/**
+ * Fast pure-JS sRGB hex blender (`weightA` in 0..1 for `hexA`, remainder for `hexB`).
+ * Avoids per-pill CSS `color-mix(in oklab, ...)` runtime overhead on dozens of edge labels,
+ * while falling back cleanly to `color-mix()` if a non-hex CSS color string is supplied.
+ */
+export function blendHexColors(hexA: string, hexB: string, weightA: number): string {
+  const a = hexToRgb(hexA)
+  const b = hexToRgb(hexB)
+  if (!a || !b) {
+    const pct = Math.round(Math.max(0, Math.min(1, weightA)) * 100)
+    return `color-mix(in oklab, ${hexA} ${pct}%, ${hexB})`
+  }
+  const w = Math.max(0, Math.min(1, weightA))
+  const inv = 1 - w
+  const r = Math.round(a.r * w + b.r * inv)
+  const g = Math.round(a.g * w + b.g * inv)
+  const bl = Math.round(a.b * w + b.b * inv)
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${bl.toString(16).padStart(2, '0')}`
+}

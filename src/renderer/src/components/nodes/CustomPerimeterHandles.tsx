@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useRef, useState } from 'react'
 import { Handle, Position, useReactFlow, useUpdateNodeInternals } from '@xyflow/react'
 import {
   CustomPerimeterPort,
@@ -134,7 +134,7 @@ interface CustomPerimeterHandlesProps {
   isGroup?: boolean
 }
 
-export function CustomPerimeterHandles({
+function CustomPerimeterHandlesComponent({
   nodeId,
   ports,
   localWidth,
@@ -151,6 +151,7 @@ export function CustomPerimeterHandles({
   const updateNodeInternals = useUpdateNodeInternals()
   const [draggingPortId, setDraggingPortId] = useState<string | null>(null)
   const isDraggingRef = useRef(false)
+  const hasMountedRef = useRef(false)
 
   const portsSignature =
     ports && ports.length > 0
@@ -162,8 +163,12 @@ export function CustomPerimeterHandles({
           .join('|')
       : ''
 
-  // Refresh React Flow handle bounds when perimeter ports are added, removed, resized, or committed
+  // Refresh React Flow handle bounds only when perimeter ports/geometry actually change after mount
   useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true
+      return
+    }
     if (isDraggingRef.current) return
     updateNodeInternals(nodeId)
   }, [nodeId, portsSignature, localWidth, localHeight, shapeKey, updateNodeInternals])
@@ -414,7 +419,11 @@ export function CustomPerimeterHandles({
               }
               className={[
                 'dcc-custom-port transition-opacity z-35',
-                shape === 'none' ? 'dcc-custom-port-flush' : '',
+                shape === 'none'
+                  ? 'dcc-custom-port-flush'
+                  : isPublicMarker || (!isReadOnly && visibility !== 'hover')
+                    ? 'dcc-custom-port-visible'
+                    : '',
                 !isPublicMarker ? 'no-export' : '',
                 isGroup ? 'dcc-group-interactive' : '',
                 visibilityClasses
@@ -456,3 +465,5 @@ export function CustomPerimeterHandles({
     </>
   )
 }
+
+export const CustomPerimeterHandles = memo(CustomPerimeterHandlesComponent)

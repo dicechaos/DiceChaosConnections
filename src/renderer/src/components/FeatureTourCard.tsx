@@ -196,7 +196,7 @@ export default function FeatureTourCard({
         bottom: timelineExpanded ? '8.5rem' : '3rem',
         margin: 0
       }}
-      className={`no-export z-40 w-[22.5rem] max-w-[calc(100vw-2.5rem)] rounded-xl border border-indigo-200/90 dark:border-indigo-500/40 dcc-surface-panel shadow-2xl backdrop-blur-md p-0 transition-[right,bottom] duration-200 ${
+      className={`no-export z-40 w-[22.5rem] max-w-[calc(100vw-2.5rem)] rounded-xl border border-indigo-200/90 dark:border-indigo-500/40 dcc-surface-panel dcc-panel-contain shadow-2xl p-0 transition-[right,bottom] duration-200 ${
         !open ? 'hidden' : 'block'
       }`}
     >

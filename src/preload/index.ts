@@ -18,6 +18,11 @@ const api = {
     ipcRenderer.invoke('dialog:savePlayerJson', data, suggestedTitle),
   importPartyNotesFile: () => ipcRenderer.invoke('dialog:importPartyNotesFile'),
 
+  // Stacked Sub-Map Import / Export (never modifies active master campaign path)
+  importSubMapFile: () => ipcRenderer.invoke('dialog:importSubMapFile'),
+  exportSubMapFile: (data: string, suggestedTitle?: string) =>
+    ipcRenderer.invoke('dialog:exportSubMapFile', data, suggestedTitle),
+
   // PNG & Campaign Dossiers (.md, Obsidian Vault, .pdf)
   savePng: (dataUrl: string, suggestedName?: string) =>
     ipcRenderer.invoke('dialog:savePng', dataUrl, suggestedName),
@@ -60,6 +65,20 @@ const api = {
     const handler = (_: unknown, command: any) => callback(command)
     ipcRenderer.on('playerWindow:command', handler)
     return () => ipcRenderer.removeListener('playerWindow:command', handler)
+  },
+
+  // GitHub Auto-Updater
+  getUpdateState: () => ipcRenderer.invoke('updater:getState'),
+  checkForUpdates: (options?: { manual?: boolean }) =>
+    ipcRenderer.invoke('updater:check', options),
+  downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+  installUpdate: () => ipcRenderer.invoke('updater:install'),
+  openUpdateReleasePage: (version?: string) =>
+    ipcRenderer.invoke('updater:openReleasePage', version),
+  onUpdateState: (callback: (state: any) => void) => {
+    const handler = (_: unknown, payload: any) => callback(payload)
+    ipcRenderer.on('updater:stateChange', handler)
+    return () => ipcRenderer.removeListener('updater:stateChange', handler)
   },
 
   // Quit lifecycle

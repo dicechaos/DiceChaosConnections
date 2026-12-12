@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { useReactFlow } from '@xyflow/react'
+import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '../store/useStore'
 import { CameraBookmark } from '../types'
 import {
@@ -21,7 +22,7 @@ interface BookmarksBarProps {
   isPlayerScreenOpen?: boolean
 }
 
-export default function BookmarksBar({
+function BookmarksBarComponent({
   readOnly = false,
   onSyncBookmarkToPlayerScreen,
   isPlayerScreenOpen = false
@@ -35,7 +36,17 @@ export default function BookmarksBar({
     addCameraBookmark,
     updateCameraBookmark,
     deleteCameraBookmark
-  } = useStore()
+  } = useStore(
+    useShallow((s) => ({
+      campaignEdition: s.campaignEdition,
+      isPlayerView: s.isPlayerView,
+      activeSnapshotId: s.activeSnapshotId,
+      cameraBookmarks: s.cameraBookmarks,
+      addCameraBookmark: s.addCameraBookmark,
+      updateCameraBookmark: s.updateCameraBookmark,
+      deleteCameraBookmark: s.deleteCameraBookmark
+    }))
+  )
 
   const hideSecrets = readOnly || isPlayerView || campaignEdition === 'player'
   const canEdit = !readOnly && !isPlayerView && campaignEdition !== 'player' && activeSnapshotId === null
@@ -364,3 +375,5 @@ export default function BookmarksBar({
     </div>
   )
 }
+
+export default memo(BookmarksBarComponent)

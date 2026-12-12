@@ -1,4 +1,15 @@
-import { CustomArchetype, CustomEntityType, DndEdge, DndNode } from '../types'
+import {
+  CustomArchetype,
+  CustomEntityType,
+  DndEdge,
+  DndNode,
+  GlobalNodeRef,
+  MapStackFrame
+} from '../types'
+import {
+  collectAccessibleMaps,
+  MaterializedCampaignGraphs
+} from './subMapPipeline'
 
 export function parseWikiToken(rawInner: string): { targetQuery: string; displayText: string } {
   const pipeIdx = rawInner.indexOf('|')
@@ -93,11 +104,13 @@ export function refactorGraphWikiLinks(
     const pub = rewriteWikiLinksInText(n.data.publicNotes, oldLabel, nextClean)
     const party = rewriteWikiLinksInText(n.data.partyNotes, oldLabel, nextClean)
     const dm = rewriteWikiLinksInText(n.data.dmNotes, oldLabel, nextClean)
+    const pov = rewriteWikiLinksInText(n.data.povNotes, oldLabel, nextClean)
     const desc = rewriteWikiLinksInText(n.data.description, oldLabel, nextClean)
     if (
       pub === n.data.publicNotes &&
       party === n.data.partyNotes &&
       dm === n.data.dmNotes &&
+      pov === n.data.povNotes &&
       desc === n.data.description
     ) {
       return n
@@ -109,6 +122,7 @@ export function refactorGraphWikiLinks(
         ...(pub !== undefined ? { publicNotes: pub } : {}),
         ...(party !== undefined ? { partyNotes: party } : {}),
         ...(dm !== undefined ? { dmNotes: dm } : {}),
+        ...(pov !== undefined ? { povNotes: pov } : {}),
         ...(desc !== undefined ? { description: desc } : {})
       }
     }
@@ -155,8 +169,176 @@ export interface BacklinkItem {
   id: string
   title: string
   subtitle?: string
-  noteScope: 'Public Lore' | 'Party Note' | 'DM Secret'
+  noteScope: 'Public Lore' | 'Party Note' | 'DM Secret' | 'POV Note'
   snippet: string
+  /** Optional cross-map source metadata (null = Overmap, string = subMapId) */
+  mapId?: string | null
+  mapPath?: MapStackFrame[]
+  mapLabel?: string
+}
+
+/**
+ * Resolves a `[[Target]]` or `[[Target|Display]]` token globally across Overmap and all
+ * accessible Sub-Maps (prioritizing the currently open map first, then Overmap, then sub-maps).
+ */
+export function resolveGlobalWikiTarget(
+  rawInner: string,
+  globalRefs: GlobalNodeRef[],
+  hideSecrets: boolean
+): { ref: GlobalNodeRef | null; displayText: string; targetQuery: string } {
+  const { targetQuery, displayText } = parseWikiToken(rawInner)
+  const q = targetQuery.toLowerCase()
+  if (!q) return { ref: null, displayText, targetQuery }
+
+  let matched = globalRefs.find((r) => (r.node.data?.label || '').trim().toLowerCase() === q)
+  if (!matched) {
+    matched = globalRefs.find((r) =>
+      (r.node.data?.aliases || []).some((a) => a.trim().toLowerCase() === q)
+    )
+  }
+  if (!matched) return { ref: null, displayText, targetQuery }
+  if (hideSecrets && matched.node.data?.isHidden) {
+    return { ref: null, displayText, targetQuery }
+  }
+  return { ref: matched, displayText, targetQuery }
+}
+
+/**
+ * Rewrites `[[OldName]]` -> `[[NewName]]` globally across Overmap and every nested Sub-Map.
+ */
+export function refactorAllMapsWikiLinks(
+  graphs: MaterializedCampaignGraphs,
+  oldLabel: string,
+  newLabel: string
+): MaterializedCampaignGraphs {
+  const oldNorm = oldLabel.trim().toLowerCase()
+  const nextClean = newLabel.trim()
+  if (!oldNorm || !nextClean || oldNorm === nextClean.toLowerCase()) return graphs
+
+  const rootRes = refactorGraphWikiLinks(graphs.rootNodes, graphs.rootEdges, oldLabel, nextClean)
+  const nextSubMaps: typeof graphs.subMaps = {}
+  let subChanged = false
+  for (const [id, sm] of Object.entries(graphs.subMaps)) {
+    const res = refactorGraphWikiLinks(sm.nodes, sm.edges, oldLabel, nextClean)
+    if (res.nodes !== sm.nodes || res.edges !== sm.edges) {
+      subChanged = true
+      nextSubMaps[id] = { ...sm, nodes: res.nodes, edges: res.edges }
+    } else {
+      nextSubMaps[id] = sm
+    }
+  }
+  return {
+    rootNodes: rootRes.nodes,
+    rootEdges: rootRes.edges,
+    subMaps: subChanged ? nextSubMaps : graphs.subMaps
+  }
+}
+
+/**
+ * Computes incoming `[[Wiki-Link]]` backlinks across Overmap and all accessible nested Sub-Maps,
+ * strictly respecting `hideSecrets` so Private sub-map mentions never leak in Player View.
+ */
+export function computeGlobalEntityBacklinks(
+  targetNode: DndNode,
+  graphs: MaterializedCampaignGraphs,
+  activeMapId: string | null,
+  hideSecrets: boolean
+): BacklinkItem[] {
+  const matchNames = new Set<string>(
+    [targetNode.data.label, ...(targetNode.data.aliases || [])]
+      .map((s) => (s || '').trim().toLowerCase())
+      .filter(Boolean)
+  )
+  if (matchNames.size === 0) return []
+
+  const accessibleMaps = collectAccessibleMaps(graphs, hideSecrets)
+  const backlinks: BacklinkItem[] = []
+  const canonicalSelfId = targetNode.data.linkedEntityId || targetNode.id
+
+  const scanField = (
+    text: string | undefined,
+    noteScope: BacklinkItem['noteScope'],
+    meta: Omit<BacklinkItem, 'noteScope' | 'snippet'>
+  ) => {
+    if (!text || !text.trim()) return
+    const regex = /\[\[([^\]]+)\]\]/g
+    let match: RegExpExecArray | null
+    while ((match = regex.exec(text)) !== null) {
+      const { targetQuery } = parseWikiToken(match[1])
+      if (matchNames.has(targetQuery.toLowerCase())) {
+        backlinks.push({
+          ...meta,
+          noteScope,
+          snippet: buildSnippet(text, match.index, match[0].length)
+        })
+        break
+      }
+    }
+  }
+
+  for (const m of accessibleMaps) {
+    const isOtherMap = m.mapId !== activeMapId
+    const nodeById = new Map(m.nodes.map((n) => [n.id, n]))
+    const edgeById = new Map(m.edges.map((e) => [e.id, e]))
+
+    for (const n of m.nodes) {
+      // Skip self (and skip duplicate canonical lore hits from linked copies of the exact same entity;
+      // still scan local POV notes on linked copies if it mentions self or another card!)
+      const isSameEntityCopy =
+        n.id === targetNode.id ||
+        n.id === canonicalSelfId ||
+        n.data.linkedEntityId === canonicalSelfId
+
+      const meta = {
+        sourceType: 'node' as const,
+        id: n.id,
+        title: n.data.label || 'Unnamed Entity',
+        subtitle: String(n.data.entityType || 'Entity'),
+        mapId: m.mapId,
+        mapPath: m.mapPath,
+        ...(isOtherMap ? { mapLabel: m.mapLabel } : {})
+      }
+
+      if (!isSameEntityCopy) {
+        // On linked copies in other maps, skip duplicated canonical public/party/dm notes
+        // so we don't duplicate the Overmap's own backlink entry; scan their unique POV notes!
+        if (!n.data.linkedEntityId) {
+          scanField(n.data.publicNotes ?? n.data.description, 'Public Lore', meta)
+          scanField(n.data.partyNotes, 'Party Note', meta)
+          if (!hideSecrets) {
+            scanField(n.data.dmNotes, 'DM Secret', meta)
+          }
+        }
+        scanField(n.data.povNotes, 'POV Note', meta)
+      }
+    }
+
+    for (const e of m.edges) {
+      const s = e.source.startsWith('proxy-')
+        ? edgeById.get(e.source.slice(6))?.data?.label || 'Link'
+        : nodeById.get(e.source)?.data.label
+      const t = e.target.startsWith('proxy-')
+        ? edgeById.get(e.target.slice(6))?.data?.label || 'Link'
+        : nodeById.get(e.target)?.data.label
+      if (!s || !t) continue
+      const meta = {
+        sourceType: 'edge' as const,
+        id: e.id,
+        title: e.data?.label || 'Connection',
+        subtitle: `${s} → ${t}`,
+        mapId: m.mapId,
+        mapPath: m.mapPath,
+        ...(isOtherMap ? { mapLabel: m.mapLabel } : {})
+      }
+      scanField(e.data?.publicNotes, 'Public Lore', meta)
+      scanField(e.data?.partyNotes, 'Party Note', meta)
+      if (!hideSecrets) {
+        scanField(e.data?.dmNotes, 'DM Secret', meta)
+      }
+    }
+  }
+
+  return backlinks
 }
 
 function buildSnippet(text: string, matchIndex: number, matchLen: number): string {

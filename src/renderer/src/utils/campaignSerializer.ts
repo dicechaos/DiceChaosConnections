@@ -10,7 +10,8 @@ import {
   DndEdge,
   DndNode,
   FieldDiffEntry,
-  PerimeterAnchor
+  PerimeterAnchor,
+  SubMapDocument
 } from '../types'
 import {
   clampPerimeterOffset,
@@ -115,6 +116,7 @@ export function cleanNodeForPersistence(node: DndNode): DndNode {
     isDegreeFaded: _df,
     isSpotlighted: _sp,
     diffStatus: _ds,
+    _computedScale: _cs,
     description,
     publicNotes,
     ...restData
@@ -185,6 +187,57 @@ export function cleanEdgeForPersistence(edge: DndEdge): DndEdge {
   }
 }
 
+export function cleanSubMapForPersistence(raw: SubMapDocument): SubMapDocument {
+  const validThemes: CanvasTheme[] = ['modern', 'arcane', 'parchment', 'corkboard']
+  const canvasTheme =
+    raw.canvasTheme && validThemes.includes(raw.canvasTheme) ? raw.canvasTheme : undefined
+  const cameraBookmarks = Array.isArray(raw.cameraBookmarks)
+    ? raw.cameraBookmarks
+        .filter(
+          (b: any) =>
+            b &&
+            typeof b.label === 'string' &&
+            typeof b.centerX === 'number' &&
+            typeof b.centerY === 'number' &&
+            typeof b.zoom === 'number'
+        )
+        .map((b: any) => ({
+          id: b.id || crypto.randomUUID(),
+          label: b.label,
+          centerX: b.centerX,
+          centerY: b.centerY,
+          zoom: b.zoom,
+          playerVisible: b.playerVisible !== false
+        }))
+    : undefined
+
+  return {
+    id: raw.id,
+    ...(typeof raw.title === 'string' && raw.title.trim() ? { title: raw.title.trim() } : {}),
+    ...(canvasTheme ? { canvasTheme } : {}),
+    playerVisible: Boolean(raw.playerVisible),
+    nodes: Array.isArray(raw.nodes) ? raw.nodes.map(cleanNodeForPersistence) : [],
+    edges: Array.isArray(raw.edges) ? raw.edges.map(cleanEdgeForPersistence) : [],
+    ...(cameraBookmarks && cameraBookmarks.length > 0 ? { cameraBookmarks } : {})
+  }
+}
+
+export function cleanSubMapsRegistry(
+  raw: unknown
+): Record<string, SubMapDocument> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const out: Record<string, SubMapDocument> = {}
+  let count = 0
+  for (const [key, val] of Object.entries(raw as Record<string, any>)) {
+    if (!val || typeof val !== 'object') continue
+    const id = typeof val.id === 'string' && val.id.trim() ? val.id.trim() : key
+    if (!id) continue
+    out[id] = cleanSubMapForPersistence({ ...val, id })
+    count++
+  }
+  return count > 0 ? out : undefined
+}
+
 export function serializeCampaign(params: {
   edition?: CampaignEdition
   campaignTitle: string
@@ -195,7 +248,9 @@ export function serializeCampaign(params: {
   customEntityTypes: CustomEntityType[]
   snapshots: CampaignSnapshot[]
   cameraBookmarks?: CameraBookmark[]
+  subMaps?: Record<string, SubMapDocument>
 }): string {
+  const cleanedSubMaps = cleanSubMapsRegistry(params.subMaps)
   const payload: CampaignFileV2 = {
     version: 2,
     ...(params.edition === 'player' ? { edition: 'player' } : {}),
@@ -205,16 +260,68 @@ export function serializeCampaign(params: {
     edges: params.edges.map(cleanEdgeForPersistence),
     connectionPresets: params.connectionPresets,
     customEntityTypes: params.customEntityTypes,
-    snapshots: params.snapshots.map((s) => ({
-      ...s,
-      nodes: s.nodes.map(cleanNodeForPersistence),
-      edges: s.edges.map(cleanEdgeForPersistence)
-    })),
+    snapshots: params.snapshots.map((s) => {
+      const snapSubMaps = cleanSubMapsRegistry(s.subMaps)
+      return {
+        ...s,
+        nodes: s.nodes.map(cleanNodeForPersistence),
+        edges: s.edges.map(cleanEdgeForPersistence),
+        ...(snapSubMaps ? { subMaps: snapSubMaps } : {})
+      }
+    }),
     ...(params.cameraBookmarks && params.cameraBookmarks.length > 0
       ? { cameraBookmarks: params.cameraBookmarks }
-      : {})
+      : {}),
+    ...(cleanedSubMaps ? { subMaps: cleanedSubMaps } : {})
   }
   return JSON.stringify(payload, null, 2)
+}
+
+/**
+ * Exports a single nested `SubMapDocument` (plus any deeper nested descendant sub-maps it owns)
+ * as a clean standalone `CampaignFileV2` `.json` file so players or DMs can open and edit it independently.
+ */
+export function serializeSubMapAsStandaloneCampaign(params: {
+  subMap: SubMapDocument
+  fallbackTitle: string
+  fallbackTheme: CanvasTheme
+  connectionPresets: ConnectionPreset[]
+  customEntityTypes: CustomEntityType[]
+  allSubMaps?: Record<string, SubMapDocument>
+}): string {
+  const nestedDescendants: Record<string, SubMapDocument> = {}
+  const visited = new Set<string>([params.subMap.id])
+  const queue: DndNode[] = [...(params.subMap.nodes || [])]
+  const registry = params.allSubMaps || {}
+
+  while (queue.length > 0) {
+    const n = queue.shift()!
+    const childId = n.data?.subMapId
+    if (childId && !visited.has(childId) && registry[childId]) {
+      visited.add(childId)
+      nestedDescendants[childId] = cleanSubMapForPersistence(registry[childId])
+      queue.push(...(registry[childId].nodes || []))
+    }
+  }
+
+  // Strip `linkedEntityId` from standalone export while keeping `povNotes` intact alongside lore
+  const standaloneNodes = (params.subMap.nodes || []).map((n) => {
+    const cleaned = cleanNodeForPersistence(n)
+    const { linkedEntityId: _l, ...rest } = cleaned.data
+    return { ...cleaned, data: rest }
+  })
+
+  return serializeCampaign({
+    campaignTitle: params.subMap.title?.trim() || params.fallbackTitle,
+    canvasTheme: params.subMap.canvasTheme || params.fallbackTheme,
+    nodes: standaloneNodes,
+    edges: params.subMap.edges || [],
+    connectionPresets: params.connectionPresets,
+    customEntityTypes: params.customEntityTypes,
+    snapshots: [],
+    cameraBookmarks: params.subMap.cameraBookmarks,
+    subMaps: Object.keys(nestedDescendants).length > 0 ? nestedDescendants : undefined
+  })
 }
 
 export function migrateLoadedCampaign(raw: any): {
@@ -227,6 +334,7 @@ export function migrateLoadedCampaign(raw: any): {
   customEntityTypes: CustomEntityType[]
   snapshots: CampaignSnapshot[]
   cameraBookmarks: CameraBookmark[]
+  subMaps: Record<string, SubMapDocument>
 } {
   const edition: CampaignEdition = raw?.edition === 'player' ? 'player' : 'dm'
   const validThemes: CanvasTheme[] = ['modern', 'arcane', 'parchment', 'corkboard']
@@ -273,16 +381,20 @@ export function migrateLoadedCampaign(raw: any): {
     : []
 
   const snapshots: CampaignSnapshot[] = Array.isArray(raw?.snapshots)
-    ? raw.snapshots.map((s: any) => ({
-        id: s.id || crypto.randomUUID(),
-        title: s.title || 'Snapshot',
-        sessionNumber: typeof s.sessionNumber === 'number' ? s.sessionNumber : undefined,
-        createdAt: s.createdAt || new Date().toISOString(),
-        summary: s.summary || '',
-        playerVisible: s.playerVisible !== false,
-        nodes: Array.isArray(s.nodes) ? s.nodes.map((n: any) => cleanNodeForPersistence(n)) : [],
-        edges: Array.isArray(s.edges) ? s.edges.map((e: any) => cleanEdgeForPersistence(e)) : []
-      }))
+    ? raw.snapshots.map((s: any) => {
+        const snapSubMaps = cleanSubMapsRegistry(s.subMaps)
+        return {
+          id: s.id || crypto.randomUUID(),
+          title: s.title || 'Snapshot',
+          sessionNumber: typeof s.sessionNumber === 'number' ? s.sessionNumber : undefined,
+          createdAt: s.createdAt || new Date().toISOString(),
+          summary: s.summary || '',
+          playerVisible: s.playerVisible !== false,
+          nodes: Array.isArray(s.nodes) ? s.nodes.map((n: any) => cleanNodeForPersistence(n)) : [],
+          edges: Array.isArray(s.edges) ? s.edges.map((e: any) => cleanEdgeForPersistence(e)) : [],
+          ...(snapSubMaps ? { subMaps: snapSubMaps } : {})
+        }
+      })
     : []
 
   const cameraBookmarks: CameraBookmark[] = Array.isArray(raw?.cameraBookmarks)
@@ -305,6 +417,8 @@ export function migrateLoadedCampaign(raw: any): {
         }))
     : []
 
+  const subMaps = cleanSubMapsRegistry(raw?.subMaps) || {}
+
   return {
     edition,
     campaignTitle:
@@ -315,7 +429,8 @@ export function migrateLoadedCampaign(raw: any): {
     connectionPresets,
     customEntityTypes,
     snapshots,
-    cameraBookmarks
+    cameraBookmarks,
+    subMaps
   }
 }
 
@@ -678,6 +793,7 @@ export interface PersistentCampaignSlice {
   customEntityTypes: CustomEntityType[]
   snapshots: CampaignSnapshot[]
   cameraBookmarks: CameraBookmark[]
+  subMaps?: Record<string, SubMapDocument>
 }
 
 export function capturePersistentCampaignSlice(state: PersistentCampaignSlice): PersistentCampaignSlice {
@@ -690,7 +806,8 @@ export function capturePersistentCampaignSlice(state: PersistentCampaignSlice): 
     connectionPresets: state.connectionPresets,
     customEntityTypes: state.customEntityTypes,
     snapshots: state.snapshots,
-    cameraBookmarks: state.cameraBookmarks
+    cameraBookmarks: state.cameraBookmarks,
+    subMaps: state.subMaps
   }
 }
 
@@ -791,6 +908,35 @@ export function hasPersistentCampaignDiff(
       edges: s.edges.map(cleanEdgeForPersistence)
     }))
     if (JSON.stringify(cleanPrevSnaps) !== JSON.stringify(cleanNextSnaps)) return true
+  }
+
+  const prevSubs = prev.subMaps || {}
+  const nextSubs = next.subMaps || {}
+  if (prevSubs !== nextSubs) {
+    const prevKeys = Object.keys(prevSubs)
+    const nextKeys = Object.keys(nextSubs)
+    if (prevKeys.length !== nextKeys.length) return true
+    for (const key of nextKeys) {
+      const a = prevSubs[key]
+      const b = nextSubs[key]
+      if (!a || !b) return true
+      if (a === b) continue
+      if (
+        a.title !== b.title ||
+        a.canvasTheme !== b.canvasTheme ||
+        Boolean(a.playerVisible) !== Boolean(b.playerVisible) ||
+        a.nodes.length !== b.nodes.length ||
+        a.edges.length !== b.edges.length
+      ) {
+        return true
+      }
+      for (let i = 0; i < b.nodes.length; i++) {
+        if (!isSameNodePersistence(a.nodes[i], b.nodes[i])) return true
+      }
+      for (let i = 0; i < b.edges.length; i++) {
+        if (!isSameEdgePersistence(a.edges[i], b.edges[i])) return true
+      }
+    }
   }
 
   return false

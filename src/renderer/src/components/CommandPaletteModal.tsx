@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { CameraBookmark, DndEdge, DndNode } from '../types'
+import { CameraBookmark, DndEdge, DndNode, GlobalNodeRef, MapStackFrame } from '../types'
 import {
   matchEdgeAgainstQuery,
   matchNodeAgainstQuery,
@@ -15,7 +15,8 @@ import {
   Sparkles,
   GitBranch,
   FolderKanban,
-  EyeOff
+  EyeOff,
+  Layers
 } from 'lucide-react'
 import { availableIcons, getIconColor } from '../utils/icons'
 
@@ -40,6 +41,10 @@ interface CommandPaletteModalProps {
   onSelectEdge: (edgeId: string) => void
   onJumpBookmark: (bookmark: CameraBookmark) => void
   quickActions: QuickCommandAction[]
+  /** Optional global node index across Overmap + accessible Sub-Maps */
+  globalNodes?: GlobalNodeRef[]
+  activeMapId?: string | null
+  onSelectGlobalNode?: (target: { nodeId: string; mapPath: MapStackFrame[] }) => void
 }
 
 type PaletteEntry =
@@ -49,6 +54,9 @@ type PaletteEntry =
       node: DndNode
       badges: SearchMatchBadge[]
       snippet?: string
+      mapId?: string | null
+      mapPath?: MapStackFrame[]
+      mapLabel?: string
     }
   | {
       kind: 'edge'
@@ -106,7 +114,10 @@ export default function CommandPaletteModal({
   onSelectNode,
   onSelectEdge,
   onJumpBookmark,
-  quickActions
+  quickActions,
+  globalNodes,
+  activeMapId = null,
+  onSelectGlobalNode
 }: CommandPaletteModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -219,17 +230,40 @@ export default function CommandPaletteModal({
       }
     }
 
-    // Matching Entities
-    for (const n of visibleNodes) {
-      const hit = matchNodeAgainstQuery(n, trimmed, hideSecrets)
-      if (hit) {
-        list.push({
-          kind: 'node',
-          key: `node-${n.id}`,
-          node: n,
-          badges: hit.badges,
-          snippet: hit.snippet
-        })
+    // Matching Entities (globally across Overmap & accessible Sub-Maps when provided!)
+    if (globalNodes && globalNodes.length > 0) {
+      const seenKey = new Set<string>()
+      for (const ref of globalNodes) {
+        const hit = matchNodeAgainstQuery(ref.node, trimmed, hideSecrets)
+        if (hit) {
+          const isOtherMap = ref.mapId !== (activeMapId ?? null)
+          const dedupe = `${ref.mapId ?? 'root'}::${ref.node.id}`
+          if (seenKey.has(dedupe)) continue
+          seenKey.add(dedupe)
+          list.push({
+            kind: 'node',
+            key: `node-${ref.mapId ?? 'root'}-${ref.node.id}`,
+            node: ref.node,
+            badges: hit.badges,
+            snippet: hit.snippet,
+            mapId: ref.mapId,
+            mapPath: ref.mapPath,
+            ...(isOtherMap ? { mapLabel: ref.mapId === null ? 'Overmap' : `in ${ref.mapLabel}` } : {})
+          })
+        }
+      }
+    } else {
+      for (const n of visibleNodes) {
+        const hit = matchNodeAgainstQuery(n, trimmed, hideSecrets)
+        if (hit) {
+          list.push({
+            kind: 'node',
+            key: `node-${n.id}`,
+            node: n,
+            badges: hit.badges,
+            snippet: hit.snippet
+          })
+        }
       }
     }
 
@@ -272,7 +306,7 @@ export default function CommandPaletteModal({
     }
 
     return list.slice(0, 40)
-  }, [query, allTagCounts, visibleBookmarks, quickActions, visibleNodes, edges, hideSecrets, nodeById])
+  }, [query, allTagCounts, visibleBookmarks, quickActions, visibleNodes, globalNodes, activeMapId, edges, hideSecrets, nodeById])
 
   useEffect(() => {
     setActiveIndex(0)
@@ -281,7 +315,11 @@ export default function CommandPaletteModal({
   const executeEntry = (entry: PaletteEntry | undefined) => {
     if (!entry) return
     if (entry.kind === 'node') {
-      onSelectNode(entry.node.id)
+      if (entry.mapPath !== undefined && (entry.mapId ?? null) !== (activeMapId ?? null) && onSelectGlobalNode) {
+        onSelectGlobalNode({ nodeId: entry.node.id, mapPath: entry.mapPath })
+      } else {
+        onSelectNode(entry.node.id)
+      }
       dialogRef.current?.close()
     } else if (entry.kind === 'edge') {
       onSelectEdge(entry.edge.id)
@@ -456,6 +494,12 @@ export default function CommandPaletteModal({
                       <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 shrink-0">
                         {isGroupRow ? 'Group' : d.entityType}
                       </span>
+                      {entry.mapLabel && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100/80 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 shrink-0">
+                          <Layers size={9} aria-hidden="true" />
+                          {entry.mapLabel}
+                        </span>
+                      )}
                       {d.dndFields?.disposition && (
                         <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
                           {d.dndFields.disposition}

@@ -8,7 +8,8 @@ import {
   DndEdge,
   DndFields,
   DndNode,
-  PlayerWindowStatePayload
+  PlayerWindowStatePayload,
+  SubMapDocument
 } from '../types'
 import {
   cleanEdgeForPersistence,
@@ -132,14 +133,96 @@ export interface SanitizeStats {
   strippedSecretNotes: number
   publicSnapshots: number
   strippedSnapshots: number
+  publicSubMaps: number
+  strippedSubMaps: number
+}
+
+/**
+ * Recursively sanitizes `subMaps` reachable from visible owner nodes.
+ * Private sub-maps (`playerVisible !== true`) and sub-maps owned by hidden nodes are completely
+ * stripped along with their `subMapId` references so zero private secrets leak to players.
+ */
+function sanitizeSubMapsTreeForPlayers(
+  visibleRootNodes: DndNode[],
+  rawSubMaps?: Record<string, SubMapDocument>
+): { nodes: DndNode[]; subMaps: Record<string, SubMapDocument> } {
+  if (!rawSubMaps || Object.keys(rawSubMaps).length === 0) {
+    return {
+      nodes: visibleRootNodes.map((n) => {
+        if (!n.data.subMapId) return n
+        const { subMapId: _drop, ...rest } = n.data
+        return { ...n, data: rest }
+      }),
+      subMaps: {}
+    }
+  }
+
+  const safeSubMaps: Record<string, SubMapDocument> = {}
+  const visited = new Set<string>()
+  const rootCanonicalIds = new Set<string>(visibleRootNodes.map((n) => n.id))
+
+  const scrubOwnerList = (
+    ownerNodes: DndNode[],
+    visibleCanonicalIds: ReadonlySet<string>
+  ): DndNode[] =>
+    ownerNodes.map((node) => {
+      const smId = node.data.subMapId
+      const targetSub = smId ? rawSubMaps[smId] : undefined
+      const isPublicSub = Boolean(targetSub && targetSub.playerVisible === true)
+
+      let nextData = node.data
+      if (node.data.linkedEntityId && !visibleCanonicalIds.has(node.data.linkedEntityId)) {
+        const { linkedEntityId: _dropLink, ...rest } = nextData
+        nextData = rest
+      }
+
+      if (!smId) {
+        return nextData === node.data ? node : { ...node, data: nextData }
+      }
+
+      if (!isPublicSub || !targetSub) {
+        const { subMapId: _dropSub, ...rest } = nextData
+        return { ...node, data: rest }
+      }
+
+      if (!visited.has(smId)) {
+        visited.add(smId)
+        const safeChild = sanitizeGraphForPlayers(targetSub.nodes || [], targetSub.edges || [])
+        const childCanonicalIds = new Set<string>(visibleCanonicalIds)
+        for (const cn of safeChild.nodes) {
+          if (!cn.data.linkedEntityId) childCanonicalIds.add(cn.id)
+        }
+        const scrubbedChildNodes = scrubOwnerList(safeChild.nodes, childCanonicalIds)
+        safeSubMaps[smId] = {
+          id: smId,
+          ...(targetSub.title ? { title: targetSub.title } : {}),
+          ...(targetSub.canvasTheme ? { canvasTheme: targetSub.canvasTheme } : {}),
+          playerVisible: true,
+          nodes: scrubbedChildNodes,
+          edges: safeChild.edges,
+          ...(targetSub.cameraBookmarks
+            ? {
+                cameraBookmarks: targetSub.cameraBookmarks.filter((b) => b.playerVisible !== false)
+              }
+            : {})
+        }
+      }
+
+      return nextData === node.data ? node : { ...node, data: nextData }
+    })
+
+  const scrubbedRoot = scrubOwnerList(visibleRootNodes, rootCanonicalIds)
+  return { nodes: scrubbedRoot, subMaps: safeSubMaps }
 }
 
 export function computeSanitizeStats(input: {
   nodes: DndNode[]
   edges: DndEdge[]
   snapshots: CampaignSnapshot[]
+  subMaps?: Record<string, SubMapDocument>
 }): SanitizeStats {
   const safeGraph = sanitizeGraphForPlayers(input.nodes, input.edges)
+  const subSanitized = sanitizeSubMapsTreeForPlayers(safeGraph.nodes, input.subMaps)
   let strippedSecretNotes = 0
   for (const n of input.nodes) {
     if (n.data?.dmNotes?.trim() || n.data?.dndFields?.voiceCue?.trim()) {
@@ -153,6 +236,8 @@ export function computeSanitizeStats(input: {
   }
 
   const publicSnapshots = input.snapshots.filter((s) => s.playerVisible !== false).length
+  const totalSubMaps = Object.keys(input.subMaps || {}).length
+  const publicSubMaps = Object.keys(subSanitized.subMaps).length
 
   return {
     publicNodes: safeGraph.nodes.length,
@@ -161,7 +246,9 @@ export function computeSanitizeStats(input: {
     strippedEdges: Math.max(0, input.edges.length - safeGraph.edges.length),
     strippedSecretNotes,
     publicSnapshots,
-    strippedSnapshots: Math.max(0, input.snapshots.length - publicSnapshots)
+    strippedSnapshots: Math.max(0, input.snapshots.length - publicSnapshots),
+    publicSubMaps,
+    strippedSubMaps: Math.max(0, totalSubMaps - publicSubMaps)
   }
 }
 
@@ -178,13 +265,16 @@ export function sanitizeCampaignForPlayers(input: {
   customEntityTypes: CustomEntityType[]
   snapshots: CampaignSnapshot[]
   cameraBookmarks?: CameraBookmark[]
+  subMaps?: Record<string, SubMapDocument>
 }): PlayerWindowStatePayload {
   const safeLive = sanitizeGraphForPlayers(input.nodes, input.edges)
+  const safeLiveTree = sanitizeSubMapsTreeForPlayers(safeLive.nodes, input.subMaps)
 
   const safeSnapshots: CampaignSnapshot[] = input.snapshots
     .filter((s) => s.playerVisible !== false)
     .map((s) => {
       const safeSnapGraph = sanitizeGraphForPlayers(s.nodes || [], s.edges || [])
+      const safeSnapTree = sanitizeSubMapsTreeForPlayers(safeSnapGraph.nodes, s.subMaps)
       return {
         id: s.id,
         title: s.title,
@@ -192,8 +282,9 @@ export function sanitizeCampaignForPlayers(input: {
         createdAt: s.createdAt,
         summary: s.summary || '',
         playerVisible: true,
-        nodes: safeSnapGraph.nodes,
-        edges: safeSnapGraph.edges
+        nodes: safeSnapTree.nodes,
+        edges: safeSnapGraph.edges,
+        ...(Object.keys(safeSnapTree.subMaps).length > 0 ? { subMaps: safeSnapTree.subMaps } : {})
       }
     })
 
@@ -202,12 +293,13 @@ export function sanitizeCampaignForPlayers(input: {
   return {
     campaignTitle: input.campaignTitle,
     canvasTheme: input.canvasTheme,
-    nodes: safeLive.nodes,
+    nodes: safeLiveTree.nodes,
     edges: safeLive.edges,
     connectionPresets: input.connectionPresets,
     customEntityTypes: input.customEntityTypes,
     snapshots: safeSnapshots,
-    cameraBookmarks: safeBookmarks
+    cameraBookmarks: safeBookmarks,
+    ...(Object.keys(safeLiveTree.subMaps).length > 0 ? { subMaps: safeLiveTree.subMaps } : {})
   }
 }
 
@@ -220,6 +312,7 @@ export function serializePlayerHandoutCampaign(input: {
   customEntityTypes: CustomEntityType[]
   snapshots: CampaignSnapshot[]
   cameraBookmarks?: CameraBookmark[]
+  subMaps?: Record<string, SubMapDocument>
 }): string {
   const safe = sanitizeCampaignForPlayers(input)
   const payload: CampaignFileV2 = {
@@ -234,7 +327,8 @@ export function serializePlayerHandoutCampaign(input: {
     snapshots: safe.snapshots,
     ...(safe.cameraBookmarks && safe.cameraBookmarks.length > 0
       ? { cameraBookmarks: safe.cameraBookmarks }
-      : {})
+      : {}),
+    ...(safe.subMaps && Object.keys(safe.subMaps).length > 0 ? { subMaps: safe.subMaps } : {})
   }
   return JSON.stringify(payload, null, 2)
 }

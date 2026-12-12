@@ -826,14 +826,14 @@ details.dcc-disclosure[open]::details-content {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  animation: dcc-oval-truncated linear both;
-  animation-timeline: scroll(self inline);
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .group:hover .dcc-oval-label,
   .react-flow__node:focus-visible .dcc-oval-label {
     text-overflow: clip;
+    animation: dcc-oval-truncated linear both;
+    animation-timeline: scroll(self inline);
   }
 
   @container style(--truncated: 1) {
@@ -1036,6 +1036,13 @@ details.dcc-disclosure[open]::details-content {
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
+}
+
+/* Paint handle shadows only when visible/hovered/selected/public (avoids rasterizing 288+ invisible shadows) */
+.react-flow__handle.dcc-custom-port.dcc-custom-port-visible,
+.group:hover .react-flow__handle.dcc-custom-port:not(.dcc-custom-port-flush),
+.react-flow__node.selected .react-flow__handle.dcc-custom-port:not(.dcc-custom-port-flush),
+.react-flow__handle.dcc-custom-port:hover:not(.dcc-custom-port-flush) {
   box-shadow:
     0 0 0 1px rgba(15, 23, 42, 0.42),
     0 1px 2px rgba(15, 23, 42, 0.24);
@@ -1065,4 +1072,115 @@ details.dcc-disclosure[open]::details-content {
     outline: 1px solid CanvasText;
     box-shadow: none;
   }
+}
+
+/* ==================== 60FPS PAN & ZOOM COMPOSITOR FAST-PATH & CONTAINMENT (Phase 35) ==================== */
+/* Isolate style/layout recalculations per canvas node & edge label WITHOUT clipping external badges/handles */
+.react-flow__node-entity,
+.edge-label-pill {
+  contain: layout style;
+}
+
+/* Full containment for docked UI chrome panels so canvas pan/zoom never triggers chrome reflow */
+.dcc-panel-contain {
+  contain: layout style paint;
+}
+
+/* Active pan / wheel-zoom compositor fast-path (toggled via DOM ref classList with zero React re-renders) */
+.dcc-viewport-moving .react-flow__viewport {
+  will-change: transform;
+}
+
+.dcc-viewport-moving .react-flow__nodes,
+.dcc-viewport-moving .react-flow__edges,
+.dcc-viewport-moving .react-flow__edgelabel-renderer {
+  pointer-events: none !important;
+}
+
+.dcc-viewport-moving .react-flow__viewport * {
+  transition: none !important;
+  animation-play-state: paused !important;
+}
+
+/* Auto mode (default): temporarily flatten heavy blur shadows strictly while panning/zooming;
+   snaps back crisp the instant movement stops so weak GPUs hold 60fps during continuous zoom. */
+html:not([data-perf-mode="quality"]) .dcc-viewport-moving .react-flow__node-entity > div,
+html:not([data-perf-mode="quality"]) .dcc-viewport-moving .edge-label-pill {
+  box-shadow: none !important;
+}
+
+/* Low-Spec mode: permanently simplify canvas blur shadows, transitions, and modal backdrop blur */
+html[data-perf-mode="low-spec"] .react-flow__node-entity > div,
+html[data-perf-mode="low-spec"] .edge-label-pill,
+html[data-perf-mode="low-spec"] .react-flow__handle.dcc-custom-port {
+  box-shadow: none !important;
+  transition: none !important;
+}
+
+html[data-perf-mode="low-spec"] .react-flow__node-entity .animate-pulse {
+  animation: none !important;
+}
+
+html[data-perf-mode="low-spec"] dialog::backdrop {
+  backdrop-filter: none !important;
+  background: rgba(6, 10, 24, 0.72);
+}
+
+/* ==================== PHASE 36: GITHUB AUTO-UPDATE TOAST & PROGRESS ==================== */
+
+.dcc-update-toast {
+  position: fixed;
+  inset: auto 16px 52px auto;
+  margin: 0;
+  width: min(320px, calc(100vw - 32px));
+  z-index: 60;
+  opacity: 0;
+  translate: 0 8px;
+  transition: opacity 180ms ease-out, translate 180ms ease-out, display 180ms ease-out, overlay 180ms ease-out;
+  transition-behavior: allow-discrete;
+}
+
+.dcc-update-toast:is(:popover-open, .dcc-update-toast-visible) {
+  opacity: 1;
+  translate: 0 0;
+}
+
+@starting-style {
+  .dcc-update-toast:is(:popover-open, .dcc-update-toast-visible) {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dcc-update-toast {
+    transition: none;
+    translate: 0 0;
+  }
+}
+
+progress.dcc-progress {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 8px;
+  border-radius: 9999px;
+  overflow: hidden;
+  border: none;
+  background: rgba(148, 163, 184, 0.25);
+}
+
+progress.dcc-progress::-webkit-progress-bar {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+
+progress.dcc-progress::-webkit-progress-value {
+  background: linear-gradient(90deg, #0284c7, #10b981);
+  border-radius: 9999px;
+  transition: width 120ms linear;
+}
+
+progress.dcc-progress::-moz-progress-bar {
+  background: linear-gradient(90deg, #0284c7, #10b981);
+  border-radius: 9999px;
 }

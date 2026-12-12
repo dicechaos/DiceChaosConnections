@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import {
   BaseEdge,
   EdgeLabelRenderer,
@@ -9,17 +9,19 @@ import {
   useInternalNode,
   useReactFlow
 } from '@xyflow/react'
+import { useShallow } from 'zustand/react/shallow'
 import { DndEdge, EntityNodeData, PerimeterSide } from '../../types'
 import { useStore } from '../../store/useStore'
+import { blendHexColors } from '../../utils/colorUtils'
 import {
   buildNodeBorderGeometry,
-  computeEntityVisualScale,
   findConnectableNodeAtPoint,
   formatPerimeterAnchorDescription,
   projectPointToNodePerimeter,
   resolveActivePerimeterPorts,
   resolveEffectiveEdgePerimeterAnchor,
   resolveEntityExplicitSize,
+  resolveFastEntityScale,
   resolveNodeShapeKey,
   resolvePerimeterAnchorPoint,
   resolvePortDisplayName,
@@ -27,8 +29,9 @@ import {
   snapEndpointToNodeBorder,
   stepPerimeterAnchor
 } from '../../utils/graphPipeline'
+import { buildSharedEdgeMarkerId, computeEdgeMarkerMetrics } from './SharedEdgeMarkers'
 import { line, curveCatmullRom, curveLinear } from 'd3-shape'
-import { EyeOff, FileText, Lock, MessageSquareText } from 'lucide-react'
+import { EyeOff, FileText, MessageSquareText, VenetianMask } from 'lucide-react'
 
 function toBorderSide(pos: Position): PerimeterSide {
   if (pos === Position.Top) return 'top'
@@ -57,7 +60,7 @@ interface EndpointDragPreview {
   isCrossNodeReconnect: boolean
 }
 
-export default function CustomEdge({
+function CustomEdge({
   id,
   source,
   target,
@@ -73,8 +76,6 @@ export default function CustomEdge({
   selected
 }: EdgeProps<DndEdge>) {
   const {
-    nodes,
-    edges,
     campaignEdition,
     isPlayerView,
     updateWaypoint,
@@ -87,7 +88,22 @@ export default function CustomEdge({
     activeSnapshotId,
     dragSnapEnabled,
     dragSnapSize
-  } = useStore()
+  } = useStore(
+    useShallow((s) => ({
+      campaignEdition: s.campaignEdition,
+      isPlayerView: s.isPlayerView,
+      updateWaypoint: s.updateWaypoint,
+      removeWaypoint: s.removeWaypoint,
+      updateEdgeData: s.updateEdgeData,
+      updateEdgeEndpointAnchor: s.updateEdgeEndpointAnchor,
+      reconnectEdgeEndpoint: s.reconnectEdgeEndpoint,
+      canvasTheme: s.canvasTheme,
+      isDarkMode: s.isDarkMode,
+      activeSnapshotId: s.activeSnapshotId,
+      dragSnapEnabled: s.dragSnapEnabled,
+      dragSnapSize: s.dragSnapSize
+    }))
+  )
   const { screenToFlowPosition } = useReactFlow()
   const [dragPreview, setDragPreview] = useState<EndpointDragPreview | null>(null)
   const sourceInternalNode = useInternalNode(source)
@@ -105,11 +121,7 @@ export default function CustomEdge({
   const showMarkerStart = direction === 'reverse' || direction === 'bidirectional'
 
   const baseThickness = data?.thickness || 2
-  const effectiveStrokeWidth = selected ? baseThickness + 1.5 : baseThickness
-  const markerSizePx = Math.max(10.5, 7.5 + effectiveStrokeWidth * 1.5)
-  // Marker tip sits at x=11.2 in a 12-unit viewBox while refX=9.0 hides the stroke inside the triangle body;
-  // pull back the path endpoint by that exact lead (minus 0.35px overlap) so the razor-sharp tip kisses the outer border flush!
-  const arrowOutsetPx = (2.2 * markerSizePx) / 12 - 0.35
+  const { effectiveStrokeWidth, arrowOutsetPx } = computeEdgeMarkerMetrics(baseThickness, selected)
 
   const sourceData = sourceInternalNode?.data as EntityNodeData | undefined
   const isSourceGroup =
@@ -132,14 +144,7 @@ export default function CustomEdge({
           width: sourceW,
           height: sourceH,
           shape: isSourceGroup ? resolveNodeShapeKey(sourceData, true) : sourceData?.shape,
-          scaleFactor: isSourceGroup
-            ? 1
-            : computeEntityVisualScale(
-                sourceInternalNode.id,
-                sourceData,
-                sourceInternalNode.selected,
-                edges
-              )
+          scaleFactor: isSourceGroup ? 1 : resolveFastEntityScale(sourceData)
         }
       : null
 
@@ -164,14 +169,7 @@ export default function CustomEdge({
           width: targetW,
           height: targetH,
           shape: isTargetGroup ? resolveNodeShapeKey(targetData, true) : targetData?.shape,
-          scaleFactor: isTargetGroup
-            ? 1
-            : computeEntityVisualScale(
-                targetInternalNode.id,
-                targetData,
-                targetInternalNode.selected,
-                edges
-              )
+          scaleFactor: isTargetGroup ? 1 : resolveFastEntityScale(targetData)
         }
       : null
 
@@ -197,13 +195,14 @@ export default function CustomEdge({
   let sourceBorderDot = { x: sourceX, y: sourceY }
 
   if (dragPreview?.which === 'source') {
-    const previewNode = nodes.find((n) => n.id === dragPreview.nodeId)
+    const st = useStore.getState()
+    const previewNode = st.nodes.find((n) => n.id === dragPreview.nodeId)
     effectiveSourcePosition = fromBorderSide(dragPreview.side)
     sourceBorderDot = { x: dragPreview.x, y: dragPreview.y }
     snappedSource = previewNode
       ? resolvePerimeterAnchorPoint(
           { side: dragPreview.side, offset: dragPreview.offset },
-          buildNodeBorderGeometry(previewNode, edges),
+          buildNodeBorderGeometry(previewNode, st.edges),
           sourceOutset
         )
       : sourceBorderDot
@@ -233,13 +232,14 @@ export default function CustomEdge({
   let targetBorderDot = { x: targetX, y: targetY }
 
   if (dragPreview?.which === 'target') {
-    const previewNode = nodes.find((n) => n.id === dragPreview.nodeId)
+    const st = useStore.getState()
+    const previewNode = st.nodes.find((n) => n.id === dragPreview.nodeId)
     effectiveTargetPosition = fromBorderSide(dragPreview.side)
     targetBorderDot = { x: dragPreview.x, y: dragPreview.y }
     snappedTarget = previewNode
       ? resolvePerimeterAnchorPoint(
           { side: dragPreview.side, offset: dragPreview.offset },
-          buildNodeBorderGeometry(previewNode, edges),
+          buildNodeBorderGeometry(previewNode, st.edges),
           targetOutset
         )
       : targetBorderDot
@@ -326,8 +326,7 @@ export default function CustomEdge({
   const labelBaseOpacity = data?.diffStatus === 'removed' ? 0.45 : 0.96
   const finalLabelOpacity = isFaded ? labelBaseOpacity * 0.15 : labelBaseOpacity
 
-  const markerEndId = `edge-arrow-end-${id}`
-  const markerStartId = `edge-arrow-start-${id}`
+  const sharedMarkerId = buildSharedEdgeMarkerId(color, effectiveStrokeWidth)
 
   const handleAnchorPointerDown = (
     e: React.PointerEvent<HTMLButtonElement>,
@@ -706,14 +705,14 @@ export default function CustomEdge({
             ? 'bg-slate-800'
             : 'bg-white'
 
-  // Guarantee WCAG AA contrast for any stroke color (including bright yellow #eab308 & light slate #94a3b8)
+  // Guarantee WCAG AA contrast for any stroke color (fast pure-JS blend avoids per-pill CSS color-mix overhead)
   const labelTextColor = isDarkPillSurface
-    ? `color-mix(in oklab, ${color} 55%, #ffffff)`
-    : `color-mix(in oklab, ${color} 46%, #0f172a)`
+    ? blendHexColors(color, '#ffffff', 0.55)
+    : blendHexColors(color, '#0f172a', 0.46)
 
   const labelBorderColor = isDarkPillSurface
-    ? `color-mix(in oklab, ${color} 78%, #ffffff)`
-    : `color-mix(in oklab, ${color} 80%, #334155)`
+    ? blendHexColors(color, '#ffffff', 0.78)
+    : blendHexColors(color, '#334155', 0.8)
 
   const hasPublicNotes = Boolean(data?.publicNotes?.trim())
   const hasPartyNotes = Boolean(data?.partyNotes?.trim())
@@ -722,42 +721,11 @@ export default function CustomEdge({
 
   return (
     <>
-      <defs>
-        {showMarkerEnd && (
-          <marker
-            id={markerEndId}
-            viewBox="0 0 12 12"
-            refX="9"
-            refY="6"
-            markerUnits="userSpaceOnUse"
-            markerWidth={markerSizePx}
-            markerHeight={markerSizePx}
-            orient="auto-start-reverse"
-          >
-            <path d="M 0.6 1.2 L 11.2 6 L 0.6 10.8 z" fill={color} />
-          </marker>
-        )}
-        {showMarkerStart && (
-          <marker
-            id={markerStartId}
-            viewBox="0 0 12 12"
-            refX="9"
-            refY="6"
-            markerUnits="userSpaceOnUse"
-            markerWidth={markerSizePx}
-            markerHeight={markerSizePx}
-            orient="auto-start-reverse"
-          >
-            <path d="M 0.6 1.2 L 11.2 6 L 0.6 10.8 z" fill={color} />
-          </marker>
-        )}
-      </defs>
-
       <BaseEdge
         id={id}
         path={edgePath}
-        markerEnd={showMarkerEnd ? `url(#${markerEndId})` : undefined}
-        markerStart={showMarkerStart ? `url(#${markerStartId})` : undefined}
+        markerEnd={showMarkerEnd ? `url(#${sharedMarkerId})` : undefined}
+        markerStart={showMarkerStart ? `url(#${sharedMarkerId})` : undefined}
         style={{
           stroke: color,
           strokeWidth: effectiveStrokeWidth,
@@ -846,12 +814,16 @@ export default function CustomEdge({
               </span>
             )}
             {hasDmNotes && (
-              <Lock
-                size={10}
-                className={
-                  isDarkPillSurface ? 'text-amber-400 shrink-0' : 'text-amber-600 shrink-0'
-                }
-              />
+              <span title="Has Private DM Secret Notes" className="inline-flex items-center">
+                <VenetianMask
+                  size={13}
+                  strokeWidth={2.2}
+                  className={
+                    isDarkPillSurface ? 'text-amber-400 shrink-0' : 'text-amber-600 shrink-0'
+                  }
+                  aria-hidden="true"
+                />
+              </span>
             )}
           </div>
         </EdgeLabelRenderer>
@@ -970,3 +942,5 @@ export default function CustomEdge({
     </>
   )
 }
+
+export default memo(CustomEdge)

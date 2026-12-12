@@ -1,4 +1,5 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
+import type { UpdateStateSnapshot } from '../shared/updaterUtils'
 
 declare global {
   interface Window {
@@ -41,6 +42,17 @@ declare global {
         error?: string
         canceled?: boolean
       }>
+      importSubMapFile: () => Promise<{
+        success: boolean
+        data?: string
+        filePath?: string
+        error?: string
+        canceled?: boolean
+      }>
+      exportSubMapFile: (
+        data: string,
+        suggestedTitle?: string
+      ) => Promise<{ success: boolean; filePath?: string; error?: string; canceled?: boolean }>
 
       savePng: (
         dataUrl: string,
@@ -77,6 +89,13 @@ declare global {
       onPlayerWindowClosed: (callback: () => void) => () => void
       onPlayerWindowState: (callback: (payload: any) => void) => () => void
       onPlayerWindowCommand: (callback: (command: any) => void) => () => void
+
+      getUpdateState: () => Promise<UpdateStateSnapshot>
+      checkForUpdates: (options?: { manual?: boolean }) => Promise<UpdateStateSnapshot>
+      downloadUpdate: () => Promise<{ started: boolean; error?: string }>
+      installUpdate: () => Promise<{ launched: boolean; error?: string }>
+      openUpdateReleasePage: (version?: string) => Promise<{ opened: boolean; url?: string }>
+      onUpdateState: (callback: (state: UpdateStateSnapshot) => void) => () => void
 
       onSaveAndQuit: (callback: () => void) => () => void
       confirmQuit: () => void

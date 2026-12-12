@@ -1,9 +1,10 @@
-import { memo, useEffect } from 'react'
+import { memo, useEffect, useMemo, useRef } from 'react'
 import {
   NodeProps,
   NodeResizer,
   useUpdateNodeInternals
 } from '@xyflow/react'
+import { useShallow } from 'zustand/react/shallow'
 import {
   DndNode,
   GroupHeaderAlign,
@@ -19,13 +20,16 @@ import { availableIcons, getIconColor } from '../../utils/icons'
 import { resolveNodePerimeterPorts, resolveNodeShapeKey } from '../../utils/graphPipeline'
 import { CustomPerimeterHandles } from './CustomPerimeterHandles'
 import {
+  ArrowUpRight,
   Compass,
   EyeOff,
   FileText,
   FolderKanban,
+  Layers,
   Lock,
   MessageSquareText,
-  Unlock
+  Unlock,
+  VenetianMask
 } from 'lucide-react'
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
@@ -256,26 +260,71 @@ const groupShapeRadiusClass: Record<GroupShape, string> = {
 
 function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
   const {
-    nodes,
     isPlayerView,
     campaignEdition,
     canvasTheme,
     isDarkMode,
     activeSnapshotId,
+    enterSubMap,
     toggleNodeLock,
     updateNodeData,
     setNodes
-  } = useStore()
+  } = useStore(
+    useShallow((s) => ({
+      isPlayerView: s.isPlayerView,
+      campaignEdition: s.campaignEdition,
+      canvasTheme: s.canvasTheme,
+      isDarkMode: s.isDarkMode,
+      activeSnapshotId: s.activeSnapshotId,
+      enterSubMap: s.enterSubMap,
+      toggleNodeLock: s.toggleNodeLock,
+      updateNodeData: s.updateNodeData,
+      setNodes: s.setNodes
+    }))
+  )
+  const hideSecrets = isPlayerView || campaignEdition === 'player'
+  const memberCount = useStore(
+    (s) =>
+      s.nodes.filter((n) => n.data?.groupId === id && (!hideSecrets || !n.data?.isHidden)).length
+  )
+  const attachedSubMapBadge = useStore(
+    useShallow((s) => {
+      if (!data.subMapId || s.activeSnapshotId !== null) return null
+      const sm = s.subMaps[data.subMapId]
+      if (!sm) return null
+      const hideLocal = s.isPlayerView || s.campaignEdition === 'player'
+      if (hideLocal && !sm.playerVisible) return null
+      const subCount = hideLocal
+        ? sm.nodes.filter((n) => !n.data?.isHidden).length
+        : sm.nodes.length
+      return {
+        title: sm.title || '',
+        playerVisible: Boolean(sm.playerVisible),
+        subCount,
+        hideLocal
+      }
+    })
+  )
   const updateNodeInternals = useUpdateNodeInternals()
+  const hasMountedRef = useRef(false)
 
   const width = Math.max(220, data.groupWidth || 360)
   const height = Math.max(150, data.groupHeight || 240)
 
+  const groupPerimeterPorts = useMemo(
+    () => resolveNodePerimeterPorts(data, true),
+    [data.customPorts, data.groupShape]
+  )
+  const groupShapeKey = resolveNodeShapeKey(data, true)
+
   useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true
+      return
+    }
     updateNodeInternals(id)
   }, [id, width, height, updateNodeInternals])
 
-  const hideSecrets = isPlayerView || campaignEdition === 'player'
   if (hideSecrets && data.isHidden) return null
 
   const isSnapshotPreview = activeSnapshotId !== null
@@ -293,10 +342,6 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
   const fillColor = hasBackground
     ? `rgba(${isDarkCanvas ? tint.fillRgbDark : tint.fillRgbLight}, ${opacity})`
     : 'transparent'
-
-  const memberCount = nodes.filter(
-    (n) => n.data?.groupId === id && (!hideSecrets || !n.data?.isHidden)
-  ).length
 
   const f = data.dndFields || {}
   const disposition = f.disposition as PartyDisposition | undefined
@@ -393,6 +438,9 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
             src={data.portrait}
             alt=""
             aria-hidden="true"
+            width={360}
+            height={64}
+            decoding="async"
             style={{
               maskImage: 'linear-gradient(to bottom, rgba(0,0,0,0.65) 15%, transparent 100%)',
               WebkitMaskImage:
@@ -462,6 +510,9 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
               src={data.portrait}
               alt=""
               aria-hidden="true"
+              width={20}
+              height={20}
+              decoding="async"
               className="w-5 h-5 rounded-full object-cover border border-black/15 dark:border-white/25 shrink-0"
             />
           ) : (
@@ -489,6 +540,50 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
           </div>
 
           <div className="flex items-center gap-1 shrink-0 ml-0.5">
+            {data.linkedEntityId && (
+              <button
+                type="button"
+                onMouseDown={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  window.dispatchEvent(
+                    new CustomEvent('dcc:jump-canonical-node', {
+                      detail: { canonicalNodeId: data.linkedEntityId }
+                    })
+                  )
+                }}
+                title="Linked to Overmap group — click to jump to Overmap"
+                className="nodrag nopan inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-sky-600 hover:bg-sky-500 text-white text-[9px] font-bold transition-colors cursor-pointer"
+              >
+                <ArrowUpRight size={9} strokeWidth={2.5} aria-hidden="true" />
+                <span>Overmap</span>
+              </button>
+            )}
+            {attachedSubMapBadge && (
+              <button
+                type="button"
+                onMouseDown={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  enterSubMap(id)
+                }}
+                title={`Open nested map "${attachedSubMapBadge.title || `${data.label}'s Map`}" (${attachedSubMapBadge.subCount} items)`}
+                className={cn(
+                  'nodrag nopan inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-white text-[9px] font-bold transition-colors cursor-pointer',
+                  attachedSubMapBadge.playerVisible
+                    ? 'bg-emerald-600 hover:bg-emerald-500'
+                    : 'bg-indigo-700 hover:bg-indigo-600'
+                )}
+              >
+                <Layers size={9} strokeWidth={2.5} aria-hidden="true" />
+                <span>{attachedSubMapBadge.subCount}</span>
+                {!attachedSubMapBadge.hideLocal && !attachedSubMapBadge.playerVisible && (
+                  <EyeOff size={8} strokeWidth={2.5} className="text-amber-300" aria-hidden="true" />
+                )}
+              </button>
+            )}
             {isTheoryGroup && (
               <span
                 title="Player Theory Group"
@@ -520,7 +615,7 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
                 title="Has Private DM Secrets"
                 className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-amber-400 text-slate-950"
               >
-                <Lock size={9} strokeWidth={2.5} />
+                <VenetianMask size={12} strokeWidth={2.2} aria-hidden="true" />
               </span>
             )}
             {!isReadOnly && (
@@ -612,10 +707,10 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
       {/* 8 Perimeter Connection Handles so connections attach cleanly to the Group as a whole */}
       <CustomPerimeterHandles
         nodeId={id}
-        ports={resolveNodePerimeterPorts(data, true)}
+        ports={groupPerimeterPorts}
         localWidth={width}
         localHeight={height}
-        shapeKey={resolveNodeShapeKey(data, true)}
+        shapeKey={groupShapeKey}
         defaultAccentColor={tint.swatchHex}
         isDarkSurface={isDarkCanvas}
         selected={selected}

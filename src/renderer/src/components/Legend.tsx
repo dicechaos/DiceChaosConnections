@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import {
   User,
   Users,
@@ -15,7 +16,12 @@ import { availableIcons } from '../utils/icons'
 import { OTHER_EDGE_FILTER_KEY, resolveEdgeFilterKey } from '../utils/edgeFilters'
 
 function useLegendItems() {
-  const { customEntityTypes, connectionPresets } = useStore()
+  const { customEntityTypes, connectionPresets } = useStore(
+    useShallow((s) => ({
+      customEntityTypes: s.customEntityTypes,
+      connectionPresets: s.connectionPresets
+    }))
+  )
 
   const defaultItems: Array<{
     type: string
@@ -103,13 +109,8 @@ function useLegendItems() {
   return { items: [...defaultItems, ...customItems], connectionPresets }
 }
 
-export default function Legend() {
+function LegendComponent() {
   const {
-    nodes,
-    edges,
-    snapshots,
-    activeSnapshotId,
-    isPlayerView,
     isDarkMode,
     visibleTypes,
     toggleTypeVisibility,
@@ -118,23 +119,33 @@ export default function Legend() {
     toggleEdgeTypeVisibility,
     setAllEdgeVisibility,
     setAllTypesVisibility
-  } = useStore()
+  } = useStore(
+    useShallow((s) => ({
+      isDarkMode: s.isDarkMode,
+      visibleTypes: s.visibleTypes,
+      toggleTypeVisibility: s.toggleTypeVisibility,
+      setAllEntityVisibility: s.setAllEntityVisibility,
+      visibleEdgeTypes: s.visibleEdgeTypes,
+      toggleEdgeTypeVisibility: s.toggleEdgeTypeVisibility,
+      setAllEdgeVisibility: s.setAllEdgeVisibility,
+      setAllTypesVisibility: s.setAllTypesVisibility
+    }))
+  )
   const { items, connectionPresets } = useLegendItems()
   const [collapsed, setCollapsed] = useState(false)
 
-  const activeGraph = useMemo(() => {
-    if (activeSnapshotId) {
-      const snap = snapshots.find((s) => s.id === activeSnapshotId)
-      if (snap) return { nodes: snap.nodes, edges: snap.edges }
-    }
-    return { nodes, edges }
-  }, [activeSnapshotId, snapshots, nodes, edges])
-
-  const { entityCounts, edgeCounts, groupCount } = useMemo(() => {
+  // Primitive count summary selector: immune to node position/selection/dragging updates!
+  const countsKey = useStore((s) => {
+    const snap = s.activeSnapshotId
+      ? s.snapshots.find((sn) => sn.id === s.activeSnapshotId)
+      : undefined
+    const srcNodes = snap ? snap.nodes : s.nodes
+    const srcEdges = snap ? snap.edges : s.edges
+    const hide = s.isPlayerView
     const entCounts: Record<string, number> = {}
     let grpCount = 0
-    for (const n of activeGraph.nodes) {
-      if (isPlayerView && n.data?.isHidden) continue
+    for (const n of srcNodes) {
+      if (hide && n.data?.isHidden) continue
       if (n.type === 'groupRegion' || n.data?.isGroup) {
         grpCount++
         continue
@@ -144,14 +155,27 @@ export default function Legend() {
     }
 
     const edCounts: Record<string, number> = {}
-    for (const e of activeGraph.edges) {
-      if (isPlayerView && e.data?.isHidden) continue
-      const key = resolveEdgeFilterKey(e, connectionPresets)
+    for (const e of srcEdges) {
+      if (hide && e.data?.isHidden) continue
+      const key = resolveEdgeFilterKey(e, s.connectionPresets)
       edCounts[key] = (edCounts[key] || 0) + 1
     }
 
-    return { entityCounts: entCounts, edgeCounts: edCounts, groupCount: grpCount }
-  }, [activeGraph, isPlayerView, connectionPresets])
+    return JSON.stringify({ entCounts, edCounts, grpCount })
+  })
+
+  const { entityCounts, edgeCounts, groupCount } = useMemo(() => {
+    const parsed = JSON.parse(countsKey) as {
+      entCounts: Record<string, number>
+      edCounts: Record<string, number>
+      grpCount: number
+    }
+    return {
+      entityCounts: parsed.entCounts,
+      edgeCounts: parsed.edCounts,
+      groupCount: parsed.grpCount
+    }
+  }, [countsKey])
 
   const hasOtherEdges = (edgeCounts[OTHER_EDGE_FILTER_KEY] || 0) > 0
   const showGroupsRow = groupCount > 0 || visibleTypes['Group'] === false
@@ -169,7 +193,7 @@ export default function Legend() {
     (!hasOtherEdges || visibleEdgeTypes[OTHER_EDGE_FILTER_KEY] !== false)
 
   return (
-    <div className="dcc-surface-panel backdrop-blur-md shadow-lg rounded-xl border min-w-[214px] max-w-[238px] overflow-hidden overflow-clip min-h-0 flex flex-col max-h-full">
+    <div className="dcc-surface-panel dcc-panel-contain shadow-lg rounded-xl border min-w-[214px] max-w-[238px] overflow-hidden overflow-clip min-h-0 flex flex-col max-h-full">
       <div className="shrink-0 flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-slate-200/80 dark:border-slate-700/60 bg-slate-50/75 dark:bg-[#0c1326]/75">
         <button
           type="button"
@@ -402,6 +426,9 @@ export default function Legend() {
   )
 }
 
+const Legend = memo(LegendComponent)
+export default Legend
+
 /**
  * Clean, non-scrolling Legend stamp rendered inside exported PNG images when requested.
  * Matches the active canvasTheme (Parchment, Corkboard, Arcane, or Modern) rather than UI chrome dark-mode.
@@ -409,7 +436,6 @@ export default function Legend() {
 export function LegendExportStamp() {
   const {
     nodes,
-    edges,
     snapshots,
     activeSnapshotId,
     isPlayerView,
@@ -418,7 +444,19 @@ export function LegendExportStamp() {
     isDarkMode,
     visibleTypes,
     visibleEdgeTypes
-  } = useStore()
+  } = useStore(
+    useShallow((s) => ({
+      nodes: s.nodes,
+      snapshots: s.snapshots,
+      activeSnapshotId: s.activeSnapshotId,
+      isPlayerView: s.isPlayerView,
+      campaignEdition: s.campaignEdition,
+      canvasTheme: s.canvasTheme,
+      isDarkMode: s.isDarkMode,
+      visibleTypes: s.visibleTypes,
+      visibleEdgeTypes: s.visibleEdgeTypes
+    }))
+  )
   const { items, connectionPresets } = useLegendItems()
 
   const activeItems = items.filter((i) => visibleTypes[i.type] !== false)
@@ -490,9 +528,6 @@ export function LegendExportStamp() {
         : isStampDark
           ? 'bg-slate-900/80 border border-slate-700/70'
           : 'bg-slate-100 border border-slate-200/80'
-
-  // unused variable edges kept in sync if needed
-  void edges
 
   return (
     <div className={`p-3.5 rounded-lg border-2 min-w-[210px] pointer-events-none ${containerClasses}`}>

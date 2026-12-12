@@ -1,18 +1,28 @@
 import { useState } from 'react'
-import { DndEdge, DndNode, FieldDiffEntry } from '../types'
+import {
+  DndEdge,
+  DndNode,
+  FieldDiffEntry,
+  GlobalNodeRef,
+  MapStackFrame,
+  SubMapDocument
+} from '../types'
+import { MaterializedCampaignGraphs } from '../utils/subMapPipeline'
 import { RichLoreView, WikiLinkTextarea } from './RichLoreView'
 import ConnectionsBacklinksSection from './ConnectionsBacklinksSection'
 import {
   X,
   ArrowRight,
-  Lock,
+  ArrowUpRight,
+  VenetianMask,
   Globe,
   MessageSquareText,
   Eye,
   Edit3,
   GitCompareArrows,
   FolderKanban,
-  Tag
+  Tag,
+  Layers
 } from 'lucide-react'
 import { availableIcons, getIconColor } from '../utils/icons'
 
@@ -33,6 +43,13 @@ interface PlayerInspectorProps {
   onSelectEdge?: (edgeId: string) => void
   onClose: () => void
   onNavigateToNode: (nodeId: string) => void
+  globalNodes?: GlobalNodeRef[]
+  activeMapId?: string | null
+  campaignGraphs?: MaterializedCampaignGraphs
+  subMaps?: Record<string, SubMapDocument>
+  onOpenSubMap?: (ownerNodeId: string) => void
+  onNavigateGlobal?: (target: { nodeId?: string; edgeId?: string; mapPath: MapStackFrame[] }) => void
+  onJumpCanonicalNode?: (canonicalNodeId: string) => void
 }
 
 function DiffBreakdownCard({
@@ -93,7 +110,7 @@ function DiffBreakdownCard({
                 </span>
                 {entry.isDmOnly && (
                   <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-amber-700 dark:text-amber-300">
-                    <Lock size={9} /> DM
+                    <VenetianMask size={12} aria-hidden="true" /> DM
                   </span>
                 )}
               </div>
@@ -130,7 +147,14 @@ export default function PlayerInspector({
   onFilterByTag,
   onSelectEdge,
   onClose,
-  onNavigateToNode
+  onNavigateToNode,
+  globalNodes,
+  activeMapId = null,
+  campaignGraphs,
+  subMaps,
+  onOpenSubMap,
+  onNavigateGlobal,
+  onJumpCanonicalNode
 }: PlayerInspectorProps) {
   const [previewPartyLinks, setPreviewPartyLinks] = useState(false)
 
@@ -145,7 +169,7 @@ export default function PlayerInspector({
     const dmText = !isPlayerView ? data.dmNotes || '' : ''
 
     return (
-      <aside className="no-export h-full w-[336px] shrink-0 dcc-surface-panel shadow-xl border-l z-20 flex flex-col pointer-events-auto">
+      <aside className="no-export h-full w-[336px] shrink-0 dcc-surface-panel dcc-panel-contain shadow-xl border-l z-20 flex flex-col pointer-events-auto">
         <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-700/60 flex justify-between items-center dcc-chrome-bar shrink-0">
           <div>
             <span className="text-[10px] font-bold uppercase tracking-wider text-sky-600 dark:text-sky-400">
@@ -254,7 +278,7 @@ export default function PlayerInspector({
           {!isPlayerView && dmText && (
             <div className="flex flex-col gap-1.5 p-3 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60">
               <span className="text-xs font-bold text-amber-800 dark:text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
-                <Lock size={12} /> DM Secrets
+                <VenetianMask size={15} aria-hidden="true" /> DM Secrets
               </span>
               <RichLoreView
                 text={dmText}
@@ -358,6 +382,55 @@ export default function PlayerInspector({
           diffEntries={diffEntries}
           compareLabel={diffCompareLabel}
         />
+
+        {/* Nested Sub-Map / Linked Overmap Quick Navigation */}
+        {(() => {
+          const attachedSubMap = data.subMapId && subMaps ? subMaps[data.subMapId] : undefined
+          const canOpenSub = Boolean(
+            attachedSubMap &&
+              !isSnapshotPreview &&
+              onOpenSubMap &&
+              (!isPlayerView || attachedSubMap.playerVisible)
+          )
+          if (!canOpenSub && !data.linkedEntityId) return null
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {canOpenSub && attachedSubMap && (
+                <button
+                  type="button"
+                  onClick={() => onOpenSubMap!(node.id)}
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+                >
+                  <Layers size={13} aria-hidden="true" />
+                  <span>
+                    Open {attachedSubMap.title || 'Nested Map'} ({attachedSubMap.nodes.length})
+                  </span>
+                </button>
+              )}
+              {data.linkedEntityId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!data.linkedEntityId) return
+                    if (onJumpCanonicalNode) {
+                      onJumpCanonicalNode(data.linkedEntityId)
+                    } else {
+                      window.dispatchEvent(
+                        new CustomEvent('dcc:jump-canonical-node', {
+                          detail: { canonicalNodeId: data.linkedEntityId }
+                        })
+                      )
+                    }
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-sm transition-colors cursor-pointer"
+                >
+                  <ArrowUpRight size={13} aria-hidden="true" />
+                  <span>View on Overmap</span>
+                </button>
+              )}
+            </div>
+          )
+        })()}
 
         {parentGroup && (
           <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs">
@@ -476,6 +549,23 @@ export default function PlayerInspector({
           </div>
         )}
 
+        {data.povNotes?.trim() && (
+          <div className="flex flex-col gap-1.5 p-3 rounded-lg bg-violet-50/80 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-800/60">
+            <span className="text-xs font-bold text-violet-800 dark:text-violet-300 uppercase tracking-wider flex items-center gap-1.5">
+              <Layers size={12} /> POV Notes (This Sub-Map)
+            </span>
+            <RichLoreView
+              text={data.povNotes}
+              nodes={allNodes}
+              globalNodes={globalNodes}
+              activeMapId={activeMapId}
+              onNavigateGlobal={onNavigateGlobal}
+              isPlayerView={isPlayerView}
+              onNavigateToNode={onNavigateToNode}
+            />
+          </div>
+        )}
+
         <div className="flex flex-col gap-1.5">
           <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
             <Globe size={12} /> Lore &amp; Notes
@@ -483,6 +573,9 @@ export default function PlayerInspector({
           <RichLoreView
             text={publicText}
             nodes={allNodes}
+            globalNodes={globalNodes}
+            activeMapId={activeMapId}
+            onNavigateGlobal={onNavigateGlobal}
             isPlayerView={isPlayerView}
             onNavigateToNode={onNavigateToNode}
             emptyText="No known lore available yet."
@@ -532,7 +625,7 @@ export default function PlayerInspector({
         {!isPlayerView && (dmText || f.voiceCue) && (
           <div className="flex flex-col gap-2 p-3 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60">
             <span className="text-xs font-bold text-amber-800 dark:text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
-              <Lock size={12} /> DM Secrets (Hidden in Player View)
+              <VenetianMask size={15} aria-hidden="true" /> DM Secrets (Hidden in Player View)
             </span>
             {f.voiceCue && (
               <p className="text-xs text-amber-900 dark:text-amber-200 bg-amber-100/70 dark:bg-amber-900/40 px-2 py-1 rounded">
@@ -556,6 +649,9 @@ export default function PlayerInspector({
             nodes={allNodes}
             edges={allEdges}
             hideSecrets={isPlayerView}
+            campaignGraphs={campaignGraphs}
+            activeMapId={activeMapId}
+            onNavigateGlobal={onNavigateGlobal}
             onNavigateToNode={onNavigateToNode}
             onSelectEdge={onSelectEdge}
           />

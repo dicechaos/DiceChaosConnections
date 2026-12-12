@@ -1,13 +1,17 @@
 import { useState, useRef, Fragment, ReactNode } from 'react'
-import { DndNode } from '../types'
-import { resolveWikiTargetNode } from '../utils/wikiLinks'
-import { Link2 } from 'lucide-react'
+import { DndNode, GlobalNodeRef, MapStackFrame } from '../types'
+import { resolveGlobalWikiTarget, resolveWikiTargetNode } from '../utils/wikiLinks'
+import { Link2, Layers } from 'lucide-react'
 
 interface RichLoreViewProps {
   text?: string
   nodes: DndNode[]
   isPlayerView: boolean
   onNavigateToNode?: (nodeId: string) => void
+  /** Optional global node index across Overmap + accessible Sub-Maps (prioritizing active map) */
+  globalNodes?: GlobalNodeRef[]
+  activeMapId?: string | null
+  onNavigateGlobal?: (target: { nodeId: string; mapPath: MapStackFrame[] }) => void
   emptyText?: string
 }
 
@@ -15,7 +19,10 @@ function renderInlineFormatting(
   line: string,
   nodes: DndNode[],
   isPlayerView: boolean,
-  onNavigateToNode?: (nodeId: string) => void
+  onNavigateToNode?: (nodeId: string) => void,
+  globalNodes?: GlobalNodeRef[],
+  activeMapId?: string | null,
+  onNavigateGlobal?: (target: { nodeId: string; mapPath: MapStackFrame[] }) => void
 ): ReactNode[] {
   // Tokenize [[Wiki Links]], **bold**, *italic*, and `code`
   const tokenRegex = /(\[\[[^\]]+\]\]|\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g
@@ -26,6 +33,42 @@ function renderInlineFormatting(
 
     if (part.startsWith('[[') && part.endsWith(']]')) {
       const rawInner = part.slice(2, -2)
+      if (globalNodes && globalNodes.length > 0 && onNavigateGlobal) {
+        const { ref, displayText } = resolveGlobalWikiTarget(rawInner, globalNodes, isPlayerView)
+        if (ref) {
+          const isOtherMap = ref.mapId !== (activeMapId ?? null)
+          return (
+            <button
+              key={idx}
+              type="button"
+              onClick={() =>
+                isOtherMap
+                  ? onNavigateGlobal({ nodeId: ref.node.id, mapPath: ref.mapPath })
+                  : onNavigateToNode?.(ref.node.id)
+              }
+              title={
+                isOtherMap
+                  ? `Jump to ${ref.node.data.label} (${ref.mapId === null ? 'Overmap' : `in ${ref.mapLabel}`})`
+                  : `Jump to ${ref.node.data.label}`
+              }
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-blue-50 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-700/60 hover:bg-blue-100 dark:hover:bg-blue-800/60 text-xs font-semibold transition-colors align-baseline cursor-pointer"
+            >
+              {isOtherMap ? (
+                <Layers size={10} aria-hidden="true" className="text-sky-500 dark:text-sky-300" />
+              ) : (
+                <Link2 size={11} aria-hidden="true" />
+              )}
+              <span>{displayText}</span>
+              {isOtherMap && (
+                <span className="text-[9px] font-bold opacity-75">
+                  · {ref.mapId === null ? 'Overmap' : ref.mapLabel}
+                </span>
+              )}
+            </button>
+          )
+        }
+      }
+
       const { node: matchedNode, displayText } = resolveWikiTargetNode(
         rawInner,
         nodes,
@@ -92,6 +135,9 @@ export function RichLoreView({
   nodes,
   isPlayerView,
   onNavigateToNode,
+  globalNodes,
+  activeMapId = null,
+  onNavigateGlobal,
   emptyText = 'No notes recorded.'
 }: RichLoreViewProps) {
   if (!text || !text.trim()) {
@@ -110,7 +156,7 @@ export function RichLoreView({
         if (trimmed.startsWith('### ')) {
           return (
             <h4 key={i} className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mt-1">
-              {renderInlineFormatting(trimmed.slice(4), nodes, isPlayerView, onNavigateToNode)}
+              {renderInlineFormatting(trimmed.slice(4), nodes, isPlayerView, onNavigateToNode, globalNodes, activeMapId, onNavigateGlobal)}
             </h4>
           )
         }
@@ -119,14 +165,14 @@ export function RichLoreView({
             <div key={i} className="flex items-start gap-2 pl-1">
               <span className="text-slate-400 select-none mt-0.5">•</span>
               <span className="flex-1">
-                {renderInlineFormatting(trimmed.slice(2), nodes, isPlayerView, onNavigateToNode)}
+                {renderInlineFormatting(trimmed.slice(2), nodes, isPlayerView, onNavigateToNode, globalNodes, activeMapId, onNavigateGlobal)}
               </span>
             </div>
           )
         }
         return (
           <p key={i} className="whitespace-pre-wrap">
-            {renderInlineFormatting(rawLine, nodes, isPlayerView, onNavigateToNode)}
+            {renderInlineFormatting(rawLine, nodes, isPlayerView, onNavigateToNode, globalNodes, activeMapId, onNavigateGlobal)}
           </p>
         )
       })}
@@ -139,6 +185,8 @@ interface WikiLinkTextareaProps {
   onChange: (next: string) => void
   onCommitStart?: () => void
   nodes: DndNode[]
+  globalNodes?: GlobalNodeRef[]
+  activeMapId?: string | null
   hideSecrets?: boolean
   placeholder?: string
   rows?: number
@@ -150,6 +198,8 @@ export function WikiLinkTextarea({
   onChange,
   onCommitStart,
   nodes,
+  globalNodes,
+  activeMapId = null,
   hideSecrets = false,
   placeholder,
   rows = 4,
@@ -161,17 +211,40 @@ export function WikiLinkTextarea({
   const [mentionStartIndex, setMentionStartIndex] = useState<number>(0)
   const [activeIndex, setActiveIndex] = useState(0)
 
-  const candidates =
-    mentionQuery !== null
-      ? nodes
-          .filter((n) => {
-            if (hideSecrets && n.data?.isHidden) return false
-            const q = mentionQuery.toLowerCase()
-            if (n.data?.label?.toLowerCase().includes(q)) return true
-            return (n.data?.aliases || []).some((a) => a.toLowerCase().includes(q))
-          })
-          .slice(0, 8)
-      : []
+  const candidates: Array<{ node: DndNode; mapTag?: string }> = (() => {
+    if (mentionQuery === null) return []
+    const q = mentionQuery.toLowerCase()
+    if (globalNodes && globalNodes.length > 0) {
+      const seenLabels = new Set<string>()
+      const out: Array<{ node: DndNode; mapTag?: string }> = []
+      for (const ref of globalNodes) {
+        if (hideSecrets && ref.node.data?.isHidden) continue
+        const label = ref.node.data?.label || ''
+        const matches =
+          label.toLowerCase().includes(q) ||
+          (ref.node.data?.aliases || []).some((a) => a.toLowerCase().includes(q))
+        if (!matches) continue
+        const dedupeKey = `${label.trim().toLowerCase()}::${ref.node.data?.linkedEntityId || ref.node.id}`
+        if (seenLabels.has(dedupeKey)) continue
+        seenLabels.add(dedupeKey)
+        const isOther = ref.mapId !== (activeMapId ?? null)
+        out.push({
+          node: ref.node,
+          mapTag: isOther ? (ref.mapId === null ? 'Overmap' : `in ${ref.mapLabel}`) : undefined
+        })
+        if (out.length >= 10) break
+      }
+      return out
+    }
+    return nodes
+      .filter((n) => {
+        if (hideSecrets && n.data?.isHidden) return false
+        if (n.data?.label?.toLowerCase().includes(q)) return true
+        return (n.data?.aliases || []).some((a) => a.toLowerCase().includes(q))
+      })
+      .slice(0, 8)
+      .map((node) => ({ node }))
+  })()
 
   const detectWikiTrigger = (text: string, caret: number) => {
     const uptoCaret = text.slice(0, caret)
@@ -242,7 +315,7 @@ export function WikiLinkTextarea({
               setActiveIndex((prev) => (prev - 1 + candidates.length) % candidates.length)
             } else if (e.key === 'Enter' || e.key === 'Tab') {
               e.preventDefault()
-              insertCandidate(candidates[activeIndex].data.label)
+              insertCandidate(candidates[activeIndex].node.data.label)
             } else if (e.key === 'Escape') {
               e.preventDefault()
               e.stopPropagation()
@@ -257,11 +330,11 @@ export function WikiLinkTextarea({
       />
 
       {mentionQuery !== null && candidates.length > 0 && (
-        <div className="absolute left-0 right-0 bottom-full mb-1 z-30 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-xl py-1 max-h-48 overflow-y-auto">
+        <div className="absolute left-0 right-0 bottom-full mb-1 z-30 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-xl py-1 max-h-48 overflow-y-auto dcc-scroll-y">
           <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
             Link Entity ([[Name]] or [[Name|Display]])
           </div>
-          {candidates.map((cand, idx) => {
+          {candidates.map(({ node: cand, mapTag }, idx) => {
             const matchedAlias =
               mentionQuery &&
               !cand.data.label.toLowerCase().includes(mentionQuery.toLowerCase())
@@ -271,13 +344,13 @@ export function WikiLinkTextarea({
                 : undefined
             return (
               <button
-                key={cand.id}
+                key={`${cand.id}-${mapTag || 'local'}`}
                 type="button"
                 onMouseDown={(e) => {
                   e.preventDefault()
                   insertCandidate(cand.data.label)
                 }}
-                className={`w-full px-2.5 py-1.5 text-left text-xs flex items-center justify-between transition-colors ${
+                className={`w-full px-2.5 py-1.5 text-left text-xs flex items-center justify-between gap-2 transition-colors ${
                   idx === activeIndex
                     ? 'bg-blue-50 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 font-semibold'
                     : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/60'
@@ -291,8 +364,16 @@ export function WikiLinkTextarea({
                     </span>
                   )}
                 </span>
-                <span className="text-[10px] text-slate-400 ml-2 shrink-0">
-                  {cand.data.entityType}
+                <span className="inline-flex items-center gap-1.5 shrink-0">
+                  {mapTag && (
+                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-sky-100/80 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 text-[9px] font-bold">
+                      <Layers size={9} aria-hidden="true" />
+                      {mapTag}
+                    </span>
+                  )}
+                  <span className="text-[10px] text-slate-400">
+                    {cand.data.entityType}
+                  </span>
                 </span>
               </button>
             )

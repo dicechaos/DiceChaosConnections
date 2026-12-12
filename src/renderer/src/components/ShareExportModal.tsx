@@ -6,6 +6,7 @@ import {
   computeSanitizeStats,
   serializePlayerHandoutCampaign
 } from '../utils/playerSanitizer'
+import { materializeCampaignGraphs } from '../utils/subMapPipeline'
 import {
   generateMarkdownDossier,
   generateObsidianVaultEntries,
@@ -63,6 +64,10 @@ export default function ShareExportModal({
     canvasTheme,
     nodes,
     edges,
+    rootNodes,
+    rootEdges,
+    subMaps,
+    activeMapStack,
     connectionPresets,
     customEntityTypes,
     snapshots,
@@ -183,20 +188,40 @@ export default function ShareExportModal({
     return () => cleanups.forEach((fn) => fn())
   }, [availableTabs])
 
+  const materialized = useMemo(
+    () =>
+      materializeCampaignGraphs({
+        nodes,
+        edges,
+        rootNodes,
+        rootEdges,
+        subMaps,
+        activeMapStack
+      }),
+    [nodes, edges, rootNodes, rootEdges, subMaps, activeMapStack]
+  )
+
   const sanitizeStats = useMemo(
-    () => computeSanitizeStats({ nodes, edges, snapshots }),
-    [nodes, edges, snapshots]
+    () =>
+      computeSanitizeStats({
+        nodes: materialized.rootNodes,
+        edges: materialized.rootEdges,
+        snapshots,
+        subMaps: materialized.subMaps
+      }),
+    [materialized, snapshots]
   )
 
   const buildDossierSource = () => ({
     campaignTitle,
     canvasTheme,
-    nodes,
-    edges,
+    nodes: materialized.rootNodes,
+    edges: materialized.rootEdges,
     connectionPresets,
     customEntityTypes,
     snapshots,
-    cameraBookmarks
+    cameraBookmarks,
+    subMaps: materialized.subMaps
   })
 
   const handleExportPlayerJson = async () => {

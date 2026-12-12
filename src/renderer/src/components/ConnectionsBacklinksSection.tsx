@@ -1,7 +1,11 @@
 import { useMemo } from 'react'
-import { DndEdge, DndNode } from '../types'
-import { computeEntityConnectionsAndBacklinks } from '../utils/wikiLinks'
-import { ChevronRight, EyeOff, Link2, GitBranch, Lock, Globe, MessageSquareText } from 'lucide-react'
+import { DndEdge, DndNode, MapStackFrame } from '../types'
+import {
+  computeEntityConnectionsAndBacklinks,
+  computeGlobalEntityBacklinks
+} from '../utils/wikiLinks'
+import { MaterializedCampaignGraphs } from '../utils/subMapPipeline'
+import { ChevronRight, EyeOff, Link2, GitBranch, VenetianMask, Globe, MessageSquareText, Layers } from 'lucide-react'
 
 interface ConnectionsBacklinksSectionProps {
   nodeId: string
@@ -12,6 +16,10 @@ interface ConnectionsBacklinksSectionProps {
   defaultOpenEmpty?: boolean
   onNavigateToNode: (nodeId: string) => void
   onSelectEdge?: (edgeId: string) => void
+  /** Optional materialized campaign graphs for cross-map backlinks */
+  campaignGraphs?: MaterializedCampaignGraphs
+  activeMapId?: string | null
+  onNavigateGlobal?: (target: { nodeId?: string; edgeId?: string; mapPath: MapStackFrame[] }) => void
 }
 
 export default function ConnectionsBacklinksSection({
@@ -22,12 +30,26 @@ export default function ConnectionsBacklinksSection({
   hideTopBorder = false,
   defaultOpenEmpty = false,
   onNavigateToNode,
-  onSelectEdge
+  onSelectEdge,
+  campaignGraphs,
+  activeMapId = null,
+  onNavigateGlobal
 }: ConnectionsBacklinksSectionProps) {
-  const { connections, backlinks } = useMemo(
-    () => computeEntityConnectionsAndBacklinks(nodeId, nodes, edges, hideSecrets),
-    [nodeId, nodes, edges, hideSecrets]
-  )
+  const { connections, backlinks } = useMemo(() => {
+    const local = computeEntityConnectionsAndBacklinks(nodeId, nodes, edges, hideSecrets)
+    const targetNode = nodes.find((n) => n.id === nodeId)
+    if (
+      targetNode &&
+      campaignGraphs &&
+      Object.keys(campaignGraphs.subMaps).length > 0
+    ) {
+      return {
+        connections: local.connections,
+        backlinks: computeGlobalEntityBacklinks(targetNode, campaignGraphs, activeMapId, hideSecrets)
+      }
+    }
+    return local
+  }, [nodeId, nodes, edges, hideSecrets, campaignGraphs, activeMapId])
 
   return (
     <div
@@ -143,10 +165,17 @@ export default function ConnectionsBacklinksSection({
           ) : (
             backlinks.map((bl, idx) => (
               <button
-                key={`${bl.sourceType}-${bl.id}-${bl.noteScope}-${idx}`}
+                key={`${bl.sourceType}-${bl.id}-${bl.noteScope}-${bl.mapId ?? 'root'}-${idx}`}
                 type="button"
                 onClick={() => {
-                  if (bl.sourceType === 'node') {
+                  const isOtherMap =
+                    bl.mapPath !== undefined && (bl.mapId ?? null) !== (activeMapId ?? null)
+                  if (isOtherMap && onNavigateGlobal && bl.mapPath) {
+                    onNavigateGlobal({
+                      ...(bl.sourceType === 'node' ? { nodeId: bl.id } : { edgeId: bl.id }),
+                      mapPath: bl.mapPath
+                    })
+                  } else if (bl.sourceType === 'node') {
                     onNavigateToNode(bl.id)
                   } else {
                     onSelectEdge?.(bl.id)
@@ -162,13 +191,17 @@ export default function ConnectionsBacklinksSection({
                     className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider shrink-0 ${
                       bl.noteScope === 'DM Secret'
                         ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200'
-                        : bl.noteScope === 'Party Note'
-                          ? 'bg-indigo-100 dark:bg-indigo-900/40 text-indigo-800 dark:text-indigo-200'
-                          : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                        : bl.noteScope === 'POV Note'
+                          ? 'bg-violet-100 dark:bg-violet-900/40 text-violet-800 dark:text-violet-200'
+                          : bl.noteScope === 'Party Note'
+                            ? 'bg-indigo-100 dark:bg-indigo-900/40 text-indigo-800 dark:text-indigo-200'
+                            : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
                     }`}
                   >
                     {bl.noteScope === 'DM Secret' ? (
-                      <Lock size={9} aria-hidden="true" />
+                      <VenetianMask size={12} aria-hidden="true" />
+                    ) : bl.noteScope === 'POV Note' ? (
+                      <Layers size={9} aria-hidden="true" />
                     ) : bl.noteScope === 'Party Note' ? (
                       <MessageSquareText size={9} aria-hidden="true" />
                     ) : (
@@ -177,6 +210,12 @@ export default function ConnectionsBacklinksSection({
                     {bl.noteScope}
                   </span>
                 </div>
+                {bl.mapLabel && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-600 dark:text-sky-400">
+                    <Layers size={10} aria-hidden="true" />
+                    <span>{bl.mapId === null ? 'Overmap' : `in ${bl.mapLabel}`}</span>
+                  </span>
+                )}
                 {bl.subtitle && (
                   <span className="text-[10px] text-slate-400 truncate">{bl.subtitle}</span>
                 )}

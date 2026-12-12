@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '../store/useStore'
 import { CampaignSnapshot } from '../types'
 import { NativeModal, ConfirmModal } from './NativeModal'
@@ -37,7 +38,15 @@ export function SessionTimelineTray({
     activeSnapshotId,
     isPlayerView,
     setActiveSnapshot
-  } = useStore()
+  } = useStore(
+    useShallow((s) => ({
+      campaignEdition: s.campaignEdition,
+      snapshots: s.snapshots,
+      activeSnapshotId: s.activeSnapshotId,
+      isPlayerView: s.isPlayerView,
+      setActiveSnapshot: s.setActiveSnapshot
+    }))
+  )
 
   useEffect(() => {
     if (!open) return
@@ -136,7 +145,7 @@ export function SessionTimelineTray({
   )
 }
 
-export default function TimelineBar({
+function TimelineBarComponent({
   diffStats,
   expanded: controlledExpanded,
   onExpandedChange,
@@ -157,7 +166,23 @@ export default function TimelineBar({
     setActiveSnapshot,
     toggleSnapshotDiff,
     restoreSnapshotToLive
-  } = useStore()
+  } = useStore(
+    useShallow((s) => ({
+      campaignEdition: s.campaignEdition,
+      snapshots: s.snapshots,
+      activeSnapshotId: s.activeSnapshotId,
+      showSnapshotDiff: s.showSnapshotDiff,
+      diffTargetSnapshotId: s.diffTargetSnapshotId,
+      setDiffTargetSnapshotId: s.setDiffTargetSnapshotId,
+      isPlayerView: s.isPlayerView,
+      createSnapshot: s.createSnapshot,
+      updateSnapshotMeta: s.updateSnapshotMeta,
+      deleteSnapshot: s.deleteSnapshot,
+      setActiveSnapshot: s.setActiveSnapshot,
+      toggleSnapshotDiff: s.toggleSnapshotDiff,
+      restoreSnapshotToLive: s.restoreSnapshotToLive
+    }))
+  )
 
   const isPlayerRestricted = isPlayerView || campaignEdition === 'player'
 
@@ -294,7 +319,7 @@ export default function TimelineBar({
       {/* Top Time-Machine Banner when viewing a historical snapshot */}
       {activeSnapshot && (
         <div className="no-export fixed top-[52px] left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 max-w-3xl w-[92%] pointer-events-auto">
-          <div className="w-full rounded-xl border border-amber-400/70 bg-amber-950/95 text-amber-50 shadow-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 backdrop-blur">
+          <div className="w-full rounded-xl border border-amber-400/70 bg-amber-950 text-amber-50 shadow-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <History size={18} className="text-amber-400 shrink-0" />
               <div className="min-w-0">
@@ -433,7 +458,7 @@ export default function TimelineBar({
           </div>
 
           {!hideInlineDrawer && expanded && (
-            <div className="absolute bottom-full left-0 mb-2 z-30 bg-white/95 dark:bg-slate-800/95 backdrop-blur border border-slate-200 dark:border-slate-700 shadow-2xl rounded-xl px-3.5 py-2.5 flex flex-col gap-2 w-max max-w-[min(88dvw,760px)]">
+            <div className="absolute bottom-full left-0 mb-2 z-30 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-2xl rounded-xl px-3.5 py-2.5 flex flex-col gap-2 w-max max-w-[min(88dvw,760px)]">
               <div className="flex items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-700 pb-1.5">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                   <History size={13} className="text-blue-500" /> Session Timeline
@@ -617,3 +642,5 @@ export default function TimelineBar({
     </>
   )
 }
+
+export default memo(TimelineBarComponent)

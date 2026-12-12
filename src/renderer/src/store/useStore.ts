@@ -25,8 +25,10 @@ import {
   DragSnapSize,
   EntityNodeData,
   GroupTintKey,
+  MapStackFrame,
   PerimeterAnchor,
-  PerimeterSide
+  PerimeterSide,
+  SubMapDocument
 } from '../types'
 import {
   cleanEdgeForPersistence,
@@ -34,6 +36,20 @@ import {
   migrateLoadedCampaign,
   sanitizeCustomPorts
 } from '../utils/campaignSerializer'
+import {
+  buildCanonicalEntityIndex,
+  buildImportedSubMap,
+  extractCanonicalPatch,
+  hydrateMapNodesWithCanonical,
+  MaterializedCampaignGraphs,
+  materializeCampaignGraphs,
+  pickCanonicalFields,
+  promoteSubMapNodeToOvermap,
+  propagateCanonicalUpdate,
+  pruneOrphanedSubMaps,
+  removeNodesAcrossAllMaps,
+  unlinkReferencesToDeletedNodes
+} from '../utils/subMapPipeline'
 import { mergePartyNotesIntoCampaign, PartyNotesMergeResult } from '../utils/playerSanitizer'
 import { OTHER_EDGE_FILTER_KEY } from '../utils/edgeFilters'
 import {
@@ -63,7 +79,7 @@ import {
   STANDARD_SIDE_HANDLE_ID,
   tidySelectedNodesGrid
 } from '../utils/graphPipeline'
-import { refactorGraphWikiLinks } from '../utils/wikiLinks'
+import { refactorAllMapsWikiLinks, refactorGraphWikiLinks } from '../utils/wikiLinks'
 import { normalizeHexColor } from '../utils/colorUtils'
 import {
   STARTER_CAMERA_BOOKMARKS,
@@ -89,6 +105,69 @@ export function setEntityResizing(nodeId: string, active: boolean): void {
 interface HistoryEntry {
   nodes: DndNode[]
   edges: DndEdge[]
+  rootNodes?: DndNode[]
+  rootEdges?: DndEdge[]
+  subMaps?: Record<string, SubMapDocument>
+  activeMapStack?: MapStackFrame[]
+}
+
+function hydrateBufferFromGraphs(
+  graphs: MaterializedCampaignGraphs,
+  stack: MapStackFrame[],
+  selectNodeId?: string
+): {
+  nodes: DndNode[]
+  edges: DndEdge[]
+  rootNodes: DndNode[]
+  rootEdges: DndEdge[]
+  subMaps: Record<string, SubMapDocument>
+  activeMapStack: MapStackFrame[]
+} {
+  const canonicalIndex = buildCanonicalEntityIndex(graphs)
+  const applySelect = (list: DndNode[]) =>
+    selectNodeId !== undefined
+      ? list.map((n) => ({ ...n, selected: n.id === selectNodeId }))
+      : list
+
+  if (stack.length === 0) {
+    return {
+      nodes: applySelect(graphs.rootNodes),
+      edges: selectNodeId !== undefined ? graphs.rootEdges.map((e) => ({ ...e, selected: false })) : graphs.rootEdges,
+      rootNodes: graphs.rootNodes,
+      rootEdges: graphs.rootEdges,
+      subMaps: graphs.subMaps,
+      activeMapStack: []
+    }
+  }
+
+  // Refresh stack owner labels cleanly in case an owner was renamed
+  const refreshedStack = stack.map((frame, idx) => {
+    const parentNodes = idx === 0 ? graphs.rootNodes : graphs.subMaps[stack[idx - 1].subMapId]?.nodes || []
+    const owner = parentNodes.find((n) => n.id === frame.ownerNodeId)
+    return owner ? { ...frame, ownerLabel: owner.data.label || frame.ownerLabel } : frame
+  })
+  const activeFrame = refreshedStack[refreshedStack.length - 1]
+  const sm = graphs.subMaps[activeFrame.subMapId]
+  if (!sm) {
+    return {
+      nodes: applySelect(graphs.rootNodes),
+      edges: graphs.rootEdges,
+      rootNodes: graphs.rootNodes,
+      rootEdges: graphs.rootEdges,
+      subMaps: graphs.subMaps,
+      activeMapStack: []
+    }
+  }
+
+  const hydratedNodes = hydrateMapNodesWithCanonical(sm.nodes || [], canonicalIndex)
+  return {
+    nodes: applySelect(hydratedNodes),
+    edges: selectNodeId !== undefined ? (sm.edges || []).map((e) => ({ ...e, selected: false })) : sm.edges || [],
+    rootNodes: graphs.rootNodes,
+    rootEdges: graphs.rootEdges,
+    subMaps: graphs.subMaps,
+    activeMapStack: refreshedStack
+  }
 }
 
 interface AppState {
@@ -107,9 +186,41 @@ interface AppState {
   canvasTheme: CanvasTheme
   setCanvasTheme: (theme: CanvasTheme) => void
 
-  // Graph State
+  // Graph State (Active Map Working Buffer)
   nodes: DndNode[]
   edges: DndEdge[]
+
+  // Stacked / Nested ("Inception") Sub-Maps State
+  rootNodes: DndNode[]
+  rootEdges: DndEdge[]
+  subMaps: Record<string, SubMapDocument>
+  activeMapStack: MapStackFrame[]
+  enterSubMap: (ownerNodeId: string) => boolean
+  navigateMapStackTo: (depth: number) => void
+  navigateToMapPath: (path: MapStackFrame[], selectNodeId?: string) => void
+  createBlankSubMap: (
+    ownerNodeId: string,
+    options?: { title?: string; playerVisible?: boolean; autoEnter?: boolean }
+  ) => string | null
+  importSubMapForOwner: (
+    ownerNodeId: string,
+    rawCampaign: any,
+    options: {
+      mode: 'replace' | 'merge'
+      playerVisible: boolean
+      linkMap: Record<string, string>
+      title?: string
+      autoEnter?: boolean
+    }
+  ) => { subMapId: string; importedNodes: number; linkedCount: number } | null
+  detachSubMap: (ownerNodeId: string) => void
+  updateSubMapMeta: (
+    subMapId: string,
+    patch: { title?: string; playerVisible?: boolean; canvasTheme?: CanvasTheme }
+  ) => void
+  linkNodeToCanonical: (nodeId: string, canonicalNodeId: string) => void
+  unlinkNodeFromCanonical: (nodeId: string) => void
+  promoteNodeToOvermap: (nodeId: string) => string | null
   onNodesChange: (changes: NodeChange<DndNode>[]) => void
   onEdgesChange: (changes: EdgeChange<DndEdge>[]) => void
   onConnect: (connection: Connection) => void
@@ -119,7 +230,7 @@ interface AppState {
     node: DndNode,
     connection: { source: string; sourceHandle?: string | null; isFromTargetHandle?: boolean }
   ) => void
-  deleteNode: (id: string) => void
+  deleteNode: (id: string, options?: { deleteAcrossAllMaps?: boolean }) => void
   updateNodeData: (nodeId: string, data: Partial<EntityNodeData>, recordHistory?: boolean) => void
   renameEntityLabel: (
     nodeId: string,
@@ -127,7 +238,7 @@ interface AppState {
     options?: { fromLabel?: string; recordHistory?: boolean }
   ) => void
   batchUpdateNodes: (nodeIds: string[], updater: (node: DndNode) => DndNode) => void
-  batchDeleteNodes: (nodeIds: string[]) => void
+  batchDeleteNodes: (nodeIds: string[], options?: { deleteAcrossAllMaps?: boolean }) => void
   setNodes: (nodes: DndNode[]) => void
 
   // Group Regions & Locking
@@ -140,7 +251,7 @@ interface AppState {
     nodeIds?: string[]
   }) => string | null
   ungroupNodes: (groupId: string) => void
-  deleteGroupWithContents: (groupId: string) => void
+  deleteGroupWithContents: (groupId: string, options?: { deleteAcrossAllMaps?: boolean }) => void
   fitGroupToMembers: (groupId: string) => void
   tidyGroupMembers: (groupId: string) => void
   selectGroupMembers: (groupId: string) => void
@@ -301,7 +412,11 @@ export const useStore = create<AppState>((set, get) => ({
     set((state) => {
       const snapshot: HistoryEntry = {
         nodes: state.nodes.map(cleanNodeForPersistence),
-        edges: state.edges.map(cleanEdgeForPersistence)
+        edges: state.edges.map(cleanEdgeForPersistence),
+        rootNodes: state.activeMapStack.length > 0 ? state.rootNodes : undefined,
+        rootEdges: state.activeMapStack.length > 0 ? state.rootEdges : undefined,
+        subMaps: Object.keys(state.subMaps).length > 0 ? state.subMaps : undefined,
+        activeMapStack: state.activeMapStack.length > 0 ? state.activeMapStack : undefined
       }
       const past = [...state.past, snapshot]
       if (past.length > 50) past.shift()
@@ -319,13 +434,22 @@ export const useStore = create<AppState>((set, get) => ({
       const newPast = state.past.slice(0, state.past.length - 1)
       const currentSnapshot: HistoryEntry = {
         nodes: state.nodes.map(cleanNodeForPersistence),
-        edges: state.edges.map(cleanEdgeForPersistence)
+        edges: state.edges.map(cleanEdgeForPersistence),
+        rootNodes: state.activeMapStack.length > 0 ? state.rootNodes : undefined,
+        rootEdges: state.activeMapStack.length > 0 ? state.rootEdges : undefined,
+        subMaps: Object.keys(state.subMaps).length > 0 ? state.subMaps : undefined,
+        activeMapStack: state.activeMapStack.length > 0 ? state.activeMapStack : undefined
       }
+      const prevStack = previous.activeMapStack || []
       return {
         past: newPast,
         future: [currentSnapshot, ...state.future],
         nodes: previous.nodes,
-        edges: previous.edges
+        edges: previous.edges,
+        rootNodes: prevStack.length > 0 ? previous.rootNodes || state.rootNodes : previous.nodes,
+        rootEdges: prevStack.length > 0 ? previous.rootEdges || state.rootEdges : previous.edges,
+        subMaps: previous.subMaps || {},
+        activeMapStack: prevStack
       }
     })
   },
@@ -336,13 +460,22 @@ export const useStore = create<AppState>((set, get) => ({
       const newFuture = state.future.slice(1)
       const currentSnapshot: HistoryEntry = {
         nodes: state.nodes.map(cleanNodeForPersistence),
-        edges: state.edges.map(cleanEdgeForPersistence)
+        edges: state.edges.map(cleanEdgeForPersistence),
+        rootNodes: state.activeMapStack.length > 0 ? state.rootNodes : undefined,
+        rootEdges: state.activeMapStack.length > 0 ? state.rootEdges : undefined,
+        subMaps: Object.keys(state.subMaps).length > 0 ? state.subMaps : undefined,
+        activeMapStack: state.activeMapStack.length > 0 ? state.activeMapStack : undefined
       }
+      const nextStack = next.activeMapStack || []
       return {
         past: [...state.past, currentSnapshot],
         future: newFuture,
         nodes: next.nodes,
-        edges: next.edges
+        edges: next.edges,
+        rootNodes: nextStack.length > 0 ? next.rootNodes || state.rootNodes : next.nodes,
+        rootEdges: nextStack.length > 0 ? next.rootEdges || state.rootEdges : next.edges,
+        subMaps: next.subMaps || {},
+        activeMapStack: nextStack
       }
     })
   },
@@ -355,6 +488,337 @@ export const useStore = create<AppState>((set, get) => ({
 
   nodes: STARTER_NODES,
   edges: STARTER_EDGES,
+  rootNodes: STARTER_NODES,
+  rootEdges: STARTER_EDGES,
+  subMaps: {},
+  activeMapStack: [],
+
+  enterSubMap: (ownerNodeId: string) => {
+    const state = get()
+    if (state.activeSnapshotId !== null) return false
+    const owner = state.nodes.find((n) => n.id === ownerNodeId)
+    const subMapId = owner?.data?.subMapId
+    if (!owner || !subMapId || !state.subMaps[subMapId]) return false
+    const hideSecrets = state.isPlayerView || state.campaignEdition === 'player'
+    if (hideSecrets && !state.subMaps[subMapId].playerVisible) return false
+    // Prevent accidental recursion cycles
+    if (state.activeMapStack.some((f) => f.subMapId === subMapId)) return false
+
+    const graphs = materializeCampaignGraphs(state)
+    const nextStack: MapStackFrame[] = [
+      ...state.activeMapStack,
+      {
+        subMapId,
+        ownerNodeId: owner.id,
+        ownerLabel: owner.data.label || 'Unnamed Entity'
+      }
+    ]
+    const hydrated = hydrateBufferFromGraphs(graphs, nextStack)
+    set({
+      ...hydrated,
+      nodes: hydrated.nodes.map((n) => ({ ...n, selected: false })),
+      edges: hydrated.edges.map((e) => ({ ...e, selected: false }))
+    })
+    return true
+  },
+
+  navigateMapStackTo: (depth: number) => {
+    const state = get()
+    const clamped = Math.max(0, Math.min(depth, state.activeMapStack.length))
+    if (clamped === state.activeMapStack.length) return
+    const graphs = materializeCampaignGraphs(state)
+    const nextStack = state.activeMapStack.slice(0, clamped)
+    const hydrated = hydrateBufferFromGraphs(graphs, nextStack)
+    set({
+      ...hydrated,
+      nodes: hydrated.nodes.map((n) => ({ ...n, selected: false })),
+      edges: hydrated.edges.map((e) => ({ ...e, selected: false }))
+    })
+  },
+
+  navigateToMapPath: (path: MapStackFrame[], selectNodeId?: string) => {
+    const state = get()
+    const graphs = materializeCampaignGraphs(state)
+    const hideSecrets = state.isPlayerView || state.campaignEdition === 'player'
+    // Validate every frame exists & respects privacy
+    const validPath: MapStackFrame[] = []
+    for (const frame of path) {
+      const sm = graphs.subMaps[frame.subMapId]
+      if (!sm) break
+      if (hideSecrets && !sm.playerVisible) break
+      validPath.push(frame)
+    }
+    const hydrated = hydrateBufferFromGraphs(graphs, validPath, selectNodeId)
+    set(hydrated)
+  },
+
+  createBlankSubMap: (ownerNodeId, options) => {
+    const state = get()
+    if (state.activeSnapshotId !== null) return null
+    const owner = state.nodes.find((n) => n.id === ownerNodeId)
+    if (!owner) return null
+    if (state.campaignEdition === 'player' && !owner.data?.isPlayerCreated) return null
+
+    if (owner.data.subMapId && state.subMaps[owner.data.subMapId]) {
+      if (options?.autoEnter !== false) {
+        get().enterSubMap(ownerNodeId)
+      }
+      return owner.data.subMapId
+    }
+
+    get().pushHistory(true)
+    const subMapId = `submap-${crypto.randomUUID()}`
+    const ownerLabel = owner.data.label || 'Entity'
+    const newSubMap: SubMapDocument = {
+      id: subMapId,
+      title: options?.title?.trim() || `${ownerLabel}'s Map`,
+      playerVisible: options?.playerVisible ?? false,
+      nodes: [],
+      edges: []
+    }
+
+    const updatedCurrentNodes = state.nodes.map((n) =>
+      n.id === ownerNodeId ? { ...n, data: { ...n.data, subMapId } } : n
+    )
+    const graphs = materializeCampaignGraphs({
+      ...state,
+      nodes: updatedCurrentNodes,
+      subMaps: { ...state.subMaps, [subMapId]: newSubMap }
+    })
+
+    if (options?.autoEnter !== false) {
+      const nextStack: MapStackFrame[] = [
+        ...state.activeMapStack,
+        { subMapId, ownerNodeId, ownerLabel }
+      ]
+      set(hydrateBufferFromGraphs(graphs, nextStack))
+    } else {
+      set(hydrateBufferFromGraphs(graphs, state.activeMapStack))
+    }
+    return subMapId
+  },
+
+  importSubMapForOwner: (ownerNodeId, rawCampaign, options) => {
+    const state = get()
+    if (state.activeSnapshotId !== null) return null
+    const activeFrame =
+      state.activeMapStack.length > 0
+        ? state.activeMapStack[state.activeMapStack.length - 1]
+        : null
+    const isUpdatingActiveSubMap = Boolean(activeFrame && activeFrame.ownerNodeId === ownerNodeId)
+    const currentGraphs = materializeCampaignGraphs(state)
+
+    let owner: DndNode | undefined
+    if (isUpdatingActiveSubMap && activeFrame) {
+      const parentMapId =
+        state.activeMapStack.length > 1
+          ? state.activeMapStack[state.activeMapStack.length - 2].subMapId
+          : null
+      const parentNodes = parentMapId
+        ? currentGraphs.subMaps[parentMapId]?.nodes || []
+        : currentGraphs.rootNodes
+      owner = parentNodes.find((n) => n.id === ownerNodeId)
+    } else {
+      owner = state.nodes.find((n) => n.id === ownerNodeId)
+    }
+    if (!owner) return null
+
+    get().pushHistory(true)
+    const existingSubMapId = isUpdatingActiveSubMap
+      ? activeFrame!.subMapId
+      : owner.data.subMapId
+    const existingSubMap = existingSubMapId ? currentGraphs.subMaps[existingSubMapId] : undefined
+    const targetSubMapId = existingSubMap ? existingSubMap.id : `submap-${crypto.randomUUID()}`
+    const ownerLabel = owner.data.label || 'Entity'
+
+    const built = buildImportedSubMap({
+      rawCampaign,
+      targetSubMapId,
+      ownerLabel,
+      existingSubMap,
+      mode: existingSubMap ? options.mode : 'replace',
+      playerVisible: options.playerVisible,
+      linkMap: options.linkMap,
+      graphs: currentGraphs,
+      existingCustomTypes: state.customEntityTypes,
+      existingPresets: state.connectionPresets,
+      title: options.title
+    })
+
+    const mergedSubMaps: Record<string, SubMapDocument> = {
+      ...currentGraphs.subMaps,
+      ...built.extraSubMaps,
+      [targetSubMapId]: built.subMap
+    }
+
+    const nextGraphs = isUpdatingActiveSubMap
+      ? {
+          rootNodes: currentGraphs.rootNodes,
+          rootEdges: currentGraphs.rootEdges,
+          subMaps: mergedSubMaps
+        }
+      : materializeCampaignGraphs({
+          ...state,
+          nodes: state.nodes.map((n) =>
+            n.id === ownerNodeId ? { ...n, data: { ...n.data, subMapId: targetSubMapId } } : n
+          ),
+          subMaps: mergedSubMaps
+        })
+
+    const nextVisibleTypes = { ...state.visibleTypes }
+    for (const ct of built.addedCustomTypes) {
+      nextVisibleTypes[ct.label] = true
+    }
+
+    const nextStack = isUpdatingActiveSubMap
+      ? state.activeMapStack
+      : options.autoEnter !== false
+        ? [...state.activeMapStack, { subMapId: targetSubMapId, ownerNodeId, ownerLabel }]
+        : state.activeMapStack
+
+    const hydrated = hydrateBufferFromGraphs(nextGraphs, nextStack)
+    set({
+      ...hydrated,
+      nodes:
+        options.autoEnter !== false
+          ? hydrated.nodes.map((n) => ({ ...n, selected: false }))
+          : hydrated.nodes,
+      edges:
+        options.autoEnter !== false
+          ? hydrated.edges.map((e) => ({ ...e, selected: false }))
+          : hydrated.edges,
+      customEntityTypes:
+        built.addedCustomTypes.length > 0
+          ? [...state.customEntityTypes, ...built.addedCustomTypes]
+          : state.customEntityTypes,
+      connectionPresets:
+        built.addedPresets.length > 0
+          ? [...state.connectionPresets, ...built.addedPresets]
+          : state.connectionPresets,
+      visibleTypes: nextVisibleTypes
+    })
+
+    return {
+      subMapId: targetSubMapId,
+      importedNodes: built.importedNodeCount,
+      linkedCount: built.linkedCount
+    }
+  },
+
+  detachSubMap: (ownerNodeId: string) => {
+    const state = get()
+    if (state.activeSnapshotId !== null) return
+    const owner = state.nodes.find((n) => n.id === ownerNodeId)
+    if (!owner?.data?.subMapId) return
+
+    get().pushHistory(true)
+    const updatedCurrentNodes = state.nodes.map((n) => {
+      if (n.id !== ownerNodeId) return n
+      const { subMapId: _removed, ...rest } = n.data
+      return { ...n, data: rest }
+    })
+    const materialized = materializeCampaignGraphs({
+      ...state,
+      nodes: updatedCurrentNodes
+    })
+    const prunedSubMaps = pruneOrphanedSubMaps(materialized.rootNodes, materialized.subMaps)
+    set(
+      hydrateBufferFromGraphs(
+        { ...materialized, subMaps: prunedSubMaps },
+        state.activeMapStack
+      )
+    )
+  },
+
+  updateSubMapMeta: (subMapId, patch) => {
+    const state = get()
+    const existing = state.subMaps[subMapId]
+    if (!existing) return
+    get().pushHistory(true)
+    const materialized = materializeCampaignGraphs(state)
+    const target = materialized.subMaps[subMapId]
+    if (!target) return
+    const nextSubMaps: Record<string, SubMapDocument> = {
+      ...materialized.subMaps,
+      [subMapId]: {
+        ...target,
+        ...(patch.title !== undefined ? { title: patch.title.trim() || target.title } : {}),
+        ...(patch.playerVisible !== undefined ? { playerVisible: patch.playerVisible } : {}),
+        ...(patch.canvasTheme !== undefined ? { canvasTheme: patch.canvasTheme } : {})
+      }
+    }
+    set(hydrateBufferFromGraphs({ ...materialized, subMaps: nextSubMaps }, state.activeMapStack))
+  },
+
+  linkNodeToCanonical: (nodeId: string, canonicalNodeId: string) => {
+    const state = get()
+    if (state.activeSnapshotId !== null || state.activeMapStack.length === 0) return
+    const targetNode = state.nodes.find((n) => n.id === nodeId)
+    if (!targetNode || nodeId === canonicalNodeId) return
+
+    const graphs = materializeCampaignGraphs(state)
+    const canonicalIndex = buildCanonicalEntityIndex(graphs)
+    const canonical = canonicalIndex.get(canonicalNodeId)
+    if (!canonical) return
+
+    get().pushHistory(true)
+    // Preserve any existing local notes from this card into `povNotes` before syncing canonical Overmap fields
+    const existingLocalParts = [
+      targetNode.data.povNotes,
+      targetNode.data.publicNotes && targetNode.data.publicNotes !== canonical.data.publicNotes
+        ? targetNode.data.publicNotes
+        : undefined
+    ]
+      .map((s) => (s || '').trim())
+      .filter(Boolean)
+    const mergedPov = existingLocalParts.length > 0 ? existingLocalParts.join('\n\n') : undefined
+
+    const nextNodes = state.nodes.map((n) =>
+      n.id === nodeId
+        ? {
+            ...n,
+            data: {
+              ...n.data,
+              ...pickCanonicalFields(canonical.data),
+              linkedEntityId: canonical.id,
+              ...(mergedPov ? { povNotes: mergedPov } : {})
+            }
+          }
+        : n
+    )
+    const nextGraphs = materializeCampaignGraphs({ ...state, nodes: nextNodes })
+    set(hydrateBufferFromGraphs(nextGraphs, state.activeMapStack))
+  },
+
+  unlinkNodeFromCanonical: (nodeId: string) => {
+    const state = get()
+    if (state.activeSnapshotId !== null) return
+    const targetNode = state.nodes.find((n) => n.id === nodeId)
+    if (!targetNode?.data?.linkedEntityId) return
+
+    get().pushHistory(true)
+    const nextNodes = state.nodes.map((n) => {
+      if (n.id !== nodeId) return n
+      const { linkedEntityId: _drop, ...rest } = n.data
+      return { ...n, data: rest }
+    })
+    const nextGraphs = materializeCampaignGraphs({ ...state, nodes: nextNodes })
+    set(hydrateBufferFromGraphs(nextGraphs, state.activeMapStack))
+  },
+
+  promoteNodeToOvermap: (nodeId: string) => {
+    const state = get()
+    if (state.activeSnapshotId !== null || state.activeMapStack.length === 0) return null
+    const activeFrame = state.activeMapStack[state.activeMapStack.length - 1]
+    const rootOwnerId = state.activeMapStack[0]?.ownerNodeId
+    const graphs = materializeCampaignGraphs(state)
+    const promoted = promoteSubMapNodeToOvermap(graphs, activeFrame.subMapId, rootOwnerId, nodeId)
+    if (!promoted) return null
+
+    get().pushHistory(true)
+    set(hydrateBufferFromGraphs(promoted.graphs, state.activeMapStack))
+    return promoted.promotedOvermapNodeId
+  },
 
   onNodesChange: (changes: NodeChange<DndNode>[]) => {
     if (get().activeSnapshotId !== null) return
@@ -472,6 +936,23 @@ export const useStore = create<AppState>((set, get) => ({
           ? { ...n, data: { ...n.data, groupId: undefined } }
           : n
       )
+    }
+
+    const removedNodeIds = new Set(
+      safeChanges.filter((c) => c.type === 'remove').map((c) => c.id)
+    )
+    if (removedNodeIds.size > 0 && Object.keys(get().subMaps).length > 0) {
+      set((state) => {
+        const materialized = materializeCampaignGraphs({
+          ...state,
+          nodes: nextNodes,
+          edges: edgesChanged ? nextEdges : state.edges
+        })
+        const unlinked = unlinkReferencesToDeletedNodes(materialized, removedNodeIds)
+        const pruned = pruneOrphanedSubMaps(unlinked.rootNodes, unlinked.subMaps)
+        return hydrateBufferFromGraphs({ ...unlinked, subMaps: pruned }, state.activeMapStack)
+      })
+      return
     }
 
     set(edgesChanged ? { nodes: nextNodes, edges: nextEdges } : { nodes: nextNodes })
@@ -597,14 +1078,26 @@ export const useStore = create<AppState>((set, get) => ({
       }
     })
   },
-  deleteNode: (id: string) => {
+  deleteNode: (id: string, options?: { deleteAcrossAllMaps?: boolean }) => {
     if (get().activeSnapshotId !== null) return
-    if (get().campaignEdition === 'player') {
+    const isPlayerEdition = get().campaignEdition === 'player'
+    if (isPlayerEdition) {
       const target = get().nodes.find((n) => n.id === id)
       if (!target?.data?.isPlayerCreated) return
     }
     get().pushHistory(true)
     set((state) => {
+      if (options?.deleteAcrossAllMaps && Object.keys(state.subMaps).length > 0) {
+        const activeMapId =
+          state.activeMapStack.length > 0
+            ? state.activeMapStack[state.activeMapStack.length - 1].subMapId
+            : null
+        const materialized = materializeCampaignGraphs(state)
+        const cleaned = removeNodesAcrossAllMaps(materialized, new Set([id]), activeMapId, {
+          onlyPlayerCreated: isPlayerEdition
+        })
+        return hydrateBufferFromGraphs(cleaned, state.activeMapStack)
+      }
       const removedTargets = new Set<string>([id])
       let remainingEdges = state.edges
       let changed = true
@@ -619,24 +1112,42 @@ export const useStore = create<AppState>((set, get) => ({
           return true
         })
       }
-      return {
-        nodes: state.nodes
-          .filter((n) => n.id !== id)
-          .map((n) =>
-            n.data?.groupId === id ? { ...n, data: { ...n.data, groupId: undefined } } : n
-          ),
-        edges: remainingEdges
+      const nextNodes = state.nodes
+        .filter((n) => n.id !== id)
+        .map((n) =>
+          n.data?.groupId === id ? { ...n, data: { ...n.data, groupId: undefined } } : n
+        )
+      if (Object.keys(state.subMaps).length === 0) {
+        return { nodes: nextNodes, edges: remainingEdges }
       }
+      const materialized = materializeCampaignGraphs({
+        ...state,
+        nodes: nextNodes,
+        edges: remainingEdges
+      })
+      const unlinked = unlinkReferencesToDeletedNodes(materialized, new Set([id]))
+      const pruned = pruneOrphanedSubMaps(unlinked.rootNodes, unlinked.subMaps)
+      return hydrateBufferFromGraphs({ ...unlinked, subMaps: pruned }, state.activeMapStack)
     })
   },
   updateNodeData: (nodeId: string, data: Partial<EntityNodeData>, recordHistory = false) => {
     if (get().activeSnapshotId !== null) return
     if (recordHistory) get().pushHistory(true)
-    set((state) => ({
-      nodes: state.nodes.map((node) =>
+    set((state) => {
+      const target = state.nodes.find((n) => n.id === nodeId)
+      const nextNodes = state.nodes.map((node) =>
         node.id === nodeId ? { ...node, data: { ...node.data, ...data } } : node
       )
-    }))
+      // Propagate canonical identity edits across Overmap <-> linked sub-map copies when sub-maps exist
+      const canonicalPatch = extractCanonicalPatch(data)
+      if (target && canonicalPatch && Object.keys(state.subMaps).length > 0) {
+        const canonicalId = target.data?.linkedEntityId || target.id
+        const materialized = materializeCampaignGraphs({ ...state, nodes: nextNodes })
+        const propagated = propagateCanonicalUpdate(materialized, canonicalId, canonicalPatch)
+        return hydrateBufferFromGraphs(propagated, state.activeMapStack)
+      }
+      return { nodes: nextNodes }
+    })
   },
   renameEntityLabel: (nodeId, nextLabel, options) => {
     if (get().activeSnapshotId !== null) return
@@ -648,11 +1159,23 @@ export const useStore = create<AppState>((set, get) => ({
       const updatedNodes = state.nodes.map((node) =>
         node.id === nodeId ? { ...node, data: { ...node.data, label: nextLabel } } : node
       )
-      if (
+      const hasSubMaps = Object.keys(state.subMaps).length > 0
+      const didLabelChange =
         oldLabel.trim() &&
         nextLabel.trim() &&
         oldLabel.trim().toLowerCase() !== nextLabel.trim().toLowerCase()
-      ) {
+
+      if (hasSubMaps) {
+        const canonicalId = target.data?.linkedEntityId || target.id
+        let graphs = materializeCampaignGraphs({ ...state, nodes: updatedNodes })
+        graphs = propagateCanonicalUpdate(graphs, canonicalId, { label: nextLabel })
+        if (didLabelChange) {
+          graphs = refactorAllMapsWikiLinks(graphs, oldLabel, nextLabel)
+        }
+        return hydrateBufferFromGraphs(graphs, state.activeMapStack)
+      }
+
+      if (didLabelChange) {
         return refactorGraphWikiLinks(updatedNodes, state.edges, oldLabel, nextLabel)
       }
       return { nodes: updatedNodes }
@@ -666,7 +1189,7 @@ export const useStore = create<AppState>((set, get) => ({
       nodes: state.nodes.map((n) => (idSet.has(n.id) ? updater(n) : n))
     }))
   },
-  batchDeleteNodes: (nodeIds) => {
+  batchDeleteNodes: (nodeIds, options?: { deleteAcrossAllMaps?: boolean }) => {
     if (get().activeSnapshotId !== null || nodeIds.length === 0) return
     const isPlayerEdition = get().campaignEdition === 'player'
     const currentNodes = get().nodes
@@ -680,6 +1203,17 @@ export const useStore = create<AppState>((set, get) => ({
     if (deletableIds.size === 0) return
     get().pushHistory(true)
     set((state) => {
+      if (options?.deleteAcrossAllMaps && Object.keys(state.subMaps).length > 0) {
+        const activeMapId =
+          state.activeMapStack.length > 0
+            ? state.activeMapStack[state.activeMapStack.length - 1].subMapId
+            : null
+        const materialized = materializeCampaignGraphs(state)
+        const cleaned = removeNodesAcrossAllMaps(materialized, deletableIds, activeMapId, {
+          onlyPlayerCreated: isPlayerEdition
+        })
+        return hydrateBufferFromGraphs(cleaned, state.activeMapStack)
+      }
       const removedTargets = new Set<string>(deletableIds)
       let remainingEdges = state.edges
       let changed = true
@@ -694,16 +1228,24 @@ export const useStore = create<AppState>((set, get) => ({
           return true
         })
       }
-      return {
-        nodes: state.nodes
-          .filter((n) => !deletableIds.has(n.id))
-          .map((n) =>
-            n.data?.groupId && deletableIds.has(n.data.groupId)
-              ? { ...n, data: { ...n.data, groupId: undefined } }
-              : n
-          ),
-        edges: remainingEdges
+      const nextNodes = state.nodes
+        .filter((n) => !deletableIds.has(n.id))
+        .map((n) =>
+          n.data?.groupId && deletableIds.has(n.data.groupId)
+            ? { ...n, data: { ...n.data, groupId: undefined } }
+            : n
+        )
+      if (Object.keys(state.subMaps).length === 0) {
+        return { nodes: nextNodes, edges: remainingEdges }
       }
+      const materialized = materializeCampaignGraphs({
+        ...state,
+        nodes: nextNodes,
+        edges: remainingEdges
+      })
+      const unlinked = unlinkReferencesToDeletedNodes(materialized, deletableIds)
+      const pruned = pruneOrphanedSubMaps(unlinked.rootNodes, unlinked.subMaps)
+      return hydrateBufferFromGraphs({ ...unlinked, subMaps: pruned }, state.activeMapStack)
     })
   },
   setNodes: (nodes: DndNode[]) => {
@@ -814,13 +1356,13 @@ export const useStore = create<AppState>((set, get) => ({
     })
   },
 
-  deleteGroupWithContents: (groupId: string) => {
+  deleteGroupWithContents: (groupId: string, options?: { deleteAcrossAllMaps?: boolean }) => {
     if (get().activeSnapshotId !== null) return
     const currentNodes = get().nodes
     const idsToDelete = currentNodes
       .filter((n) => n.id === groupId || n.data?.groupId === groupId)
       .map((n) => n.id)
-    get().batchDeleteNodes(idsToDelete)
+    get().batchDeleteNodes(idsToDelete, options)
   },
 
   fitGroupToMembers: (groupId: string) => {
@@ -1878,7 +2420,29 @@ export const useStore = create<AppState>((set, get) => ({
 
   isPlayerView: false,
   togglePlayerView: () => {
-    set((state) => ({ isPlayerView: !state.isPlayerView }))
+    set((state) => {
+      const nextIsPlayer = !state.isPlayerView
+      if (nextIsPlayer && state.activeMapStack.length > 0) {
+        const graphs = materializeCampaignGraphs(state)
+        // Truncate stack at the first private sub-map or hidden owner so zero secrets leak in Player View
+        const safeStack: MapStackFrame[] = []
+        let parentNodes = graphs.rootNodes
+        for (const frame of state.activeMapStack) {
+          const owner = parentNodes.find((n) => n.id === frame.ownerNodeId)
+          const sm = graphs.subMaps[frame.subMapId]
+          if (!owner || owner.data?.isHidden || !sm || !sm.playerVisible) break
+          safeStack.push(frame)
+          parentNodes = sm.nodes
+        }
+        if (safeStack.length !== state.activeMapStack.length) {
+          return {
+            ...hydrateBufferFromGraphs(graphs, safeStack),
+            isPlayerView: true
+          }
+        }
+      }
+      return { isPlayerView: nextIsPlayer }
+    })
   },
   isDarkMode: getInitialDarkMode(),
   setDarkModeFromSystem: (isDark: boolean) => {
@@ -2144,6 +2708,20 @@ export const useStore = create<AppState>((set, get) => ({
   },
   createSnapshot: ({ title, sessionNumber, summary, playerVisible = true }) => {
     set((state) => {
+      const graphs = materializeCampaignGraphs(state)
+      const cleanedSubMaps =
+        Object.keys(graphs.subMaps).length > 0
+          ? Object.fromEntries(
+              Object.entries(graphs.subMaps).map(([id, sm]) => [
+                id,
+                {
+                  ...sm,
+                  nodes: sm.nodes.map(cleanNodeForPersistence),
+                  edges: sm.edges.map(cleanEdgeForPersistence)
+                }
+              ])
+            )
+          : undefined
       const newSnap: CampaignSnapshot = {
         id: `snap-${crypto.randomUUID()}`,
         title: title.trim() || `Snapshot ${state.snapshots.length + 1}`,
@@ -2151,8 +2729,9 @@ export const useStore = create<AppState>((set, get) => ({
         createdAt: new Date().toISOString(),
         summary: summary?.trim() || '',
         playerVisible,
-        nodes: state.nodes.map(cleanNodeForPersistence),
-        edges: state.edges.map(cleanEdgeForPersistence)
+        nodes: graphs.rootNodes.map(cleanNodeForPersistence),
+        edges: graphs.rootEdges.map(cleanEdgeForPersistence),
+        ...(cleanedSubMaps ? { subMaps: cleanedSubMaps } : {})
       }
       const nextSnaps = [...state.snapshots, newSnap].sort((a, b) => {
         if (a.sessionNumber !== undefined && b.sessionNumber !== undefined) {
@@ -2193,24 +2772,50 @@ export const useStore = create<AppState>((set, get) => ({
     }))
   },
   setActiveSnapshot: (id: string | null) => {
-    set((state) => ({
+    const state = get()
+    // When entering Time Machine snapshot preview from inside a sub-map, flush & return to Overmap first
+    if (id !== null && state.activeMapStack.length > 0) {
+      const graphs = materializeCampaignGraphs(state)
+      const hydrated = hydrateBufferFromGraphs(graphs, [])
+      set({
+        ...hydrated,
+        activeSnapshotId: id,
+        diffTargetSnapshotId: state.diffTargetSnapshotId === id ? 'live' : state.diffTargetSnapshotId
+      })
+      return
+    }
+    set((prev) => ({
       activeSnapshotId: id,
       diffTargetSnapshotId:
-        id !== null && state.diffTargetSnapshotId === id ? 'live' : state.diffTargetSnapshotId
+        id !== null && prev.diffTargetSnapshotId === id ? 'live' : prev.diffTargetSnapshotId
     }))
   },
   toggleSnapshotDiff: () => {
     set((state) => ({ showSnapshotDiff: !state.showSnapshotDiff }))
   },
   restoreSnapshotToLive: (id: string) => {
-    const snap = get().snapshots.find((s) => s.id === id)
+    const state = get()
+    const snap = state.snapshots.find((s) => s.id === id)
     if (!snap) return
-    // Temporarily exit preview so pushHistory captures Live state cleanly
-    set({ activeSnapshotId: null, showSnapshotDiff: false, diffTargetSnapshotId: 'live' })
-    get().pushHistory(true)
+    // Flush sub-map if active & exit preview so pushHistory captures Live state cleanly
+    const graphs = materializeCampaignGraphs(state)
     set({
-      nodes: snap.nodes.map(cleanNodeForPersistence),
-      edges: snap.edges.map(cleanEdgeForPersistence)
+      ...hydrateBufferFromGraphs(graphs, []),
+      activeSnapshotId: null,
+      showSnapshotDiff: false,
+      diffTargetSnapshotId: 'live'
+    })
+    get().pushHistory(true)
+    const restoredNodes = snap.nodes.map(cleanNodeForPersistence)
+    const restoredEdges = snap.edges.map(cleanEdgeForPersistence)
+    const restoredSubMaps = snap.subMaps ? snap.subMaps : get().subMaps
+    set({
+      nodes: restoredNodes,
+      edges: restoredEdges,
+      rootNodes: restoredNodes,
+      rootEdges: restoredEdges,
+      subMaps: restoredSubMaps,
+      activeMapStack: []
     })
   },
 
@@ -2224,6 +2829,10 @@ export const useStore = create<AppState>((set, get) => ({
       campaignTitle: 'Untitled Campaign',
       nodes: [],
       edges: [],
+      rootNodes: [],
+      rootEdges: [],
+      subMaps: {},
+      activeMapStack: [],
       customEntityTypes: [],
       cameraBookmarks: [],
       snapshots: [],
@@ -2252,6 +2861,10 @@ export const useStore = create<AppState>((set, get) => ({
       canvasTheme: STARTER_CANVAS_THEME,
       nodes: STARTER_NODES,
       edges: STARTER_EDGES,
+      rootNodes: STARTER_NODES,
+      rootEdges: STARTER_EDGES,
+      subMaps: {},
+      activeMapStack: [],
       connectionPresets: STARTER_CONNECTION_PRESETS,
       customEntityTypes: STARTER_CUSTOM_ENTITY_TYPES,
       cameraBookmarks: STARTER_CAMERA_BOOKMARKS,
@@ -2288,6 +2901,10 @@ export const useStore = create<AppState>((set, get) => ({
         canvasTheme: migrated.canvasTheme,
         nodes: migrated.nodes,
         edges: migrated.edges,
+        rootNodes: migrated.nodes,
+        rootEdges: migrated.edges,
+        subMaps: migrated.subMaps || {},
+        activeMapStack: [],
         connectionPresets: migrated.connectionPresets,
         customEntityTypes: migrated.customEntityTypes,
         cameraBookmarks: migrated.cameraBookmarks || [],
@@ -2301,8 +2918,9 @@ export const useStore = create<AppState>((set, get) => ({
   },
   importPartyNotes: (raw: any) => {
     const current = get()
+    const graphs = materializeCampaignGraphs(current)
     const result = mergePartyNotesIntoCampaign(
-      { nodes: current.nodes, edges: current.edges },
+      { nodes: graphs.rootNodes, edges: graphs.rootEdges },
       raw
     )
     const anyChanges =
@@ -2313,10 +2931,12 @@ export const useStore = create<AppState>((set, get) => ({
 
     if (anyChanges) {
       get().pushHistory(true)
-      set({
-        nodes: result.nodes,
-        edges: result.edges
-      })
+      const nextGraphs = {
+        ...graphs,
+        rootNodes: result.nodes,
+        rootEdges: result.edges
+      }
+      set(hydrateBufferFromGraphs(nextGraphs, current.activeMapStack))
     }
     return result.stats
   }
