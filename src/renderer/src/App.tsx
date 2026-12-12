@@ -118,7 +118,7 @@ import {
 } from 'lucide-react'
 
 const INITIAL_APP_VERSION =
-  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.0.1'
+  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.1.0'
 
 const AUTO_SAVE_STORAGE_KEY = 'dcc:auto-save-enabled'
 const AUTO_SAVE_DEBOUNCE_MS = 2000

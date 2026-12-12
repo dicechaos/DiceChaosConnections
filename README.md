@@ -28,7 +28,7 @@
 
 ## Download & Install
 
-1. Grab the latest installer (`dice-chaos-connections-1.0.1-setup.exe` or self-contained portable `dice-chaos-connections-1.0.1-win-x64-portable.zip`, plus macOS `.dmg` and Linux `.AppImage` / `.deb`) from **[GitHub Releases](https://github.com/dicechaos/DiceChaosConnections/releases/latest)**.
+1. Grab the latest installer (`dice-chaos-connections-1.1.0-setup.exe` or self-contained portable `dice-chaos-connections-1.1.0-win-x64-portable.zip`, plus macOS `.dmg` and Linux `.AppImage` / `.deb`) from **[GitHub Releases](https://github.com/dicechaos/DiceChaosConnections/releases/latest)**.
 2. Launch **`DiceChaosConnections.exe`**—it opens out of the box with an interactive 36-node ***The Hobbit: Eve of Five Armies*** showcase campaign and an opt-in **5-Step Feature Tour** (`Tour` button in the top bar).
 
 > **Windows SmartScreen / macOS Gatekeeper Note:** Because builds are not yet signed with a commercial EV certificate:
@@ -52,6 +52,11 @@
 - **True Connectable Containers (`Ctrl+G`):** Group cities, factions, dungeon wards, or army hosts with their own editable perimeter connection points, synchronized member + waypoint dragging, and position locking.
 - **Rich Region Styling:** 7 tabletop region tints + custom hex colors & opacity (`8%–50%`), crest badges or top banners, status markers, and 1-click **Tidy Grid** / **Fit Bounds** / **Select All**.
 
+### Stacked / Nested ("Inception") Entity Mind Maps
+- **Drill Into Any Entity or Group:** Right-click any character, faction, or region to **Create Blank Sub-Map** or **Attach / Import Sub-Map (`.json`)**—perfect for keeping a player character's personal POV web, faction interior, or hidden backstory nested inside a single card without cluttering the Overmap.
+- **Live Overmap Entity Sync & Local POV Notes:** Auto-matches shared entities by **Name** and **Alias** on import (`Merge` or `Replace` modes), keeps core identity & lore live-synced with the Overmap (`↗ Overmap` quick-jump pill), preserves local sub-map layout plus private **`POV Notes (This Sub-Map Only)`**, lets you **Promote to Overmap** in 1 click, and prompts cleanly (**This Map Only** vs. **Delete From All Maps**) whenever deleting a linked entity.
+- **Global Search, `[[Wiki-Links]]` & Zero-Spoiler Privacy:** `Ctrl+K` search, `[[` autocomplete, backlinks, and rename refactoring span the Overmap and all accessible sub-maps; Private sub-maps are strictly stripped before reaching Player View, the 2nd-Screen Player TV, Player Handout `.json`s, or Player Dossiers, while Public sub-maps remain browsable and export neatly into Markdown, Obsidian (`Sub-Maps/<Owner>/`), and PDF dossiers.
+
 ### TTRPG Sheets, Portraits & `[[Wiki-Links]]`
 - **Built-In + Custom Categories:** Ships with *PC*, *NPC*, *Location*, *Item*, *Organization*, and *Event*, plus unlimited custom categories mapped to 5 structured sheet archetypes (Party Standing, Ancestry, Class/Role, AC/HP, Voice Cue, Rarity, Attunement, Danger Tier, Quest Status, etc.).
 - **3-Tier Notes:** Separate **Public Lore**, **DM Secret Notes** (never exposed to players), and collaborative **Party Notes**.
@@ -72,8 +77,10 @@
   - **Markdown Compendium (`.md`)** & **Print-Styled Lorebook (`.pdf`)**.
   - **High-DPI Map Poster (`.png`):** Auto-fitted full map or current screen at `1×`–`3×` resolution with optional theme-matched Title & Legend stamps—ready for printing or loading straight onto your tabletop TV in **[Dice Chaos Display](https://github.com/dicechaos/DiceChaosDisplay)**.
 
-### 4 Tabletop Themes & Local-First Reliability
+### 4 Tabletop Themes, 60fps Weak-GPU Performance & Built-In GitHub Auto-Updates
 - Switch canvas themes per campaign (**Modern Studio**, **Dark Arcane**, **Parchment & Ink**, **Detective Corkboard**) alongside Light/Dark UI chrome.
+- **60fps Pan & Zoom Engine (`File ▾ → Canvas Performance`):** GPU-friendly 60fps CSS background grid, deduplicated SVG arrowhead markers, lazy connection proxies, compositor motion fast-path, and adaptive viewport virtualization (`Auto` balanced default, `Low-Spec` max-FPS mode for older laptops/integrated GPUs, or `High Quality`).
+- **Built-In GitHub Auto-Updater (`File ▾ → Check for Updates…`):** Optional read-only check on startup (fails silently when offline, zero telemetry), XSS-safe in-app Release Notes viewer, 1-click self-updating with differential `.blockmap` + SHA-512 verification on Windows (NSIS) & Linux (AppImage), clean GitHub Release download prompts on unsigned macOS / Portable ZIP / `.deb`, and an unsaved-campaign **Save Campaign & Restart** safety guard.
 - **Smart Toggleable Auto-Save:** Crash-safe atomic file writes, toggleable **Auto-Save** switch in the header & `Ctrl+K`, instant `Ctrl+S` (`Save`), and `Ctrl+Shift+S` (`Save As…`).
 
 ---
@@ -92,6 +99,7 @@
 | **`[` / `]` · `Ctrl+[` / `Ctrl+]`** | Step Backward / Forward · Send to Back / Bring to Front |
 | **`[[` inside Lore / Notes** | Autocomplete clickable `[[Entity]]` or `[[Entity\|Text]]` wiki-link |
 | **`Ctrl+K` / `Ctrl+F`** | Open unified Search, `#Tags` & Command Palette |
+| **`Alt+←`** | Navigate up one level from a nested entity sub-map |
 | **`Alt+1` … `Alt+9`** | Fly camera to saved View Bookmark `1`–`9` |
 | **`M`** | Toggle corner MiniMap radar |
 | **`Ctrl+S` / `Ctrl+Shift+S`** | Save active `.json` / Save Campaign As new `.json` |
