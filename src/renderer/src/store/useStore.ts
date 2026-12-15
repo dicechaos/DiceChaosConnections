@@ -25,6 +25,7 @@ import {
   DragSnapSize,
   EntityNodeData,
   GroupTintKey,
+  LabelBuiltinPortId,
   MapStackFrame,
   PerimeterAnchor,
   PerimeterSide,
@@ -34,13 +35,19 @@ import {
   cleanEdgeForPersistence,
   cleanNodeForPersistence,
   migrateLoadedCampaign,
-  sanitizeCustomPorts
+  sanitizeCustomPorts,
+  sanitizeLabelPorts
 } from '../utils/campaignSerializer'
 import {
   buildCanonicalEntityIndex,
+  buildGroupSubMapFromMembers,
   buildImportedSubMap,
   extractCanonicalPatch,
+  GroupPackExternalEdgeBehavior,
+  GroupSubMapPackMode,
+  hydrateAllSubMapsWithCanonical,
   hydrateMapNodesWithCanonical,
+  isGroupNode,
   MaterializedCampaignGraphs,
   materializeCampaignGraphs,
   pickCanonicalFields,
@@ -48,26 +55,36 @@ import {
   propagateCanonicalUpdate,
   pruneOrphanedSubMaps,
   removeNodesAcrossAllMaps,
+  syncMissingGroupMembersIntoSubMap,
   unlinkReferencesToDeletedNodes
 } from '../utils/subMapPipeline'
 import { mergePartyNotesIntoCampaign, PartyNotesMergeResult } from '../utils/playerSanitizer'
 import { OTHER_EDGE_FILTER_KEY } from '../utils/edgeFilters'
 import {
   clampPerimeterOffset,
+  collectDescendantProxyEdgeIds,
+  computeAdjacentWaypointPosition,
+  computeAlignedWaypointPosition,
   computeGroupBoundsForMembers,
   DEFAULT_DRAG_SNAP_SIZE,
   DRAG_SNAP_ENABLED_STORAGE_KEY,
   DRAG_SNAP_SIZE_STORAGE_KEY,
   getBuiltinPortSpec,
+  getDefaultLabelPortStyleForId,
   getDefaultPortStyleForId,
+  getLabelBuiltinPortSpec,
   hasModifiedBuiltinPorts,
+  hasModifiedLabelBuiltinPorts,
   insertWaypointInNearestSegment,
   isBuiltinPerimeterPortId,
+  isLabelBuiltinPortId,
   isNodeEffectivelyLocked,
   LayerReorderDirection,
   reorderNodesByTier,
+  resolveActiveEdgeLabelPorts,
   resolveActivePerimeterPorts,
   resolveEdgeEndpointPoint,
+  resolveEdgeLabelPerimeterPorts,
   resolveEntityExplicitSize,
   resolveNodePerimeterPorts,
   resolveNodeSize,
@@ -77,7 +94,8 @@ import {
   sanitizeDragSnapSize,
   sanitizePerimeterSide,
   STANDARD_SIDE_HANDLE_ID,
-  tidySelectedNodesGrid
+  tidySelectedNodesGrid,
+  WaypointAlignMode
 } from '../utils/graphPipeline'
 import { refactorAllMapsWikiLinks, refactorGraphWikiLinks } from '../utils/wikiLinks'
 import { normalizeHexColor } from '../utils/colorUtils'
@@ -89,8 +107,16 @@ import {
   STARTER_CUSTOM_ENTITY_TYPES,
   STARTER_EDGES,
   STARTER_NODES,
-  STARTER_SNAPSHOTS
+  STARTER_SNAPSHOTS,
+  STARTER_SUB_MAPS
 } from './starterMap'
+import { DUNE_SHOWCASE_BUNDLE } from './duneShowcaseMap'
+
+const INITIAL_HOBBIT_SUB_MAPS = hydrateAllSubMapsWithCanonical({
+  rootNodes: STARTER_NODES,
+  rootEdges: STARTER_EDGES,
+  subMaps: STARTER_SUB_MAPS
+})
 
 export type { ConnectionPreset }
 
@@ -140,11 +166,18 @@ function hydrateBufferFromGraphs(
     }
   }
 
-  // Refresh stack owner labels cleanly in case an owner was renamed
+  // Refresh stack owner labels & group metadata cleanly in case an owner was renamed or styled
   const refreshedStack = stack.map((frame, idx) => {
     const parentNodes = idx === 0 ? graphs.rootNodes : graphs.subMaps[stack[idx - 1].subMapId]?.nodes || []
     const owner = parentNodes.find((n) => n.id === frame.ownerNodeId)
-    return owner ? { ...frame, ownerLabel: owner.data.label || frame.ownerLabel } : frame
+    return owner
+      ? {
+          ...frame,
+          ownerLabel: owner.data.label || frame.ownerLabel,
+          ownerIsGroup: isGroupNode(owner),
+          ownerGroupIcon: owner.data?.groupIcon
+        }
+      : frame
   })
   const activeFrame = refreshedStack[refreshedStack.length - 1]
   const sm = graphs.subMaps[activeFrame.subMapId]
@@ -184,6 +217,7 @@ interface AppState {
   campaignTitle: string
   setCampaignTitle: (title: string) => void
   canvasTheme: CanvasTheme
+  rootCanvasTheme: CanvasTheme
   setCanvasTheme: (theme: CanvasTheme) => void
 
   // Graph State (Active Map Working Buffer)
@@ -202,6 +236,22 @@ interface AppState {
     ownerNodeId: string,
     options?: { title?: string; playerVisible?: boolean; autoEnter?: boolean }
   ) => string | null
+  createGroupSubMapFromMembers: (
+    groupId: string,
+    options: {
+      mode: GroupSubMapPackMode
+      externalEdgesBehavior?: GroupPackExternalEdgeBehavior
+      title?: string
+      playerVisible?: boolean
+      autoEnter?: boolean
+    }
+  ) => {
+    subMapId: string
+    memberCount: number
+    rewiredEdgeCount: number
+    keptLinkedCount: number
+  } | null
+  syncGroupMembersToSubMap: (groupId: string) => number
   importSubMapForOwner: (
     ownerNodeId: string,
     rawCampaign: any,
@@ -216,7 +266,8 @@ interface AppState {
   detachSubMap: (ownerNodeId: string) => void
   updateSubMapMeta: (
     subMapId: string,
-    patch: { title?: string; playerVisible?: boolean; canvasTheme?: CanvasTheme }
+    patch: { title?: string; playerVisible?: boolean; canvasTheme?: CanvasTheme },
+    recordHistory?: boolean
   ) => void
   linkNodeToCanonical: (nodeId: string, canonicalNodeId: string) => void
   unlinkNodeFromCanonical: (nodeId: string) => void
@@ -286,6 +337,19 @@ interface AppState {
   removeCustomPort: (nodeId: string, portId: string) => void
   resetBuiltinPorts: (nodeId: string, portId?: BuiltinPortId) => void
   applyPortStyleToAllNodePorts: (nodeId: string, sourcePortId: string) => void
+  addEdgeLabelPort: (
+    edgeId: string,
+    anchor?: Partial<Omit<CustomPerimeterPort, 'id'>>
+  ) => CustomPerimeterPort | null
+  updateEdgeLabelPort: (
+    edgeId: string,
+    portId: string,
+    patch: Partial<Omit<CustomPerimeterPort, 'id'>>,
+    recordHistory?: boolean
+  ) => void
+  removeEdgeLabelPort: (edgeId: string, portId: string) => void
+  resetEdgeLabelBuiltinPorts: (edgeId: string, portId?: LabelBuiltinPortId) => void
+  applyLabelPortStyleToAll: (edgeId: string, sourcePortId: string) => void
   updateEdgeEndpointAnchor: (
     edgeId: string,
     which: 'source' | 'target',
@@ -301,6 +365,12 @@ interface AppState {
   ) => void
   resetEdgeEndpointAnchors: (edgeId: string) => void
   addWaypoint: (edgeId: string, x: number, y: number) => void
+  insertWaypointAdjacent: (
+    edgeId: string,
+    waypointId: string,
+    direction: 'before' | 'after'
+  ) => void
+  alignWaypoint: (edgeId: string, waypointId: string, mode: WaypointAlignMode) => void
   updateWaypoint: (edgeId: string, waypointId: string, x: number, y: number) => void
   removeWaypoint: (edgeId: string, waypointId: string) => void
   clearWaypoints: (edgeId: string) => void
@@ -367,9 +437,18 @@ interface AppState {
 
   // File Lifecycle
   resetBlankMap: () => void
-  loadStarterDemo: () => void
+  loadStarterDemo: (demoId?: 'hobbit' | 'dune') => void
   loadCampaignState: (raw: any) => void
   importPartyNotes: (raw: any) => PartyNotesMergeResult['stats']
+}
+
+function resolveStackCanvasTheme(
+  subMaps: Record<string, SubMapDocument>,
+  stack: MapStackFrame[],
+  rootTheme: CanvasTheme
+): CanvasTheme {
+  const top = stack.length > 0 ? stack[stack.length - 1] : null
+  return (top && subMaps[top.subMapId]?.canvasTheme) || rootTheme
 }
 
 const getInitialDarkMode = (): boolean => {
@@ -484,13 +563,31 @@ export const useStore = create<AppState>((set, get) => ({
   campaignTitle: STARTER_CAMPAIGN_TITLE,
   setCampaignTitle: (campaignTitle) => set({ campaignTitle }),
   canvasTheme: STARTER_CANVAS_THEME,
-  setCanvasTheme: (canvasTheme) => set({ canvasTheme }),
+  rootCanvasTheme: STARTER_CANVAS_THEME,
+  setCanvasTheme: (canvasTheme) =>
+    set((state) => {
+      if (state.activeMapStack.length === 0) {
+        return { canvasTheme, rootCanvasTheme: canvasTheme }
+      }
+      const activeSubId = state.activeMapStack[state.activeMapStack.length - 1].subMapId
+      const target = state.subMaps[activeSubId]
+      if (!target) {
+        return { canvasTheme, rootCanvasTheme: canvasTheme }
+      }
+      return {
+        canvasTheme,
+        subMaps: {
+          ...state.subMaps,
+          [activeSubId]: { ...target, canvasTheme }
+        }
+      }
+    }),
 
   nodes: STARTER_NODES,
   edges: STARTER_EDGES,
   rootNodes: STARTER_NODES,
   rootEdges: STARTER_EDGES,
-  subMaps: {},
+  subMaps: INITIAL_HOBBIT_SUB_MAPS,
   activeMapStack: [],
 
   enterSubMap: (ownerNodeId: string) => {
@@ -500,22 +597,26 @@ export const useStore = create<AppState>((set, get) => ({
     const subMapId = owner?.data?.subMapId
     if (!owner || !subMapId || !state.subMaps[subMapId]) return false
     const hideSecrets = state.isPlayerView || state.campaignEdition === 'player'
-    if (hideSecrets && !state.subMaps[subMapId].playerVisible) return false
+    if (hideSecrets && (owner.data?.isHidden || !state.subMaps[subMapId].playerVisible)) return false
     // Prevent accidental recursion cycles
     if (state.activeMapStack.some((f) => f.subMapId === subMapId)) return false
 
     const graphs = materializeCampaignGraphs(state)
+    const ownerIsGroup = isGroupNode(owner)
     const nextStack: MapStackFrame[] = [
       ...state.activeMapStack,
       {
         subMapId,
         ownerNodeId: owner.id,
-        ownerLabel: owner.data.label || 'Unnamed Entity'
+        ownerLabel: owner.data.label || (ownerIsGroup ? 'Unnamed Group' : 'Unnamed Entity'),
+        ownerIsGroup,
+        ...(owner.data.groupIcon ? { ownerGroupIcon: owner.data.groupIcon } : {})
       }
     ]
     const hydrated = hydrateBufferFromGraphs(graphs, nextStack)
     set({
       ...hydrated,
+      canvasTheme: resolveStackCanvasTheme(hydrated.subMaps, nextStack, state.rootCanvasTheme),
       nodes: hydrated.nodes.map((n) => ({ ...n, selected: false })),
       edges: hydrated.edges.map((e) => ({ ...e, selected: false }))
     })
@@ -531,6 +632,7 @@ export const useStore = create<AppState>((set, get) => ({
     const hydrated = hydrateBufferFromGraphs(graphs, nextStack)
     set({
       ...hydrated,
+      canvasTheme: resolveStackCanvasTheme(hydrated.subMaps, nextStack, state.rootCanvasTheme),
       nodes: hydrated.nodes.map((n) => ({ ...n, selected: false })),
       edges: hydrated.edges.map((e) => ({ ...e, selected: false }))
     })
@@ -540,16 +642,28 @@ export const useStore = create<AppState>((set, get) => ({
     const state = get()
     const graphs = materializeCampaignGraphs(state)
     const hideSecrets = state.isPlayerView || state.campaignEdition === 'player'
-    // Validate every frame exists & respects privacy
+    // Validate every frame & ancestor owner exists and respects privacy
     const validPath: MapStackFrame[] = []
+    let parentNodes = graphs.rootNodes
     for (const frame of path) {
+      const owner = parentNodes.find((n) => n.id === frame.ownerNodeId)
       const sm = graphs.subMaps[frame.subMapId]
-      if (!sm) break
-      if (hideSecrets && !sm.playerVisible) break
-      validPath.push(frame)
+      if (!owner || !sm) break
+      if (hideSecrets && (owner.data?.isHidden || !sm.playerVisible)) break
+      const ownerIsGroup = isGroupNode(owner)
+      validPath.push({
+        ...frame,
+        ownerLabel: owner.data.label || frame.ownerLabel,
+        ownerIsGroup,
+        ...(owner.data.groupIcon ? { ownerGroupIcon: owner.data.groupIcon } : {})
+      })
+      parentNodes = sm.nodes || []
     }
     const hydrated = hydrateBufferFromGraphs(graphs, validPath, selectNodeId)
-    set(hydrated)
+    set({
+      ...hydrated,
+      canvasTheme: resolveStackCanvasTheme(hydrated.subMaps, validPath, state.rootCanvasTheme)
+    })
   },
 
   createBlankSubMap: (ownerNodeId, options) => {
@@ -568,7 +682,8 @@ export const useStore = create<AppState>((set, get) => ({
 
     get().pushHistory(true)
     const subMapId = `submap-${crypto.randomUUID()}`
-    const ownerLabel = owner.data.label || 'Entity'
+    const ownerIsGroup = isGroupNode(owner)
+    const ownerLabel = owner.data.label || (ownerIsGroup ? 'Group' : 'Entity')
     const newSubMap: SubMapDocument = {
       id: subMapId,
       title: options?.title?.trim() || `${ownerLabel}'s Map`,
@@ -589,13 +704,120 @@ export const useStore = create<AppState>((set, get) => ({
     if (options?.autoEnter !== false) {
       const nextStack: MapStackFrame[] = [
         ...state.activeMapStack,
-        { subMapId, ownerNodeId, ownerLabel }
+        {
+          subMapId,
+          ownerNodeId,
+          ownerLabel,
+          ownerIsGroup,
+          ...(owner.data.groupIcon ? { ownerGroupIcon: owner.data.groupIcon } : {})
+        }
       ]
       set(hydrateBufferFromGraphs(graphs, nextStack))
     } else {
       set(hydrateBufferFromGraphs(graphs, state.activeMapStack))
     }
     return subMapId
+  },
+
+  createGroupSubMapFromMembers: (groupId, options) => {
+    const state = get()
+    if (state.activeSnapshotId !== null) return null
+    const groupNode = state.nodes.find((n) => n.id === groupId && isGroupNode(n))
+    if (!groupNode) return null
+    const isPlayerEdition = state.campaignEdition === 'player'
+    if (isPlayerEdition && !groupNode.data?.isPlayerCreated) return null
+    if (groupNode.data.subMapId && state.subMaps[groupNode.data.subMapId]) {
+      if (options.autoEnter !== false) {
+        get().enterSubMap(groupId)
+      }
+      return null
+    }
+
+    get().pushHistory(true)
+    const subMapId = `submap-${crypto.randomUUID()}`
+    const hideSecrets = state.isPlayerView || isPlayerEdition
+    const built = buildGroupSubMapFromMembers({
+      groupNode,
+      activeNodes: state.nodes,
+      activeEdges: state.edges,
+      subMapId,
+      mode: options.mode,
+      externalEdgesBehavior: options.externalEdgesBehavior,
+      title: options.title,
+      playerVisible: options.playerVisible ?? false,
+      hideSecrets
+    })
+
+    const graphs = materializeCampaignGraphs({
+      ...state,
+      nodes: built.nextActiveNodes,
+      edges: built.nextActiveEdges,
+      subMaps: {
+        ...state.subMaps,
+        [subMapId]: built.subMap
+      }
+    })
+
+    if (options.autoEnter !== false) {
+      const nextStack: MapStackFrame[] = [
+        ...state.activeMapStack,
+        {
+          subMapId,
+          ownerNodeId: groupId,
+          ownerLabel: groupNode.data.label || 'Unnamed Group',
+          ownerIsGroup: true,
+          ...(groupNode.data.groupIcon ? { ownerGroupIcon: groupNode.data.groupIcon } : {})
+        }
+      ]
+      const hydrated = hydrateBufferFromGraphs(graphs, nextStack)
+      set({
+        ...hydrated,
+        canvasTheme: resolveStackCanvasTheme(hydrated.subMaps, nextStack, state.rootCanvasTheme),
+        nodes: hydrated.nodes.map((n) => ({ ...n, selected: false })),
+        edges: hydrated.edges.map((e) => ({ ...e, selected: false }))
+      })
+    } else {
+      set(hydrateBufferFromGraphs(graphs, state.activeMapStack))
+    }
+
+    return {
+      subMapId,
+      memberCount: built.memberCount,
+      rewiredEdgeCount: built.rewiredEdgeCount,
+      keptLinkedCount: built.keptLinkedCount
+    }
+  },
+
+  syncGroupMembersToSubMap: (groupId) => {
+    const state = get()
+    if (state.activeSnapshotId !== null) return 0
+    const groupNode = state.nodes.find((n) => n.id === groupId && isGroupNode(n))
+    const subMapId = groupNode?.data?.subMapId
+    if (!groupNode || !subMapId) return 0
+    const existingSubMap = state.subMaps[subMapId]
+    if (!existingSubMap) return 0
+    const isPlayerEdition = state.campaignEdition === 'player'
+    if (isPlayerEdition && !groupNode.data?.isPlayerCreated) return 0
+
+    const res = syncMissingGroupMembersIntoSubMap({
+      groupNode,
+      activeNodes: state.nodes,
+      activeEdges: state.edges,
+      existingSubMap,
+      hideSecrets: state.isPlayerView || isPlayerEdition
+    })
+    if (res.addedCount === 0) return 0
+
+    get().pushHistory(true)
+    const graphs = materializeCampaignGraphs({
+      ...state,
+      subMaps: {
+        ...state.subMaps,
+        [subMapId]: res.subMap
+      }
+    })
+    set(hydrateBufferFromGraphs(graphs, state.activeMapStack))
+    return res.addedCount
   },
 
   importSubMapForOwner: (ownerNodeId, rawCampaign, options) => {
@@ -673,7 +895,16 @@ export const useStore = create<AppState>((set, get) => ({
     const nextStack = isUpdatingActiveSubMap
       ? state.activeMapStack
       : options.autoEnter !== false
-        ? [...state.activeMapStack, { subMapId: targetSubMapId, ownerNodeId, ownerLabel }]
+        ? [
+            ...state.activeMapStack,
+            {
+              subMapId: targetSubMapId,
+              ownerNodeId,
+              ownerLabel,
+              ownerIsGroup: isGroupNode(owner),
+              ...(owner.data.groupIcon ? { ownerGroupIcon: owner.data.groupIcon } : {})
+            }
+          ]
         : state.activeMapStack
 
     const hydrated = hydrateBufferFromGraphs(nextGraphs, nextStack)
@@ -730,11 +961,11 @@ export const useStore = create<AppState>((set, get) => ({
     )
   },
 
-  updateSubMapMeta: (subMapId, patch) => {
+  updateSubMapMeta: (subMapId, patch, recordHistory = true) => {
     const state = get()
     const existing = state.subMaps[subMapId]
     if (!existing) return
-    get().pushHistory(true)
+    if (recordHistory) get().pushHistory(true)
     const materialized = materializeCampaignGraphs(state)
     const target = materialized.subMaps[subMapId]
     if (!target) return
@@ -742,12 +973,20 @@ export const useStore = create<AppState>((set, get) => ({
       ...materialized.subMaps,
       [subMapId]: {
         ...target,
-        ...(patch.title !== undefined ? { title: patch.title.trim() || target.title } : {}),
+        ...(patch.title !== undefined ? { title: patch.title } : {}),
         ...(patch.playerVisible !== undefined ? { playerVisible: patch.playerVisible } : {}),
         ...(patch.canvasTheme !== undefined ? { canvasTheme: patch.canvasTheme } : {})
       }
     }
-    set(hydrateBufferFromGraphs({ ...materialized, subMaps: nextSubMaps }, state.activeMapStack))
+    const hydrated = hydrateBufferFromGraphs({ ...materialized, subMaps: nextSubMaps }, state.activeMapStack)
+    set({
+      ...hydrated,
+      canvasTheme: resolveStackCanvasTheme(
+        hydrated.subMaps,
+        state.activeMapStack,
+        state.rootCanvasTheme
+      )
+    })
   },
 
   linkNodeToCanonical: (nodeId: string, canonicalNodeId: string) => {
@@ -773,13 +1012,17 @@ export const useStore = create<AppState>((set, get) => ({
       .filter(Boolean)
     const mergedPov = existingLocalParts.length > 0 ? existingLocalParts.join('\n\n') : undefined
 
+    const canonicalFields = pickCanonicalFields(canonical.data, {
+      sourceIsGroup: isGroupNode(canonical),
+      targetIsGroup: isGroupNode(targetNode)
+    })
     const nextNodes = state.nodes.map((n) =>
       n.id === nodeId
         ? {
             ...n,
             data: {
               ...n.data,
-              ...pickCanonicalFields(canonical.data),
+              ...canonicalFields,
               linkedEntityId: canonical.id,
               ...(mergedPov ? { povNotes: mergedPov } : {})
             }
@@ -1139,7 +1382,9 @@ export const useStore = create<AppState>((set, get) => ({
         node.id === nodeId ? { ...node, data: { ...node.data, ...data } } : node
       )
       // Propagate canonical identity edits across Overmap <-> linked sub-map copies when sub-maps exist
-      const canonicalPatch = extractCanonicalPatch(data)
+      const canonicalPatch = target
+        ? extractCanonicalPatch(data, { sourceIsGroup: isGroupNode(target) })
+        : null
       if (target && canonicalPatch && Object.keys(state.subMaps).length > 0) {
         const canonicalId = target.data?.linkedEntityId || target.id
         const materialized = materializeCampaignGraphs({ ...state, nodes: nextNodes })
@@ -1343,16 +1588,29 @@ export const useStore = create<AppState>((set, get) => ({
         })
       }
 
-      return {
-        nodes: state.nodes
-          .filter((n) => n.id !== groupId)
-          .map((n) =>
-            n.data?.groupId === groupId
-              ? { ...n, selected: true, data: { ...n.data, groupId: undefined } }
-              : { ...n, selected: false }
-          ),
-        edges: remainingEdges
+      const nextNodes = state.nodes
+        .filter((n) => n.id !== groupId)
+        .map((n) =>
+          n.data?.groupId === groupId
+            ? { ...n, selected: true, data: { ...n.data, groupId: undefined } }
+            : { ...n, selected: false }
+        )
+
+      if (Object.keys(state.subMaps).length === 0) {
+        return {
+          nodes: nextNodes,
+          edges: remainingEdges
+        }
       }
+
+      const materialized = materializeCampaignGraphs({
+        ...state,
+        nodes: nextNodes,
+        edges: remainingEdges
+      })
+      const unlinked = unlinkReferencesToDeletedNodes(materialized, new Set([groupId]))
+      const pruned = pruneOrphanedSubMaps(unlinked.rootNodes, unlinked.subMaps)
+      return hydrateBufferFromGraphs({ ...unlinked, subMaps: pruned }, state.activeMapStack)
     })
   },
 
@@ -2047,6 +2305,284 @@ export const useStore = create<AppState>((set, get) => ({
       })
     }))
   },
+  addEdgeLabelPort: (edgeId, anchor) => {
+    if (get().activeSnapshotId !== null) return null
+    const state = get()
+    const targetEdge = state.edges.find((e) => e.id === edgeId)
+    if (!targetEdge || !targetEdge.data?.label) return null
+    if (state.campaignEdition === 'player' && !targetEdge.data?.isPlayerCreated) return null
+
+    const activeExisting = resolveActiveEdgeLabelPorts(targetEdge.data)
+    let side: PerimeterSide = 'top'
+    let offset = 0.5
+
+    if (anchor?.side !== undefined && anchor?.offset !== undefined) {
+      side = sanitizePerimeterSide(anchor.side, 'top')
+      offset = clampPerimeterOffset(anchor.offset)
+    } else {
+      const candidateSlots: PerimeterAnchor[] = [
+        { side: 'top', offset: 0.5 },
+        { side: 'bottom', offset: 0.5 },
+        { side: 'top', offset: 0.25 },
+        { side: 'top', offset: 0.75 },
+        { side: 'bottom', offset: 0.25 },
+        { side: 'bottom', offset: 0.75 },
+        { side: 'left', offset: 0.25 },
+        { side: 'right', offset: 0.25 },
+        { side: 'left', offset: 0.75 },
+        { side: 'right', offset: 0.75 }
+      ]
+      const chosen =
+        candidateSlots.find(
+          (slot) =>
+            !activeExisting.some(
+              (p) => p.side === slot.side && Math.abs(p.offset - slot.offset) < 0.05
+            )
+        ) || {
+          side: sanitizePerimeterSide(anchor?.side, 'top'),
+          offset: clampPerimeterOffset(0.2 + ((activeExisting.length * 0.17) % 0.6))
+        }
+      side = chosen.side
+      offset = chosen.offset
+    }
+
+    const shape = anchor?.shape ? sanitizeCustomPortShape(anchor.shape) : 'diamond'
+    const color = normalizeHexColor(anchor?.color)
+    const size = anchor?.size ? sanitizeCustomPortSize(anchor.size) : 'sm'
+    const visibility = anchor?.visibility ? sanitizeCustomPortVisibility(anchor.visibility) : 'dm'
+    const showLabel = Boolean(anchor?.showLabel)
+
+    const newPort: CustomPerimeterPort = {
+      id: `cp-${crypto.randomUUID().slice(0, 8)}`,
+      side,
+      offset,
+      ...(anchor?.label?.trim() ? { label: anchor.label.trim() } : {}),
+      ...(shape !== 'diamond' ? { shape } : {}),
+      ...(color ? { color } : {}),
+      ...(size !== 'sm' ? { size } : {}),
+      ...(visibility !== 'dm' ? { visibility } : {}),
+      ...(showLabel ? { showLabel: true } : {})
+    }
+
+    get().pushHistory(true)
+    set((prev) => ({
+      edges: prev.edges.map((e) => {
+        if (e.id !== edgeId) return e
+        const nextPorts = sanitizeLabelPorts([...(e.data?.labelPorts || []), newPort], false)
+        return {
+          ...e,
+          data: {
+            ...e.data,
+            ...(nextPorts ? { labelPorts: nextPorts } : {})
+          }
+        }
+      })
+    }))
+
+    return newPort
+  },
+  updateEdgeLabelPort: (edgeId, portId, patch, recordHistory = false) => {
+    if (get().activeSnapshotId !== null) return
+    const state = get()
+    const targetEdge = state.edges.find((e) => e.id === edgeId)
+    if (!targetEdge || !targetEdge.data?.label) return
+    if (state.campaignEdition === 'player' && !targetEdge.data?.isPlayerCreated) return
+
+    const currentPort = resolveEdgeLabelPerimeterPorts(targetEdge.data).find((p) => p.id === portId)
+    if (!currentPort) return
+
+    if (recordHistory) get().pushHistory(true)
+    set((prev) => ({
+      edges: prev.edges.map((e) => {
+        if (e.id !== edgeId) return e
+        const basePort = resolveEdgeLabelPerimeterPorts(e.data).find((p) => p.id === portId)
+        if (!basePort) return e
+        const defaults = getDefaultLabelPortStyleForId(portId)
+
+        const nextSide =
+          patch.side !== undefined
+            ? sanitizePerimeterSide(patch.side, basePort.side)
+            : basePort.side
+        const nextOffset =
+          patch.offset !== undefined ? clampPerimeterOffset(patch.offset) : basePort.offset
+        const nextLabel =
+          patch.label !== undefined ? patch.label.trim() || undefined : basePort.label
+        const nextShape =
+          patch.shape !== undefined
+            ? sanitizeCustomPortShape(patch.shape, defaults.shape)
+            : sanitizeCustomPortShape(basePort.shape, defaults.shape)
+        const nextColor = Object.prototype.hasOwnProperty.call(patch, 'color')
+          ? normalizeHexColor(patch.color)
+          : normalizeHexColor(basePort.color)
+        const nextSize =
+          patch.size !== undefined
+            ? sanitizeCustomPortSize(patch.size, defaults.size)
+            : sanitizeCustomPortSize(basePort.size, defaults.size)
+        const nextVisibility =
+          patch.visibility !== undefined
+            ? sanitizeCustomPortVisibility(patch.visibility, defaults.visibility)
+            : sanitizeCustomPortVisibility(basePort.visibility, defaults.visibility)
+        const nextShowLabel =
+          patch.showLabel !== undefined ? Boolean(patch.showLabel) : Boolean(basePort.showLabel)
+        const nextDisabled = patch.disabled !== undefined ? Boolean(patch.disabled) : false
+
+        const updated: CustomPerimeterPort = {
+          id: portId,
+          side: nextSide,
+          offset: nextOffset,
+          ...(nextLabel ? { label: nextLabel } : {}),
+          shape: nextShape,
+          ...(nextColor ? { color: nextColor } : {}),
+          size: nextSize,
+          visibility: nextVisibility,
+          ...(nextShowLabel ? { showLabel: true } : {}),
+          ...(nextDisabled ? { disabled: true } : {})
+        }
+
+        const existingRaw = e.data?.labelPorts || []
+        const hasExisting = existingRaw.some((p) => p.id === portId)
+        const mergedRaw = hasExisting
+          ? existingRaw.map((p) => (p.id === portId ? updated : p))
+          : [...existingRaw, updated]
+        const nextLabelPorts = sanitizeLabelPorts(mergedRaw, false)
+        const nextData: DndEdgeData = { ...e.data }
+        if (nextLabelPorts) nextData.labelPorts = nextLabelPorts
+        else delete nextData.labelPorts
+
+        return { ...e, data: nextData }
+      })
+    }))
+  },
+  removeEdgeLabelPort: (edgeId, portId) => {
+    if (get().activeSnapshotId !== null) return
+    const state = get()
+    const targetEdge = state.edges.find((e) => e.id === edgeId)
+    if (!targetEdge || !targetEdge.data?.label) return
+    if (state.campaignEdition === 'player' && !targetEdge.data?.isPlayerCreated) return
+
+    const removedPort = resolveActiveEdgeLabelPorts(targetEdge.data).find((p) => p.id === portId)
+    if (!removedPort) return
+
+    const fallbackAnchor: PerimeterAnchor = {
+      side: sanitizePerimeterSide(removedPort.side, 'top'),
+      offset: clampPerimeterOffset(removedPort.offset)
+    }
+    const builtinSpec = getLabelBuiltinPortSpec(portId)
+    const proxyId = `proxy-${edgeId}`
+
+    get().pushHistory(true)
+    set((prev) => ({
+      edges: prev.edges.map((e) => {
+        if (e.id === edgeId) {
+          const existingRaw = e.data?.labelPorts || []
+          let nextRaw: CustomPerimeterPort[]
+          if (builtinSpec) {
+            const disabledEntry: CustomPerimeterPort = {
+              id: builtinSpec.id,
+              side: builtinSpec.side,
+              offset: builtinSpec.offset,
+              disabled: true
+            }
+            nextRaw = existingRaw.some((p) => p.id === builtinSpec.id)
+              ? existingRaw.map((p) => (p.id === builtinSpec.id ? disabledEntry : p))
+              : [...existingRaw, disabledEntry]
+          } else {
+            nextRaw = existingRaw.filter((p) => p.id !== portId)
+          }
+          const nextLabelPorts = sanitizeLabelPorts(nextRaw, false)
+          const nextData: DndEdgeData = { ...e.data }
+          if (nextLabelPorts) nextData.labelPorts = nextLabelPorts
+          else delete nextData.labelPorts
+          return { ...e, data: nextData }
+        }
+
+        const matchSource =
+          e.source === proxyId &&
+          (e.sourceHandle || 'source') === portId &&
+          !e.data?.sourceAnchor
+        const matchTarget =
+          e.target === proxyId &&
+          (e.targetHandle || 'target') === portId &&
+          !e.data?.targetAnchor
+        if (!matchSource && !matchTarget) return e
+        return {
+          ...e,
+          sourceHandle: matchSource ? 'source' : e.sourceHandle,
+          targetHandle: matchTarget ? 'target' : e.targetHandle,
+          data: {
+            ...e.data,
+            ...(matchSource ? { sourceAnchor: { ...fallbackAnchor } } : {}),
+            ...(matchTarget ? { targetAnchor: { ...fallbackAnchor } } : {})
+          }
+        }
+      })
+    }))
+  },
+  resetEdgeLabelBuiltinPorts: (edgeId, portId) => {
+    if (get().activeSnapshotId !== null) return
+    const state = get()
+    const targetEdge = state.edges.find((e) => e.id === edgeId)
+    if (!targetEdge || !targetEdge.data?.labelPorts) return
+    if (state.campaignEdition === 'player' && !targetEdge.data?.isPlayerCreated) return
+    if (!hasModifiedLabelBuiltinPorts(targetEdge.data)) return
+
+    get().pushHistory(true)
+    set((prev) => ({
+      edges: prev.edges.map((e) => {
+        if (e.id !== edgeId || !e.data?.labelPorts) return e
+        const filtered = e.data.labelPorts.filter((p) =>
+          portId ? p.id !== portId : !isLabelBuiltinPortId(p.id)
+        )
+        const nextLabelPorts = sanitizeLabelPorts(filtered, false)
+        const nextData: DndEdgeData = { ...e.data }
+        if (nextLabelPorts) nextData.labelPorts = nextLabelPorts
+        else delete nextData.labelPorts
+        return { ...e, data: nextData }
+      })
+    }))
+  },
+  applyLabelPortStyleToAll: (edgeId, sourcePortId) => {
+    if (get().activeSnapshotId !== null) return
+    const state = get()
+    const targetEdge = state.edges.find((e) => e.id === edgeId)
+    if (!targetEdge || !targetEdge.data?.label) return
+    if (state.campaignEdition === 'player' && !targetEdge.data?.isPlayerCreated) return
+
+    const activePorts = resolveActiveEdgeLabelPorts(targetEdge.data)
+    const sourcePort = activePorts.find((p) => p.id === sourcePortId)
+    if (!sourcePort || activePorts.length < 2) return
+
+    const srcDefaults = getDefaultLabelPortStyleForId(sourcePort.id)
+    const targetShape = sanitizeCustomPortShape(sourcePort.shape, srcDefaults.shape)
+    const targetColor = normalizeHexColor(sourcePort.color)
+    const targetSize = sanitizeCustomPortSize(sourcePort.size, srcDefaults.size)
+    const targetVis = sanitizeCustomPortVisibility(sourcePort.visibility, srcDefaults.visibility)
+    const targetShowLabel = Boolean(sourcePort.showLabel)
+
+    get().pushHistory(true)
+    set((prev) => ({
+      edges: prev.edges.map((e) => {
+        if (e.id !== edgeId) return e
+        const allPorts = resolveEdgeLabelPerimeterPorts(e.data)
+        const updatedPorts: CustomPerimeterPort[] = allPorts.map((p) => {
+          if (p.disabled) return p
+          return {
+            ...p,
+            shape: targetShape,
+            color: targetColor,
+            size: targetSize,
+            visibility: targetVis,
+            showLabel: targetShowLabel
+          }
+        })
+        const nextLabelPorts = sanitizeLabelPorts(updatedPorts, false)
+        const nextData: DndEdgeData = { ...e.data }
+        if (nextLabelPorts) nextData.labelPorts = nextLabelPorts
+        else delete nextData.labelPorts
+        return { ...e, data: nextData }
+      })
+    }))
+  },
   updateEdgeEndpointAnchor: (edgeId, which, placement, recordHistory = false) => {
     if (get().activeSnapshotId !== null) return
     const state = get()
@@ -2072,9 +2608,13 @@ export const useStore = create<AppState>((set, get) => ({
 
         if (placement.anchor === null) {
           if (which === 'source') {
+            const isProxyHost = e.source.startsWith('proxy-')
             const prevAnchor = e.data?.sourceAnchor
             delete nextData.sourceAnchor
             const curH = e.sourceHandle
+            if (isProxyHost) {
+              return { ...e, sourceHandle: 'source', data: nextData }
+            }
             const portSide =
               curH && curH.startsWith('cp-')
                 ? prev.nodes
@@ -2087,9 +2627,13 @@ export const useStore = create<AppState>((set, get) => ({
                 : curH
             return { ...e, sourceHandle: nextH ?? null, data: nextData }
           } else {
+            const isProxyHost = e.target.startsWith('proxy-')
             const prevAnchor = e.data?.targetAnchor
             delete nextData.targetAnchor
             const curH = e.targetHandle
+            if (isProxyHost) {
+              return { ...e, targetHandle: 'target', data: nextData }
+            }
             const portSide =
               curH && curH.startsWith('cp-')
                 ? prev.nodes
@@ -2108,7 +2652,12 @@ export const useStore = create<AppState>((set, get) => ({
           side: sanitizePerimeterSide(placement.anchor.side, which === 'source' ? 'right' : 'left'),
           offset: clampPerimeterOffset(placement.anchor.offset)
         }
-        const sideHandle = STANDARD_SIDE_HANDLE_ID[sanitizedAnchor.side]
+        const hostId = which === 'source' ? e.source : e.target
+        const sideHandle = hostId.startsWith('proxy-')
+          ? which === 'source'
+            ? 'source'
+            : 'target'
+          : STANDARD_SIDE_HANDLE_ID[sanitizedAnchor.side]
 
         if (which === 'source') {
           nextData.sourceAnchor = sanitizedAnchor
@@ -2130,12 +2679,22 @@ export const useStore = create<AppState>((set, get) => ({
     const nextSource = which === 'source' ? nextNodeId : edge.source
     const nextTarget = which === 'target' ? nextNodeId : edge.target
     if (nextSource === nextTarget) return
+    if (nextNodeId.startsWith('proxy-')) {
+      const blocked = collectDescendantProxyEdgeIds(edgeId, state.edges)
+      if (blocked.has(nextNodeId.slice(6))) return
+    }
 
     const sanitizedAnchor: PerimeterAnchor = {
       side: sanitizePerimeterSide(placement.anchor.side, which === 'source' ? 'right' : 'left'),
       offset: clampPerimeterOffset(placement.anchor.offset)
     }
-    const handleId = placement.customPortId || STANDARD_SIDE_HANDLE_ID[sanitizedAnchor.side]
+    const handleId =
+      placement.customPortId ||
+      (nextNodeId.startsWith('proxy-')
+        ? which === 'source'
+          ? 'source'
+          : 'target'
+        : STANDARD_SIDE_HANDLE_ID[sanitizedAnchor.side])
 
     if (recordHistory) get().pushHistory(true)
     set((prev) => ({
@@ -2200,10 +2759,14 @@ export const useStore = create<AppState>((set, get) => ({
               ?.data?.customPorts?.find((p) => p.id === e.targetHandle)?.side
           : undefined
         const nextSH = e.sourceHandle?.startsWith('cp-')
-          ? STANDARD_SIDE_HANDLE_ID[sourcePortSide || prevSA?.side || 'right']
+          ? e.source.startsWith('proxy-')
+            ? 'source'
+            : STANDARD_SIDE_HANDLE_ID[sourcePortSide || prevSA?.side || 'right']
           : e.sourceHandle
         const nextTH = e.targetHandle?.startsWith('cp-')
-          ? STANDARD_SIDE_HANDLE_ID[targetPortSide || prevTA?.side || 'left']
+          ? e.target.startsWith('proxy-')
+            ? 'target'
+            : STANDARD_SIDE_HANDLE_ID[targetPortSide || prevTA?.side || 'left']
           : e.targetHandle
         return {
           ...e,
@@ -2216,13 +2779,18 @@ export const useStore = create<AppState>((set, get) => ({
   },
   addWaypoint: (edgeId: string, x: number, y: number) => {
     if (get().activeSnapshotId !== null) return
+    const state = get()
+    const targetEdge = state.edges.find((e) => e.id === edgeId)
+    if (!targetEdge) return
+    if (state.campaignEdition === 'player' && !targetEdge.data?.isPlayerCreated) return
+
     get().pushHistory(true)
-    set((state) => ({
-      edges: state.edges.map((e) => {
+    set((prev) => ({
+      edges: prev.edges.map((e) => {
         if (e.id === edgeId) {
           const waypoints = e.data?.waypoints || []
-          const sourcePt = resolveEdgeEndpointPoint(e, 'source', state.nodes, state.edges)
-          const targetPt = resolveEdgeEndpointPoint(e, 'target', state.nodes, state.edges)
+          const sourcePt = resolveEdgeEndpointPoint(e, 'source', prev.nodes, prev.edges)
+          const targetPt = resolveEdgeEndpointPoint(e, 'target', prev.nodes, prev.edges)
           const nextWaypoints = insertWaypointInNearestSegment(
             waypoints,
             sourcePt,
@@ -2242,10 +2810,101 @@ export const useStore = create<AppState>((set, get) => ({
       })
     }))
   },
+  insertWaypointAdjacent: (
+    edgeId: string,
+    waypointId: string,
+    direction: 'before' | 'after'
+  ) => {
+    if (get().activeSnapshotId !== null) return
+    const state = get()
+    const targetEdge = state.edges.find((e) => e.id === edgeId)
+    if (!targetEdge || !targetEdge.data?.waypoints) return
+    if (state.campaignEdition === 'player' && !targetEdge.data?.isPlayerCreated) return
+
+    const waypointIndex = targetEdge.data.waypoints.findIndex((w) => w.id === waypointId)
+    if (waypointIndex < 0) return
+
+    const sourcePt = resolveEdgeEndpointPoint(targetEdge, 'source', state.nodes, state.edges)
+    const targetPt = resolveEdgeEndpointPoint(targetEdge, 'target', state.nodes, state.edges)
+    const pos = computeAdjacentWaypointPosition(
+      targetEdge.data.waypoints,
+      waypointIndex,
+      direction,
+      sourcePt,
+      targetPt
+    )
+    const insertIdx = direction === 'before' ? waypointIndex : waypointIndex + 1
+
+    get().pushHistory(true)
+    set((prev) => ({
+      edges: prev.edges.map((e) => {
+        if (e.id !== edgeId || !e.data?.waypoints) return e
+        const copy = [...e.data.waypoints]
+        const currentIdx = copy.findIndex((w) => w.id === waypointId)
+        const targetIdx =
+          currentIdx >= 0 ? (direction === 'before' ? currentIdx : currentIdx + 1) : insertIdx
+        copy.splice(Math.min(copy.length, Math.max(0, targetIdx)), 0, {
+          id: crypto.randomUUID(),
+          x: pos.x,
+          y: pos.y
+        })
+        return {
+          ...e,
+          data: {
+            ...e.data,
+            waypoints: copy
+          }
+        }
+      })
+    }))
+  },
+  alignWaypoint: (edgeId: string, waypointId: string, mode: WaypointAlignMode) => {
+    if (get().activeSnapshotId !== null) return
+    const state = get()
+    const targetEdge = state.edges.find((e) => e.id === edgeId)
+    if (!targetEdge || !targetEdge.data?.waypoints) return
+    if (state.campaignEdition === 'player' && !targetEdge.data?.isPlayerCreated) return
+
+    const waypointIndex = targetEdge.data.waypoints.findIndex((w) => w.id === waypointId)
+    if (waypointIndex < 0) return
+
+    const current = targetEdge.data.waypoints[waypointIndex]
+    const sourcePt = resolveEdgeEndpointPoint(targetEdge, 'source', state.nodes, state.edges)
+    const targetPt = resolveEdgeEndpointPoint(targetEdge, 'target', state.nodes, state.edges)
+    const aligned = computeAlignedWaypointPosition(
+      targetEdge.data.waypoints,
+      waypointIndex,
+      mode,
+      sourcePt,
+      targetPt
+    )
+    if (!aligned || (aligned.x === current.x && aligned.y === current.y)) return
+
+    get().pushHistory(true)
+    set((prev) => ({
+      edges: prev.edges.map((e) => {
+        if (e.id !== edgeId || !e.data?.waypoints) return e
+        return {
+          ...e,
+          data: {
+            ...e.data,
+            waypoints: e.data.waypoints.map((w) =>
+              w.id === waypointId ? { ...w, x: aligned.x, y: aligned.y } : w
+            )
+          }
+        }
+      })
+    }))
+  },
   updateWaypoint: (edgeId: string, waypointId: string, x: number, y: number) => {
     if (get().activeSnapshotId !== null) return
-    set((state) => ({
-      edges: state.edges.map((e) => {
+    const state = get()
+    const targetEdge = state.edges.find((e) => e.id === edgeId)
+    if (!targetEdge) return
+    if (state.campaignEdition === 'player' && !targetEdge.data?.isPlayerCreated) return
+
+    set((prev) => ({
+      edges: prev.edges.map((e) => {
         if (e.id === edgeId && e.data?.waypoints) {
           return {
             ...e,
@@ -2261,9 +2920,14 @@ export const useStore = create<AppState>((set, get) => ({
   },
   removeWaypoint: (edgeId: string, waypointId: string) => {
     if (get().activeSnapshotId !== null) return
+    const state = get()
+    const targetEdge = state.edges.find((e) => e.id === edgeId)
+    if (!targetEdge || !targetEdge.data?.waypoints?.some((w) => w.id === waypointId)) return
+    if (state.campaignEdition === 'player' && !targetEdge.data?.isPlayerCreated) return
+
     get().pushHistory(true)
-    set((state) => ({
-      edges: state.edges.map((e) => {
+    set((prev) => ({
+      edges: prev.edges.map((e) => {
         if (e.id === edgeId && e.data?.waypoints) {
           const remaining = e.data.waypoints.filter((w) => w.id !== waypointId)
           return {
@@ -2280,9 +2944,14 @@ export const useStore = create<AppState>((set, get) => ({
   },
   clearWaypoints: (edgeId: string) => {
     if (get().activeSnapshotId !== null) return
+    const state = get()
+    const targetEdge = state.edges.find((e) => e.id === edgeId)
+    if (!targetEdge || !targetEdge.data?.waypoints?.length) return
+    if (state.campaignEdition === 'player' && !targetEdge.data?.isPlayerCreated) return
+
     get().pushHistory(true)
-    set((state) => ({
-      edges: state.edges.map((e) =>
+    set((prev) => ({
+      edges: prev.edges.map((e) =>
         e.id === edgeId ? { ...e, data: { ...e.data, waypoints: undefined } } : e
       )
     }))
@@ -2362,13 +3031,14 @@ export const useStore = create<AppState>((set, get) => ({
               id: portMap.get(p.id) || p.id
             }))
           : n.data?.customPorts
+      const { subMapId: _stripSubMapId, ...safeData } = n.data
       return {
         ...n,
         id: newId,
         position: { x: n.position.x + dx, y: n.position.y + dy },
         selected: true,
         data: {
-          ...n.data,
+          ...safeData,
           groupId: remappedGroupId,
           ...(remappedPorts ? { customPorts: remappedPorts } : {}),
           label: clipboard.nodes.length === 1 ? `${n.data.label} (Copy)` : n.data.label,
@@ -2377,9 +3047,41 @@ export const useStore = create<AppState>((set, get) => ({
       }
     })
 
+    const edgeIdMap = new Map<string, string>()
+    const labelPortMapByOldEdgeId = new Map<string, Map<string, string>>()
+    for (const e of clipboard.edges) {
+      edgeIdMap.set(e.id, `edge-${crypto.randomUUID()}`)
+      if (e.data?.labelPorts && e.data.labelPorts.length > 0) {
+        const portMap = new Map<string, string>()
+        for (const p of e.data.labelPorts) {
+          if (!isLabelBuiltinPortId(p.id)) {
+            portMap.set(p.id, `cp-${crypto.randomUUID().slice(0, 8)}`)
+          }
+        }
+        if (portMap.size > 0) {
+          labelPortMapByOldEdgeId.set(e.id, portMap)
+        }
+      }
+    }
+
     const newEdges: DndEdge[] = clipboard.edges.map((e) => {
-      const sourcePortMap = portIdMapByOldNodeId.get(e.source)
-      const targetPortMap = portIdMapByOldNodeId.get(e.target)
+      const nextEdgeId = edgeIdMap.get(e.id)!
+      const nextSource = e.source.startsWith('proxy-')
+        ? edgeIdMap.has(e.source.slice(6))
+          ? `proxy-${edgeIdMap.get(e.source.slice(6))!}`
+          : e.source
+        : idMap.get(e.source) || e.source
+      const nextTarget = e.target.startsWith('proxy-')
+        ? edgeIdMap.has(e.target.slice(6))
+          ? `proxy-${edgeIdMap.get(e.target.slice(6))!}`
+          : e.target
+        : idMap.get(e.target) || e.target
+      const sourcePortMap = e.source.startsWith('proxy-')
+        ? labelPortMapByOldEdgeId.get(e.source.slice(6))
+        : portIdMapByOldNodeId.get(e.source)
+      const targetPortMap = e.target.startsWith('proxy-')
+        ? labelPortMapByOldEdgeId.get(e.target.slice(6))
+        : portIdMapByOldNodeId.get(e.target)
       const nextSourceHandle =
         e.sourceHandle && sourcePortMap?.has(e.sourceHandle)
           ? sourcePortMap.get(e.sourceHandle)!
@@ -2388,16 +3090,25 @@ export const useStore = create<AppState>((set, get) => ({
         e.targetHandle && targetPortMap?.has(e.targetHandle)
           ? targetPortMap.get(e.targetHandle)!
           : e.targetHandle
+      const ownLabelPortMap = labelPortMapByOldEdgeId.get(e.id)
+      const remappedLabelPorts =
+        e.data?.labelPorts && ownLabelPortMap
+          ? e.data.labelPorts.map((p) => ({
+              ...p,
+              id: ownLabelPortMap.get(p.id) || p.id
+            }))
+          : e.data?.labelPorts
       return {
         ...e,
-        id: `edge-${crypto.randomUUID()}`,
-        source: idMap.get(e.source) || e.source,
-        target: idMap.get(e.target) || e.target,
+        id: nextEdgeId,
+        source: nextSource,
+        target: nextTarget,
         sourceHandle: nextSourceHandle ?? null,
         targetHandle: nextTargetHandle ?? null,
         selected: false,
         data: {
           ...e.data,
+          ...(remappedLabelPorts ? { labelPorts: remappedLabelPorts } : {}),
           ...(isPlayerEdition ? { isPlayerCreated: true, isHidden: false } : {}),
           waypoints: e.data?.waypoints?.map((w) => ({
             id: crypto.randomUUID(),
@@ -2435,8 +3146,14 @@ export const useStore = create<AppState>((set, get) => ({
           parentNodes = sm.nodes
         }
         if (safeStack.length !== state.activeMapStack.length) {
+          const hydrated = hydrateBufferFromGraphs(graphs, safeStack)
           return {
-            ...hydrateBufferFromGraphs(graphs, safeStack),
+            ...hydrated,
+            canvasTheme: resolveStackCanvasTheme(
+              hydrated.subMaps,
+              safeStack,
+              state.rootCanvasTheme
+            ),
             isPlayerView: true
           }
         }
@@ -2850,8 +3567,58 @@ export const useStore = create<AppState>((set, get) => ({
       visibleEdgeTypes: {}
     })
   },
-  loadStarterDemo: () => {
+  loadStarterDemo: (demoId: 'hobbit' | 'dune' = 'hobbit') => {
     lastHistoryPushAt = 0
+    if (demoId === 'dune') {
+      const duneCustomVis = DUNE_SHOWCASE_BUNDLE.customEntityTypes.reduce(
+        (acc, t) => ({ ...acc, [t.label]: true }),
+        {} as Record<string, boolean>
+      )
+      const hydratedDuneSubMaps = hydrateAllSubMapsWithCanonical({
+        rootNodes: DUNE_SHOWCASE_BUNDLE.nodes,
+        rootEdges: DUNE_SHOWCASE_BUNDLE.edges,
+        subMaps: DUNE_SHOWCASE_BUNDLE.subMaps
+      })
+      set({
+        past: [],
+        future: [],
+        campaignEdition: 'dm',
+        isPlayerView: false,
+        campaignTitle: DUNE_SHOWCASE_BUNDLE.campaignTitle,
+        canvasTheme: DUNE_SHOWCASE_BUNDLE.canvasTheme,
+        rootCanvasTheme: DUNE_SHOWCASE_BUNDLE.canvasTheme,
+        nodes: DUNE_SHOWCASE_BUNDLE.nodes,
+        edges: DUNE_SHOWCASE_BUNDLE.edges,
+        rootNodes: DUNE_SHOWCASE_BUNDLE.nodes,
+        rootEdges: DUNE_SHOWCASE_BUNDLE.edges,
+        subMaps: hydratedDuneSubMaps,
+        activeMapStack: [],
+        connectionPresets: DUNE_SHOWCASE_BUNDLE.connectionPresets,
+        customEntityTypes: DUNE_SHOWCASE_BUNDLE.customEntityTypes,
+        cameraBookmarks: DUNE_SHOWCASE_BUNDLE.cameraBookmarks,
+        snapshots: DUNE_SHOWCASE_BUNDLE.snapshots,
+        activeSnapshotId: null,
+        showSnapshotDiff: false,
+        diffTargetSnapshotId: 'live',
+        visibleTypes: {
+          PC: true,
+          NPC: true,
+          Location: true,
+          Item: true,
+          Organization: true,
+          Event: true,
+          Group: true,
+          ...duneCustomVis
+        },
+        visibleEdgeTypes: {}
+      })
+      return
+    }
+    const hydratedHobbitSubMaps = hydrateAllSubMapsWithCanonical({
+      rootNodes: STARTER_NODES,
+      rootEdges: STARTER_EDGES,
+      subMaps: STARTER_SUB_MAPS
+    })
     set({
       past: [],
       future: [],
@@ -2859,11 +3626,12 @@ export const useStore = create<AppState>((set, get) => ({
       isPlayerView: false,
       campaignTitle: STARTER_CAMPAIGN_TITLE,
       canvasTheme: STARTER_CANVAS_THEME,
+      rootCanvasTheme: STARTER_CANVAS_THEME,
       nodes: STARTER_NODES,
       edges: STARTER_EDGES,
       rootNodes: STARTER_NODES,
       rootEdges: STARTER_EDGES,
-      subMaps: {},
+      subMaps: hydratedHobbitSubMaps,
       activeMapStack: [],
       connectionPresets: STARTER_CONNECTION_PRESETS,
       customEntityTypes: STARTER_CUSTOM_ENTITY_TYPES,
@@ -2879,6 +3647,7 @@ export const useStore = create<AppState>((set, get) => ({
         Item: true,
         Organization: true,
         Event: true,
+        Group: true,
         'Army / Host': true
       },
       visibleEdgeTypes: {}
@@ -2892,6 +3661,11 @@ export const useStore = create<AppState>((set, get) => ({
         (acc, t) => ({ ...acc, [t.label]: true }),
         {}
       )
+      const hydratedSubMaps = hydrateAllSubMapsWithCanonical({
+        rootNodes: migrated.nodes,
+        rootEdges: migrated.edges,
+        subMaps: migrated.subMaps || {}
+      })
       return {
         past: [],
         future: [],
@@ -2899,11 +3673,12 @@ export const useStore = create<AppState>((set, get) => ({
         isPlayerView: false,
         campaignTitle: migrated.campaignTitle,
         canvasTheme: migrated.canvasTheme,
+        rootCanvasTheme: migrated.canvasTheme,
         nodes: migrated.nodes,
         edges: migrated.edges,
         rootNodes: migrated.nodes,
         rootEdges: migrated.edges,
-        subMaps: migrated.subMaps || {},
+        subMaps: hydratedSubMaps,
         activeMapStack: [],
         connectionPresets: migrated.connectionPresets,
         customEntityTypes: migrated.customEntityTypes,

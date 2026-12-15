@@ -1,7 +1,10 @@
 import { MapStackFrame, SubMapDocument } from '../types'
+import { availableIcons } from '../utils/icons'
 import {
   ArrowLeft,
   ChevronRight,
+  EyeOff,
+  FolderKanban,
   Layers,
   Lock,
   Globe,
@@ -16,6 +19,7 @@ interface MapBreadcrumbBarProps {
   activeSubMap: SubMapDocument | null
   canEdit: boolean
   isPlayerScreenOpen?: boolean
+  isMaskedByHiddenOwner?: boolean
   onNavigateDepth: (depth: number) => void
   onToggleVisibility?: () => void
   onImportUpdate?: () => void
@@ -29,6 +33,7 @@ export default function MapBreadcrumbBar({
   activeSubMap,
   canEdit,
   isPlayerScreenOpen = false,
+  isMaskedByHiddenOwner = false,
   onNavigateDepth,
   onToggleVisibility,
   onImportUpdate,
@@ -89,13 +94,30 @@ export default function MapBreadcrumbBar({
                     const pillLabel = showCustomTitle
                       ? `${frame.ownerLabel} · ${customTitle}`
                       : frame.ownerLabel
+                    const OwnerGroupIcon =
+                      frame.ownerIsGroup
+                        ? (frame.ownerGroupIcon && availableIcons[frame.ownerGroupIcon]) ||
+                          FolderKanban
+                        : null
                     return (
                       <span
                         aria-current="page"
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-600/15 dark:bg-sky-500/20 border border-sky-500/35 text-sky-800 dark:text-sky-200 font-bold truncate max-w-72"
                         title={customTitle || defaultTitle}
                       >
-                        <Layers size={11} className="shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                        {OwnerGroupIcon ? (
+                          <OwnerGroupIcon
+                            size={11}
+                            className="shrink-0 text-amber-600 dark:text-amber-400"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Layers
+                            size={11}
+                            className="shrink-0 text-sky-600 dark:text-sky-400"
+                            aria-hidden="true"
+                          />
+                        )}
                         <span className="truncate">{pillLabel}</span>
                         <span className="text-[10px] font-semibold opacity-75 shrink-0">
                           ({activeSubMap.nodes.length})
@@ -155,6 +177,16 @@ export default function MapBreadcrumbBar({
           </span>
         )}
 
+        {canEdit && isPublic && isMaskedByHiddenOwner && (
+          <span
+            title="A parent group or entity is hidden from players, so this Player-Visible nested map stays hidden on Player View & Player TV until revealed."
+            className="px-2 py-0.5 min-h-6 rounded-md bg-amber-500/15 dark:bg-amber-500/20 border border-amber-500/45 text-amber-800 dark:text-amber-200 text-[10px] font-bold inline-flex items-center gap-1"
+          >
+            <EyeOff size={10} aria-hidden="true" />
+            <span>Hidden Owner</span>
+          </span>
+        )}
+
         {canEdit && isPlayerScreenOpen && !isPublic && (
           <span
             title="Because this sub-map is Private, the 2nd-Screen Player TV stays safely on the Overmap"
@@ -167,9 +199,14 @@ export default function MapBreadcrumbBar({
         {canEdit && isPlayerScreenOpen && isPublic && onSyncMapToPlayerScreen && (
           <button
             type="button"
+            disabled={isMaskedByHiddenOwner}
             onClick={onSyncMapToPlayerScreen}
-            title="Show this public sub-map on the 2nd-Screen Player TV"
-            className="px-2 py-0.5 min-h-6 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+            title={
+              isMaskedByHiddenOwner
+                ? 'Reveal the hidden parent group or entity before showing this nested map on Player TV'
+                : 'Show this public sub-map on the 2nd-Screen Player TV'
+            }
+            className="px-2 py-0.5 min-h-6 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
           >
             <MonitorPlay size={11} aria-hidden="true" />
             <span className="hidden lg:inline">Show on TV</span>

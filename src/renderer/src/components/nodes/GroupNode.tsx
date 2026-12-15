@@ -7,6 +7,8 @@ import {
 import { useShallow } from 'zustand/react/shallow'
 import {
   DndNode,
+  GroupBannerFit,
+  GroupBannerPosition,
   GroupHeaderAlign,
   GroupPortraitMode,
   GroupShape,
@@ -17,7 +19,14 @@ import {
 import { useStore } from '../../store/useStore'
 import { hexToRgb, normalizeHexColor } from '../../utils/colorUtils'
 import { availableIcons, getIconColor } from '../../utils/icons'
-import { resolveNodePerimeterPorts, resolveNodeShapeKey } from '../../utils/graphPipeline'
+import {
+  computeGroupPolygonPoints,
+  computeOctagonCut,
+  formatCssClipPolygon,
+  formatSvgPolygonPoints,
+  resolveNodePerimeterPorts,
+  resolveNodeShapeKey
+} from '../../utils/graphPipeline'
 import { CustomPerimeterHandles } from './CustomPerimeterHandles'
 import {
   ArrowUpRight,
@@ -255,7 +264,10 @@ const groupShapeRadiusClass: Record<GroupShape, string> = {
   rounded: 'rounded-2xl',
   sharp: 'rounded-md',
   beveled: 'rounded-tl-2xl rounded-br-2xl rounded-tr-sm rounded-bl-sm',
-  arch: 'rounded-t-[40px] rounded-b-xl'
+  arch: 'rounded-t-[40px] rounded-b-xl',
+  circle: 'rounded-[50%]',
+  hexagon: '',
+  octagon: ''
 }
 
 function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
@@ -317,13 +329,15 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
   )
   const groupShapeKey = resolveNodeShapeKey(data, true)
 
+  const groupShape: GroupShape = data.groupShape || 'rounded'
+
   useEffect(() => {
     if (!hasMountedRef.current) {
       hasMountedRef.current = true
       return
     }
     updateNodeInternals(id)
-  }, [id, width, height, updateNodeInternals])
+  }, [id, width, height, groupShape, updateNodeInternals])
 
   if (hideSecrets && data.isHidden) return null
 
@@ -349,10 +363,43 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
   const scopeBadge = (f.influence || f.region || '').trim()
   const dmQuickStats = !hideSecrets ? (data.stats || '').trim() : ''
 
-  const groupShape: GroupShape = data.groupShape || 'rounded'
   const radiusClass = groupShapeRadiusClass[groupShape] || groupShapeRadiusClass.rounded
+  const isPolygonShape = groupShape === 'hexagon' || groupShape === 'octagon'
+  const isCircleShape = groupShape === 'circle'
+  const octCut = computeOctagonCut(width, height)
+  const polygonOuterPts = isPolygonShape
+    ? computeGroupPolygonPoints(groupShape, width, height, 1)
+    : null
+  const polygonInnerPts =
+    isPolygonShape && borderStyle === 'double'
+      ? computeGroupPolygonPoints(groupShape, width, height, 5)
+      : null
+  const polygonClipPath = isPolygonShape
+    ? formatCssClipPolygon(computeGroupPolygonPoints(groupShape, width, height, 0), width, height)
+    : undefined
   const headerAlign: GroupHeaderAlign = data.groupHeaderAlign || 'left'
   const portraitMode: GroupPortraitMode = data.groupPortraitMode || 'badge'
+  const hasCustomBannerCoverage =
+    typeof data.groupBannerCoverage === 'number' && Number.isFinite(data.groupBannerCoverage)
+  const bannerCoveragePct = hasCustomBannerCoverage
+    ? Math.min(100, Math.max(10, Math.round(data.groupBannerCoverage!)))
+    : null
+  const bannerFit: GroupBannerFit = data.groupBannerFit || 'cover'
+  const bannerPosition: GroupBannerPosition = data.groupBannerPosition || 'top'
+  const hasCustomBannerPositionX =
+    typeof data.groupBannerPositionX === 'number' && Number.isFinite(data.groupBannerPositionX)
+  const bannerPositionX = hasCustomBannerPositionX
+    ? Math.min(100, Math.max(0, Math.round(data.groupBannerPositionX!)))
+    : 50
+  const bannerPositionY =
+    bannerPosition === 'bottom' ? 100 : bannerPosition === 'center' ? 50 : 0
+  const isLegacyBanner =
+    bannerCoveragePct === null &&
+    bannerFit === 'cover' &&
+    bannerPosition === 'top' &&
+    !hasCustomBannerPositionX
+  const effectiveBannerPct =
+    bannerCoveragePct ?? Math.min(100, Math.max(10, Math.round((64 / height) * 100)))
   const HeaderIcon = (data.groupIcon && availableIcons[data.groupIcon]) || FolderKanban
 
   const hasPublicNotes = Boolean((data.publicNotes ?? data.description)?.trim())
@@ -361,9 +408,148 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
     !hideSecrets && Boolean(data.dmNotes?.trim() || f.dangerTier?.trim())
   const isTheoryGroup = Boolean(data.isPlayerCreated)
   const isFaded = Boolean(data.isSearchFaded || data.isDegreeFaded)
-  const hasSubBadges = Boolean(disposition || questStatus || scopeBadge || dmQuickStats)
+  const isNarrowHeaderShape = isCircleShape || groupShape === 'hexagon' || groupShape === 'octagon'
+  const hasSubBadges = Boolean(
+    disposition || questStatus || scopeBadge || dmQuickStats || (isNarrowHeaderShape && attachedSubMapBadge)
+  )
+
+  const subMapPortalPill = attachedSubMapBadge ? (
+    <button
+      type="button"
+      onMouseDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation()
+        enterSubMap(id)
+      }}
+      title={
+        attachedSubMapBadge.playerVisible
+          ? `Open nested map "${attachedSubMapBadge.title || `${data.label || 'Group'}'s Map`}" (${attachedSubMapBadge.subCount} items · Player-Visible)`
+          : `Open nested map "${attachedSubMapBadge.title || `${data.label || 'Group'}'s Map`}" (${attachedSubMapBadge.subCount} items · Private DM Only)`
+      }
+      aria-label={`Open ${data.label || 'group'} nested map (${attachedSubMapBadge.subCount} items)`}
+      className={cn(
+        'nodrag nopan inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-white text-[9px] font-bold transition-colors cursor-pointer shrink-0',
+        attachedSubMapBadge.playerVisible
+          ? 'bg-emerald-600 hover:bg-emerald-500'
+          : 'bg-indigo-700 hover:bg-indigo-600'
+      )}
+    >
+      <Layers size={9} strokeWidth={2.5} aria-hidden="true" />
+      <span>{attachedSubMapBadge.subCount}</span>
+      {!attachedSubMapBadge.hideLocal && !attachedSubMapBadge.playerVisible && (
+        <EyeOff size={8} strokeWidth={2.5} className="text-amber-300" aria-hidden="true" />
+      )}
+    </button>
+  ) : null
 
   const canResize = selected && !isReadOnly && !data.isLocked
+
+  const bannerElement = (() => {
+    if (!data.portrait || portraitMode !== 'banner') return null
+    if (isLegacyBanner) {
+      return (
+        <img
+          src={data.portrait}
+          alt=""
+          aria-hidden="true"
+          width={360}
+          height={64}
+          decoding="async"
+          style={{
+            maskImage: 'linear-gradient(to bottom, rgba(0,0,0,0.65) 15%, transparent 100%)',
+            WebkitMaskImage:
+              'linear-gradient(to bottom, rgba(0,0,0,0.65) 15%, transparent 100%)'
+          }}
+          className="absolute top-0 left-0 w-full h-16 object-cover pointer-events-none select-none opacity-55"
+        />
+      )
+    }
+    if (bannerFit === 'contain') {
+      return (
+        <img
+          src={data.portrait}
+          alt=""
+          aria-hidden="true"
+          decoding="async"
+          style={{
+            position: 'absolute',
+            width: `${effectiveBannerPct}%`,
+            height: `${effectiveBannerPct}%`,
+            left: `calc((100% - ${effectiveBannerPct}%) * ${bannerPositionX / 100})`,
+            top: `calc((100% - ${effectiveBannerPct}%) * ${bannerPositionY / 100})`,
+            objectFit: 'contain',
+            objectPosition: `${bannerPositionX}% ${bannerPositionY}%`
+          }}
+          className="pointer-events-none select-none opacity-55 p-2 box-border"
+        />
+      )
+    }
+    const fadeMask =
+      effectiveBannerPct >= 95
+        ? undefined
+        : bannerPosition === 'bottom'
+          ? 'linear-gradient(to top, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0.7) 68%, transparent 100%)'
+          : bannerPosition === 'center'
+            ? 'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.78) 18%, rgba(0,0,0,0.78) 82%, transparent 100%)'
+            : 'linear-gradient(to bottom, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0.7) 68%, transparent 100%)'
+    return (
+      <img
+        src={data.portrait}
+        alt=""
+        aria-hidden="true"
+        decoding="async"
+        style={{
+          position: 'absolute',
+          left: 0,
+          width: '100%',
+          height: `${effectiveBannerPct}%`,
+          top: `calc((100% - ${effectiveBannerPct}%) * ${bannerPositionY / 100})`,
+          objectFit: 'cover',
+          objectPosition: `${bannerPositionX}% ${bannerPositionY}%`,
+          ...(fadeMask ? { maskImage: fadeMask, WebkitMaskImage: fadeMask } : {})
+        }}
+        className="pointer-events-none select-none opacity-55"
+      />
+    )
+  })()
+
+  const headerPositionClass = isCircleShape
+    ? 'top-4 left-1/2 -translate-x-1/2 items-center max-w-[70%]'
+    : groupShape === 'hexagon'
+      ? headerAlign === 'center'
+        ? 'top-2.5 left-1/2 -translate-x-1/2 items-center max-w-[52%]'
+        : 'top-2.5 items-start'
+      : groupShape === 'octagon'
+        ? headerAlign === 'center'
+          ? 'top-2.5 left-1/2 -translate-x-1/2 items-center'
+          : 'top-2.5 items-start'
+        : headerAlign === 'center'
+          ? 'top-2.5 left-1/2 -translate-x-1/2 items-center max-w-[calc(100%-24px)]'
+          : 'top-2.5 left-3 items-start max-w-[calc(100%-24px)]'
+
+  const headerPositionStyle: React.CSSProperties | undefined =
+    groupShape === 'hexagon' && headerAlign === 'left'
+      ? {
+          left: Math.round(width * 0.25) + 6,
+          maxWidth: Math.max(120, Math.round(width * 0.5) - 12)
+        }
+      : groupShape === 'octagon'
+        ? headerAlign === 'center'
+          ? { maxWidth: Math.max(120, Math.round(width - octCut * 2) - 16) }
+          : {
+              left: Math.round(octCut) + 8,
+              maxWidth: Math.max(120, Math.round(width - octCut * 2) - 16)
+            }
+        : undefined
+
+  const statusPillStyle: React.CSSProperties | undefined = isCircleShape
+    ? { top: Math.round(height * 0.08), right: Math.round(width * 0.14) }
+    : groupShape === 'hexagon'
+      ? { top: -12, right: Math.round(width * 0.24) }
+      : groupShape === 'octagon'
+        ? { top: -12, right: Math.round(octCut) + 6 }
+        : undefined
 
   return (
     <div
@@ -415,56 +601,137 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
       />
 
       {/* Visual Frame & Optional Translucent Region Backdrop (always sits at zIndex: 1 below connection lines!) */}
-      <div
-        style={{
-          backgroundColor: fillColor,
-          borderColor,
-          borderStyle: borderStyle === 'double' ? 'double' : borderStyle,
-          borderWidth: borderStyle === 'double' ? 4 : 2,
-          boxShadow: data.isSpotlighted
-            ? `0 0 0 4px rgba(251, 191, 36, 0.85), 0 0 28px rgba(251, 191, 36, 0.45)`
-            : selected
-              ? `0 0 0 3px rgba(59, 130, 246, 0.55)`
-              : undefined
-        }}
-        className={cn(
-          'w-full h-full overflow-hidden transition-shadow',
-          radiusClass,
-          hasBackground && 'dcc-group-interactive'
-        )}
-      >
-        {data.portrait && portraitMode === 'banner' && (
-          <img
-            src={data.portrait}
-            alt=""
-            aria-hidden="true"
-            width={360}
-            height={64}
-            decoding="async"
+      {isPolygonShape && polygonOuterPts ? (
+        <>
+          <div
             style={{
-              maskImage: 'linear-gradient(to bottom, rgba(0,0,0,0.65) 15%, transparent 100%)',
-              WebkitMaskImage:
-                'linear-gradient(to bottom, rgba(0,0,0,0.65) 15%, transparent 100%)'
+              backgroundColor: fillColor,
+              clipPath: polygonClipPath
             }}
-            className="w-full h-16 object-cover pointer-events-none select-none opacity-55"
-          />
-        )}
-      </div>
+            className={cn(
+              'relative w-full h-full overflow-hidden transition-opacity',
+              hasBackground && 'dcc-group-interactive'
+            )}
+          >
+            {bannerElement}
+          </div>
+          <svg
+            width={width}
+            height={height}
+            viewBox={`0 0 ${width} ${height}`}
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full overflow-visible pointer-events-none"
+          >
+            {(data.isSpotlighted || selected) && (
+              <polygon
+                points={formatSvgPolygonPoints(polygonOuterPts)}
+                fill="none"
+                stroke={
+                  data.isSpotlighted ? 'rgba(251, 191, 36, 0.85)' : 'rgba(59, 130, 246, 0.55)'
+                }
+                strokeWidth={data.isSpotlighted ? 8 : 6}
+                strokeLinejoin="round"
+              />
+            )}
+            {borderStyle === 'double' && polygonInnerPts ? (
+              <>
+                <polygon
+                  points={formatSvgPolygonPoints(polygonOuterPts)}
+                  fill="none"
+                  stroke={borderColor}
+                  strokeWidth={1.5}
+                  strokeLinejoin="round"
+                />
+                <polygon
+                  points={formatSvgPolygonPoints(polygonInnerPts)}
+                  fill="none"
+                  stroke={borderColor}
+                  strokeWidth={1.5}
+                  strokeLinejoin="round"
+                />
+              </>
+            ) : (
+              <polygon
+                points={formatSvgPolygonPoints(polygonOuterPts)}
+                fill="none"
+                stroke={borderColor}
+                strokeWidth={2}
+                strokeLinejoin="round"
+                strokeDasharray={borderStyle === 'dashed' ? '8 6' : undefined}
+              />
+            )}
+            {!hasBackground && (
+              <polygon
+                points={formatSvgPolygonPoints(polygonOuterPts)}
+                fill="none"
+                stroke="transparent"
+                strokeWidth={14}
+                style={{ pointerEvents: 'stroke' }}
+                className="dcc-group-interactive cursor-grab active:cursor-grabbing"
+              />
+            )}
+          </svg>
+        </>
+      ) : (
+        <div
+          style={{
+            backgroundColor: fillColor,
+            borderColor,
+            borderStyle: borderStyle === 'double' ? 'double' : borderStyle,
+            borderWidth: borderStyle === 'double' ? 4 : 2,
+            boxShadow: data.isSpotlighted
+              ? `0 0 0 4px rgba(251, 191, 36, 0.85), 0 0 28px rgba(251, 191, 36, 0.45)`
+              : selected
+                ? `0 0 0 3px rgba(59, 130, 246, 0.55)`
+                : undefined
+          }}
+          className={cn(
+            'relative w-full h-full overflow-hidden transition-shadow',
+            radiusClass,
+            hasBackground && 'dcc-group-interactive'
+          )}
+        >
+          {bannerElement}
+        </div>
+      )}
 
       {/* Perimeter Grab & Right-Click Hit Rails (active even when background fill is turned off) */}
-      {!hasBackground && (
-        <>
-          <div className="dcc-group-interactive absolute inset-x-0 -top-1.5 h-3.5 cursor-grab active:cursor-grabbing" />
-          <div className="dcc-group-interactive absolute inset-x-0 -bottom-1.5 h-3.5 cursor-grab active:cursor-grabbing" />
-          <div className="dcc-group-interactive absolute inset-y-0 -left-1.5 w-3.5 cursor-grab active:cursor-grabbing" />
-          <div className="dcc-group-interactive absolute inset-y-0 -right-1.5 w-3.5 cursor-grab active:cursor-grabbing" />
-        </>
-      )}
+      {!hasBackground &&
+        !isPolygonShape &&
+        (isCircleShape ? (
+          <svg
+            width={width}
+            height={height}
+            viewBox={`0 0 ${width} ${height}`}
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full overflow-visible pointer-events-none"
+          >
+            <ellipse
+              cx={width / 2}
+              cy={height / 2}
+              rx={Math.max(1, width / 2 - 1)}
+              ry={Math.max(1, height / 2 - 1)}
+              fill="none"
+              stroke="transparent"
+              strokeWidth={14}
+              style={{ pointerEvents: 'stroke' }}
+              className="dcc-group-interactive cursor-grab active:cursor-grabbing"
+            />
+          </svg>
+        ) : (
+          <>
+            <div className="dcc-group-interactive absolute inset-x-0 -top-1.5 h-3.5 cursor-grab active:cursor-grabbing" />
+            <div className="dcc-group-interactive absolute inset-x-0 -bottom-1.5 h-3.5 cursor-grab active:cursor-grabbing" />
+            <div className="dcc-group-interactive absolute inset-y-0 -left-1.5 w-3.5 cursor-grab active:cursor-grabbing" />
+            <div className="dcc-group-interactive absolute inset-y-0 -right-1.5 w-3.5 cursor-grab active:cursor-grabbing" />
+          </>
+        ))}
 
       {/* Status Markers Pill (Top-Right — clear of corner resize handle) */}
       {data.statusIcons && data.statusIcons.length > 0 && (
         <div
           title={`Status Markers: ${data.statusIcons.join(', ')}`}
+          style={statusPillStyle}
           className={cn(
             'dcc-group-interactive absolute -top-3 right-3.5 flex items-center gap-1 border shadow-sm px-2 py-1 rounded-full z-20',
             isDarkCanvas ? 'bg-slate-900/95 border-slate-600' : 'bg-white/95 border-slate-300'
@@ -485,16 +752,69 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
         </div>
       )}
 
+      {/* Empty Portal Callout when group acts as a collapsed/dedicated sub-map gateway */}
+      {memberCount === 0 && attachedSubMapBadge && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4 z-10">
+          <button
+            type="button"
+            onMouseDown={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation()
+              enterSubMap(id)
+            }}
+            title={
+              attachedSubMapBadge.playerVisible
+                ? `Open nested map "${attachedSubMapBadge.title || `${data.label || 'Group'}'s Map`}" (${attachedSubMapBadge.subCount} items · Player-Visible)`
+                : `Open nested map "${attachedSubMapBadge.title || `${data.label || 'Group'}'s Map`}" (${attachedSubMapBadge.subCount} items · Private DM Only)`
+            }
+            aria-label={`Open ${data.label || 'group'} nested map (${attachedSubMapBadge.subCount} items)`}
+            style={{ borderColor }}
+            className={cn(
+              'pointer-events-auto nodrag nopan inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border shadow-sm transition-colors cursor-pointer max-w-[85%]',
+              isDarkCanvas
+                ? 'bg-slate-900/90 hover:bg-slate-800 text-slate-100'
+                : 'bg-white/92 hover:bg-slate-50 text-slate-800'
+            )}
+          >
+            <Layers
+              size={14}
+              aria-hidden="true"
+              className={
+                attachedSubMapBadge.playerVisible
+                  ? 'text-emerald-600 dark:text-emerald-400 shrink-0'
+                  : 'text-indigo-600 dark:text-indigo-400 shrink-0'
+              }
+            />
+            <span className="text-xs font-bold truncate">
+              {attachedSubMapBadge.title || `${data.label || 'Group'}'s Map`}
+            </span>
+            <span className="text-[11px] font-semibold opacity-75 shrink-0">
+              · {attachedSubMapBadge.subCount}{' '}
+              {attachedSubMapBadge.subCount === 1 ? 'item' : 'items'}
+            </span>
+            {!attachedSubMapBadge.hideLocal && !attachedSubMapBadge.playerVisible && (
+              <EyeOff
+                size={11}
+                aria-hidden="true"
+                className="text-amber-500 shrink-0"
+              />
+            )}
+          </button>
+        </div>
+      )}
+
       {/* Group Title Header Stack (Main Pill + Optional Standing / Quest / Quick Stat Sub-Badges) */}
       <div
-        className={cn(
-          'absolute top-2.5 flex flex-col gap-1 max-w-[calc(100%-24px)] z-10',
-          headerAlign === 'center'
-            ? 'left-1/2 -translate-x-1/2 items-center'
-            : 'left-3 items-start'
-        )}
+        style={headerPositionStyle}
+        className={cn('absolute flex flex-col gap-1 z-10', headerPositionClass)}
       >
         <div
+          onDoubleClick={(e) => {
+            if (!attachedSubMapBadge) return
+            e.stopPropagation()
+            enterSubMap(id)
+          }}
           style={{
             backgroundColor: isDarkCanvas ? tint.headerBgDark : tint.headerBgLight,
             borderColor,
@@ -560,30 +880,7 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
                 <span>Overmap</span>
               </button>
             )}
-            {attachedSubMapBadge && (
-              <button
-                type="button"
-                onMouseDown={(e) => e.stopPropagation()}
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  enterSubMap(id)
-                }}
-                title={`Open nested map "${attachedSubMapBadge.title || `${data.label}'s Map`}" (${attachedSubMapBadge.subCount} items)`}
-                className={cn(
-                  'nodrag nopan inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-white text-[9px] font-bold transition-colors cursor-pointer',
-                  attachedSubMapBadge.playerVisible
-                    ? 'bg-emerald-600 hover:bg-emerald-500'
-                    : 'bg-indigo-700 hover:bg-indigo-600'
-                )}
-              >
-                <Layers size={9} strokeWidth={2.5} aria-hidden="true" />
-                <span>{attachedSubMapBadge.subCount}</span>
-                {!attachedSubMapBadge.hideLocal && !attachedSubMapBadge.playerVisible && (
-                  <EyeOff size={8} strokeWidth={2.5} className="text-amber-300" aria-hidden="true" />
-                )}
-              </button>
-            )}
+            {!isNarrowHeaderShape && subMapPortalPill}
             {isTheoryGroup && (
               <span
                 title="Player Theory Group"
@@ -652,6 +949,7 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
               headerAlign === 'center' ? 'justify-center' : 'justify-start'
             )}
           >
+            {isNarrowHeaderShape && subMapPortalPill}
             {disposition && groupDispositionMeta[disposition] && (
               <span
                 className={cn(

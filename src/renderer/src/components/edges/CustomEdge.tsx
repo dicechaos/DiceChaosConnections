@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { memo, useLayoutEffect, useRef, useState } from 'react'
 import {
   BaseEdge,
   EdgeLabelRenderer,
@@ -7,17 +7,22 @@ import {
   ViewportPortal,
   getBezierPath,
   useInternalNode,
-  useReactFlow
+  useReactFlow,
+  useStore as useReactFlowStore
 } from '@xyflow/react'
 import { useShallow } from 'zustand/react/shallow'
-import { DndEdge, EntityNodeData, PerimeterSide } from '../../types'
+import { DndEdge, DndEdgeData, EntityNodeData, PerimeterAnchor, PerimeterSide } from '../../types'
 import { useStore } from '../../store/useStore'
 import { blendHexColors } from '../../utils/colorUtils'
+import { getMeasuredEdgeLabelSize, reportEdgeLabelSize } from '../../utils/edgeLabelMetrics'
 import {
+  buildEdgeProxyBorderGeometry,
   buildNodeBorderGeometry,
-  findConnectableNodeAtPoint,
+  computeHandleZoomScale,
+  findConnectableTargetAtPoint,
   formatPerimeterAnchorDescription,
   projectPointToNodePerimeter,
+  resolveActiveEdgeLabelPorts,
   resolveActivePerimeterPorts,
   resolveEffectiveEdgePerimeterAnchor,
   resolveEntityExplicitSize,
@@ -58,6 +63,168 @@ interface EndpointDragPreview {
   matchedPortId?: string
   matchedPortLabel?: string
   isCrossNodeReconnect: boolean
+}
+
+interface SelectedEdgeHandlesOverlayProps {
+  edgeLabel?: string
+  waypoints: Array<{ id: string; x: number; y: number }>
+  sourceBorderDot: { x: number; y: number }
+  targetBorderDot: { x: number; y: number }
+  sourceLabel?: string
+  targetLabel?: string
+  sourceAnchor: PerimeterAnchor
+  targetAnchor: PerimeterAnchor
+  sourceCustomPortLabel?: string
+  targetCustomPortLabel?: string
+  sourceIsCustomPort: boolean
+  targetIsCustomPort: boolean
+  dragPreview: EndpointDragPreview | null
+  onAnchorPointerDown: (
+    e: React.PointerEvent<HTMLButtonElement>,
+    waypoint: { id: string; x: number; y: number }
+  ) => void
+  onAnchorContextMenu: (
+    e: React.MouseEvent<HTMLButtonElement>,
+    waypoint: { id: string; x: number; y: number },
+    waypointIndex: number
+  ) => void
+  onAnchorDoubleClick: (e: React.MouseEvent<HTMLButtonElement>, waypointId: string) => void
+  onAnchorKeyDown: (
+    e: React.KeyboardEvent<HTMLButtonElement>,
+    waypoint: { id: string; x: number; y: number }
+  ) => void
+  onEndpointPointerDown: (e: React.PointerEvent<HTMLButtonElement>, which: 'source' | 'target') => void
+  onEndpointContextMenu: (e: React.MouseEvent<HTMLButtonElement>, which: 'source' | 'target') => void
+  onEndpointDoubleClick: (e: React.MouseEvent<HTMLButtonElement>, which: 'source' | 'target') => void
+  onEndpointKeyDown: (e: React.KeyboardEvent<HTMLButtonElement>, which: 'source' | 'target') => void
+}
+
+/**
+ * Isolated selected-edge overlay so only selected edges subscribe to React Flow viewport zoom
+ * without adding store overhead across hundreds of unselected edges during pan/zoom.
+ */
+function SelectedEdgeHandlesOverlay({
+  edgeLabel,
+  waypoints,
+  sourceBorderDot,
+  targetBorderDot,
+  sourceLabel,
+  targetLabel,
+  sourceAnchor,
+  targetAnchor,
+  sourceCustomPortLabel,
+  targetCustomPortLabel,
+  sourceIsCustomPort,
+  targetIsCustomPort,
+  dragPreview,
+  onAnchorPointerDown,
+  onAnchorContextMenu,
+  onAnchorDoubleClick,
+  onAnchorKeyDown,
+  onEndpointPointerDown,
+  onEndpointContextMenu,
+  onEndpointDoubleClick,
+  onEndpointKeyDown
+}: SelectedEdgeHandlesOverlayProps) {
+  const zoom = useReactFlowStore((s) => s.transform[2])
+  const handleScale = computeHandleZoomScale(zoom)
+
+  return (
+    <ViewportPortal>
+      {waypoints.map((w, idx) => (
+        <button
+          key={w.id}
+          type="button"
+          aria-label={`Curve anchor ${idx + 1} of ${waypoints.length} on ${
+            edgeLabel || 'connection'
+          }. Drag or use arrow keys to move, right-click for anchor options, Delete or double-click to remove.`}
+          title={`Anchor ${idx + 1} — Drag to reshape curve • Hold Alt while dragging to toggle grid snap • Right-click for options • Alt+click, Delete, or double-click to remove`}
+          className="edge-anchor-handle nodrag nopan no-export"
+          style={{
+            left: 0,
+            top: 0,
+            transform: `translate(${w.x}px, ${w.y}px) translate(-50%, -50%) scale(${handleScale})`,
+            zIndex: 3600
+          }}
+          onPointerDown={(e) => onAnchorPointerDown(e, w)}
+          onContextMenu={(e) => onAnchorContextMenu(e, w, idx)}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => onAnchorDoubleClick(e, w.id)}
+          onKeyDown={(e) => onAnchorKeyDown(e, w)}
+        />
+      ))}
+      <button
+        type="button"
+        aria-label={`Source attachment point on ${
+          sourceLabel || 'connection start'
+        } (${formatPerimeterAnchorDescription(
+          sourceAnchor,
+          sourceCustomPortLabel
+        )}). Drag along border or onto another entity, right-click for endpoint options, or use arrow keys to move.`}
+        title={`Source endpoint (${formatPerimeterAnchorDescription(
+          sourceAnchor,
+          sourceCustomPortLabel
+        )}) — Drag around edge or onto another entity • Hold Alt for smooth free slide • Right-click for options • Arrow keys to nudge • Double-click to reset`}
+        className={`edge-endpoint-handle nodrag nopan no-export ${
+          sourceIsCustomPort ? 'is-custom-port' : ''
+        }`}
+        style={{
+          left: 0,
+          top: 0,
+          transform: `translate(${sourceBorderDot.x}px, ${sourceBorderDot.y}px) translate(-50%, -50%) scale(${handleScale})`,
+          zIndex: 3500
+        }}
+        onPointerDown={(e) => onEndpointPointerDown(e, 'source')}
+        onContextMenu={(e) => onEndpointContextMenu(e, 'source')}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => onEndpointDoubleClick(e, 'source')}
+        onKeyDown={(e) => onEndpointKeyDown(e, 'source')}
+      />
+      <button
+        type="button"
+        aria-label={`Target attachment point on ${
+          targetLabel || 'connection end'
+        } (${formatPerimeterAnchorDescription(
+          targetAnchor,
+          targetCustomPortLabel
+        )}). Drag along border or onto another entity, right-click for endpoint options, or use arrow keys to move.`}
+        title={`Target endpoint (${formatPerimeterAnchorDescription(
+          targetAnchor,
+          targetCustomPortLabel
+        )}) — Drag around edge or onto another entity • Hold Alt for smooth free slide • Right-click for options • Arrow keys to nudge • Double-click to reset`}
+        className={`edge-endpoint-handle nodrag nopan no-export ${
+          targetIsCustomPort ? 'is-custom-port' : ''
+        }`}
+        style={{
+          left: 0,
+          top: 0,
+          transform: `translate(${targetBorderDot.x}px, ${targetBorderDot.y}px) translate(-50%, -50%) scale(${handleScale})`,
+          zIndex: 3500
+        }}
+        onPointerDown={(e) => onEndpointPointerDown(e, 'target')}
+        onContextMenu={(e) => onEndpointContextMenu(e, 'target')}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => onEndpointDoubleClick(e, 'target')}
+        onKeyDown={(e) => onEndpointKeyDown(e, 'target')}
+      />
+      {dragPreview && (dragPreview.isCrossNodeReconnect || dragPreview.matchedPortId) && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none no-export absolute rounded-full border-2 ${
+            dragPreview.matchedPortId
+              ? 'w-6 h-6 border-amber-500 bg-amber-400/20'
+              : 'w-7 h-7 border-emerald-500 bg-emerald-400/15'
+          }`}
+          style={{
+            left: 0,
+            top: 0,
+            transform: `translate(${dragPreview.x}px, ${dragPreview.y}px) translate(-50%, -50%) scale(${handleScale})`,
+            zIndex: 3499
+          }}
+        />
+      )}
+    </ViewportPortal>
+  )
 }
 
 function CustomEdge({
@@ -106,6 +273,7 @@ function CustomEdge({
   )
   const { screenToFlowPosition } = useReactFlow()
   const [dragPreview, setDragPreview] = useState<EndpointDragPreview | null>(null)
+  const labelPillRef = useRef<HTMLDivElement | null>(null)
   const sourceInternalNode = useInternalNode(source)
   const targetInternalNode = useInternalNode(target)
 
@@ -114,6 +282,28 @@ function CustomEdge({
   const isReadOnly =
     isPlayerView || isSnapshotPreview || (campaignEdition === 'player' && !data?.isPlayerCreated)
   const isHidden = hideSecrets && data?.isHidden
+
+  const hasPublicNotes = Boolean(data?.publicNotes?.trim())
+  const hasPartyNotes = Boolean(data?.partyNotes?.trim())
+  const hasDmNotes = !hideSecrets && Boolean(data?.dmNotes?.trim())
+  const showDmHiddenBadge = !hideSecrets && Boolean(data?.isHidden)
+
+  useLayoutEffect(() => {
+    if (isHidden || !data?.label || !labelPillRef.current) return
+    const el = labelPillRef.current
+    reportEdgeLabelSize(id, el.offsetWidth, el.offsetHeight)
+  }, [
+    id,
+    isHidden,
+    data?.label,
+    data?.diffStatus,
+    showDmHiddenBadge,
+    hasPublicNotes,
+    hasPartyNotes,
+    hasDmNotes,
+    selected
+  ])
+
   if (isHidden) return null
 
   const direction = data?.direction || 'none'
@@ -123,53 +313,77 @@ function CustomEdge({
   const baseThickness = data?.thickness || 2
   const { effectiveStrokeWidth, arrowOutsetPx } = computeEdgeMarkerMetrics(baseThickness, selected)
 
-  const sourceData = sourceInternalNode?.data as EntityNodeData | undefined
+  const isSourceProxy = sourceInternalNode?.type === 'edgeProxy' || source.startsWith('proxy-')
+  const sourceProxyData = isSourceProxy
+    ? (sourceInternalNode?.data as Partial<DndEdgeData> | undefined)
+    : undefined
+  const sourceData = !isSourceProxy ? (sourceInternalNode?.data as EntityNodeData | undefined) : undefined
   const isSourceGroup =
-    sourceInternalNode?.type === 'groupRegion' || Boolean(sourceData?.isGroup)
-  const sourceExplicit = isSourceGroup ? undefined : resolveEntityExplicitSize(sourceData)
-  const sourceW = isSourceGroup
-    ? Math.max(220, sourceData?.groupWidth || sourceInternalNode?.measured?.width || 360)
-    : sourceExplicit?.width || sourceInternalNode?.measured?.width
-  const sourceH = isSourceGroup
-    ? Math.max(150, sourceData?.groupHeight || sourceInternalNode?.measured?.height || 240)
-    : sourceExplicit?.height || sourceInternalNode?.measured?.height
+    !isSourceProxy && (sourceInternalNode?.type === 'groupRegion' || Boolean(sourceData?.isGroup))
+  const sourceExplicit = isSourceProxy || isSourceGroup ? undefined : resolveEntityExplicitSize(sourceData)
+  const sourceW = isSourceProxy
+    ? sourceInternalNode?.measured?.width || (sourceInternalNode as any)?.width
+    : isSourceGroup
+      ? Math.max(220, sourceData?.groupWidth || sourceInternalNode?.measured?.width || 360)
+      : sourceExplicit?.width || sourceInternalNode?.measured?.width
+  const sourceH = isSourceProxy
+    ? sourceInternalNode?.measured?.height || (sourceInternalNode as any)?.height
+    : isSourceGroup
+      ? Math.max(150, sourceData?.groupHeight || sourceInternalNode?.measured?.height || 240)
+      : sourceExplicit?.height || sourceInternalNode?.measured?.height
 
   const sourceGeom =
     sourceInternalNode &&
-    (sourceInternalNode.type === 'entity' || isSourceGroup) &&
+    (isSourceProxy || sourceInternalNode.type === 'entity' || isSourceGroup) &&
     sourceW &&
     sourceH
       ? {
           positionAbsolute: sourceInternalNode.internals.positionAbsolute,
           width: sourceW,
           height: sourceH,
-          shape: isSourceGroup ? resolveNodeShapeKey(sourceData, true) : sourceData?.shape,
-          scaleFactor: isSourceGroup ? 1 : resolveFastEntityScale(sourceData)
+          shape: isSourceProxy
+            ? 'label-pill'
+            : isSourceGroup
+              ? resolveNodeShapeKey(sourceData, true)
+              : sourceData?.shape,
+          scaleFactor: isSourceProxy || isSourceGroup ? 1 : resolveFastEntityScale(sourceData)
         }
       : null
 
-  const targetData = targetInternalNode?.data as EntityNodeData | undefined
+  const isTargetProxy = targetInternalNode?.type === 'edgeProxy' || target.startsWith('proxy-')
+  const targetProxyData = isTargetProxy
+    ? (targetInternalNode?.data as Partial<DndEdgeData> | undefined)
+    : undefined
+  const targetData = !isTargetProxy ? (targetInternalNode?.data as EntityNodeData | undefined) : undefined
   const isTargetGroup =
-    targetInternalNode?.type === 'groupRegion' || Boolean(targetData?.isGroup)
-  const targetExplicit = isTargetGroup ? undefined : resolveEntityExplicitSize(targetData)
-  const targetW = isTargetGroup
-    ? Math.max(220, targetData?.groupWidth || targetInternalNode?.measured?.width || 360)
-    : targetExplicit?.width || targetInternalNode?.measured?.width
-  const targetH = isTargetGroup
-    ? Math.max(150, targetData?.groupHeight || targetInternalNode?.measured?.height || 240)
-    : targetExplicit?.height || targetInternalNode?.measured?.height
+    !isTargetProxy && (targetInternalNode?.type === 'groupRegion' || Boolean(targetData?.isGroup))
+  const targetExplicit = isTargetProxy || isTargetGroup ? undefined : resolveEntityExplicitSize(targetData)
+  const targetW = isTargetProxy
+    ? targetInternalNode?.measured?.width || (targetInternalNode as any)?.width
+    : isTargetGroup
+      ? Math.max(220, targetData?.groupWidth || targetInternalNode?.measured?.width || 360)
+      : targetExplicit?.width || targetInternalNode?.measured?.width
+  const targetH = isTargetProxy
+    ? targetInternalNode?.measured?.height || (targetInternalNode as any)?.height
+    : isTargetGroup
+      ? Math.max(150, targetData?.groupHeight || targetInternalNode?.measured?.height || 240)
+      : targetExplicit?.height || targetInternalNode?.measured?.height
 
   const targetGeom =
     targetInternalNode &&
-    (targetInternalNode.type === 'entity' || isTargetGroup) &&
+    (isTargetProxy || targetInternalNode.type === 'entity' || isTargetGroup) &&
     targetW &&
     targetH
       ? {
           positionAbsolute: targetInternalNode.internals.positionAbsolute,
           width: targetW,
           height: targetH,
-          shape: isTargetGroup ? resolveNodeShapeKey(targetData, true) : targetData?.shape,
-          scaleFactor: isTargetGroup ? 1 : resolveFastEntityScale(targetData)
+          shape: isTargetProxy
+            ? 'label-pill'
+            : isTargetGroup
+              ? resolveNodeShapeKey(targetData, true)
+              : targetData?.shape,
+          scaleFactor: isTargetProxy || isTargetGroup ? 1 : resolveFastEntityScale(targetData)
         }
       : null
 
@@ -177,6 +391,7 @@ function CustomEdge({
     handleId: sourceHandleId,
     explicitAnchor: data?.sourceAnchor,
     nodeData: sourceData,
+    edgeLabelData: sourceProxyData,
     fallbackSide: toBorderSide(sourcePosition)
   })
 
@@ -184,6 +399,7 @@ function CustomEdge({
     handleId: targetHandleId,
     explicitAnchor: data?.targetAnchor,
     nodeData: targetData,
+    edgeLabelData: targetProxyData,
     fallbackSide: toBorderSide(targetPosition)
   })
 
@@ -196,13 +412,26 @@ function CustomEdge({
 
   if (dragPreview?.which === 'source') {
     const st = useStore.getState()
-    const previewNode = st.nodes.find((n) => n.id === dragPreview.nodeId)
+    const previewGeom = dragPreview.nodeId.startsWith('proxy-')
+      ? (() => {
+          const previewEdge = st.edges.find((ed) => ed.id === dragPreview.nodeId.slice(6))
+          return previewEdge
+            ? buildEdgeProxyBorderGeometry(previewEdge, st.nodes, st.edges, {
+                hideSecrets,
+                getLabelSize: getMeasuredEdgeLabelSize
+              })
+            : null
+        })()
+      : (() => {
+          const previewNode = st.nodes.find((n) => n.id === dragPreview.nodeId)
+          return previewNode ? buildNodeBorderGeometry(previewNode, st.edges) : null
+        })()
     effectiveSourcePosition = fromBorderSide(dragPreview.side)
     sourceBorderDot = { x: dragPreview.x, y: dragPreview.y }
-    snappedSource = previewNode
+    snappedSource = previewGeom
       ? resolvePerimeterAnchorPoint(
           { side: dragPreview.side, offset: dragPreview.offset },
-          buildNodeBorderGeometry(previewNode, st.edges),
+          previewGeom,
           sourceOutset
         )
       : sourceBorderDot
@@ -233,13 +462,26 @@ function CustomEdge({
 
   if (dragPreview?.which === 'target') {
     const st = useStore.getState()
-    const previewNode = st.nodes.find((n) => n.id === dragPreview.nodeId)
+    const previewGeom = dragPreview.nodeId.startsWith('proxy-')
+      ? (() => {
+          const previewEdge = st.edges.find((ed) => ed.id === dragPreview.nodeId.slice(6))
+          return previewEdge
+            ? buildEdgeProxyBorderGeometry(previewEdge, st.nodes, st.edges, {
+                hideSecrets,
+                getLabelSize: getMeasuredEdgeLabelSize
+              })
+            : null
+        })()
+      : (() => {
+          const previewNode = st.nodes.find((n) => n.id === dragPreview.nodeId)
+          return previewNode ? buildNodeBorderGeometry(previewNode, st.edges) : null
+        })()
     effectiveTargetPosition = fromBorderSide(dragPreview.side)
     targetBorderDot = { x: dragPreview.x, y: dragPreview.y }
-    snappedTarget = previewNode
+    snappedTarget = previewGeom
       ? resolvePerimeterAnchorPoint(
           { side: dragPreview.side, offset: dragPreview.offset },
-          buildNodeBorderGeometry(previewNode, st.edges),
+          previewGeom,
           targetOutset
         )
       : targetBorderDot
@@ -333,45 +575,54 @@ function CustomEdge({
     waypoint: { id: string; x: number; y: number }
   ) => {
     if (isReadOnly || e.button !== 0) return
+    e.preventDefault()
     e.stopPropagation()
 
-    if (e.altKey) {
-      e.preventDefault()
-      removeWaypoint(id, waypoint.id)
-      return
-    }
-
     const el = e.currentTarget
+    const startClientX = e.clientX
+    const startClientY = e.clientY
+    const startedWithAlt = e.altKey
     const startFlowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY })
     const offsetX = startFlowPos.x - waypoint.x
     const offsetY = startFlowPos.y - waypoint.y
-    const initialX = waypoint.x
-    const initialY = waypoint.y
     let hasMoved = false
 
     el.setPointerCapture(e.pointerId)
 
     const onPointerMove = (moveEvent: PointerEvent) => {
       if (!el.hasPointerCapture(moveEvent.pointerId)) return
+      const screenDist = Math.hypot(
+        moveEvent.clientX - startClientX,
+        moveEvent.clientY - startClientY
+      )
+      if (!hasMoved && screenDist < 3) return
+
       const flowPos = screenToFlowPosition({ x: moveEvent.clientX, y: moveEvent.clientY })
       const effectiveSnap = moveEvent.altKey ? !dragSnapEnabled : dragSnapEnabled
       const nextX = snapCoordinateToStep(flowPos.x - offsetX, effectiveSnap, dragSnapSize)
       const nextY = snapCoordinateToStep(flowPos.y - offsetY, effectiveSnap, dragSnapSize)
 
-      if (!hasMoved && (Math.abs(nextX - initialX) > 1 || Math.abs(nextY - initialY) > 1)) {
+      if (!hasMoved) {
         hasMoved = true
         el.classList.add('dragging')
         useStore.getState().pushHistory(true)
       }
 
-      if (hasMoved) {
-        updateWaypoint(id, waypoint.id, nextX, nextY)
-      }
+      updateWaypoint(id, waypoint.id, nextX, nextY)
     }
 
     const onPointerUp = (upEvent: PointerEvent) => {
       if (el.hasPointerCapture(upEvent.pointerId)) {
         el.releasePointerCapture(upEvent.pointerId)
+      }
+      if (!hasMoved && startedWithAlt) {
+        removeWaypoint(id, waypoint.id)
+      }
+    }
+
+    const onPointerCancel = (cancelEvent: PointerEvent) => {
+      if (el.hasPointerCapture(cancelEvent.pointerId)) {
+        el.releasePointerCapture(cancelEvent.pointerId)
       }
     }
 
@@ -379,12 +630,54 @@ function CustomEdge({
       el.classList.remove('dragging')
       el.removeEventListener('pointermove', onPointerMove)
       el.removeEventListener('pointerup', onPointerUp)
+      el.removeEventListener('pointercancel', onPointerCancel)
       el.removeEventListener('lostpointercapture', cleanup)
     }
 
     el.addEventListener('pointermove', onPointerMove)
     el.addEventListener('pointerup', onPointerUp)
+    el.addEventListener('pointercancel', onPointerCancel)
     el.addEventListener('lostpointercapture', cleanup)
+  }
+
+  const handleAnchorContextMenu = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    waypoint: { id: string; x: number; y: number },
+    waypointIndex: number
+  ) => {
+    if (isReadOnly) return
+    e.preventDefault()
+    e.stopPropagation()
+    window.dispatchEvent(
+      new CustomEvent('dcc:edge-anchor-context-menu', {
+        detail: {
+          edgeId: id,
+          waypointId: waypoint.id,
+          waypointIndex,
+          screenX: e.clientX,
+          screenY: e.clientY
+        }
+      })
+    )
+  }
+
+  const handleEndpointContextMenu = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    which: 'source' | 'target'
+  ) => {
+    if (isReadOnly) return
+    e.preventDefault()
+    e.stopPropagation()
+    window.dispatchEvent(
+      new CustomEvent('dcc:edge-endpoint-context-menu', {
+        detail: {
+          edgeId: id,
+          which,
+          screenX: e.clientX,
+          screenY: e.clientY
+        }
+      })
+    )
   }
 
   const handleAnchorKeyDown = (
@@ -450,25 +743,34 @@ function CustomEdge({
         x: moveEvent.clientX,
         y: moveEvent.clientY
       })
-      const candidateNode = findConnectableNodeAtPoint(
+      const hitTarget = findConnectableTargetAtPoint(
         flowPos.x,
         flowPos.y,
         st.nodes,
         st.edges,
         {
-          currentAttachmentNodeId: originalNodeId.startsWith('proxy-')
-            ? undefined
-            : originalNodeId,
-          disallowNodeId: otherNodeId,
-          hideSecrets
+          currentAttachmentId: originalNodeId,
+          disallowId: otherNodeId,
+          draggingEdgeId: id,
+          hideSecrets,
+          getLabelSize: getMeasuredEdgeLabelSize
         }
       )
-      if (!candidateNode) return
+      if (!hitTarget) return
 
-      const candidateIsGroup =
-        candidateNode.type === 'groupRegion' || Boolean(candidateNode.data?.isGroup)
-      const activePorts = resolveActivePerimeterPorts(candidateNode.data, candidateIsGroup)
-      const candidateGeom = buildNodeBorderGeometry(candidateNode, st.edges)
+      const isLabelTarget = hitTarget.kind === 'edge-label'
+      const activePorts = isLabelTarget
+        ? resolveActiveEdgeLabelPorts(hitTarget.edge.data)
+        : resolveActivePerimeterPorts(
+            hitTarget.node.data,
+            hitTarget.node.type === 'groupRegion' || Boolean(hitTarget.node.data?.isGroup)
+          )
+      const candidateGeom = isLabelTarget
+        ? buildEdgeProxyBorderGeometry(hitTarget.edge, st.nodes, st.edges, {
+            hideSecrets,
+            getLabelSize: getMeasuredEdgeLabelSize
+          })
+        : buildNodeBorderGeometry(hitTarget.node, st.edges)
       const proj = projectPointToNodePerimeter(flowPos.x, flowPos.y, candidateGeom, {
         customPorts: activePorts,
         magneticSnap: !moveEvent.altKey
@@ -476,18 +778,24 @@ function CustomEdge({
       const matchedPort = proj.matchedPortId
         ? activePorts.find((p) => p.id === proj.matchedPortId)
         : undefined
+      const targetId = isLabelTarget ? hitTarget.proxyId : hitTarget.node.id
+      const targetLabel = isLabelTarget
+        ? hitTarget.edge.data?.label
+          ? `Label "${hitTarget.edge.data.label}"`
+          : 'Connection Label'
+        : hitTarget.node.data?.label || 'Entity'
 
       const nextPreview: EndpointDragPreview = {
         which,
-        nodeId: candidateNode.id,
-        nodeLabel: candidateNode.data?.label || 'Entity',
+        nodeId: targetId,
+        nodeLabel: targetLabel,
         side: proj.side,
         offset: proj.offset,
         x: proj.x,
         y: proj.y,
         matchedPortId: proj.matchedPortId,
         matchedPortLabel: matchedPort ? resolvePortDisplayName(matchedPort) : undefined,
-        isCrossNodeReconnect: candidateNode.id !== originalNodeId
+        isCrossNodeReconnect: targetId !== originalNodeId
       }
       latestPreview = nextPreview
       setDragPreview(nextPreview)
@@ -574,8 +882,6 @@ function CustomEdge({
     which: 'source' | 'target'
   ) => {
     if (isReadOnly) return
-    const endpointId = which === 'source' ? source : target
-    if (endpointId.startsWith('proxy-')) return
 
     if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault()
@@ -714,11 +1020,6 @@ function CustomEdge({
     ? blendHexColors(color, '#ffffff', 0.78)
     : blendHexColors(color, '#334155', 0.8)
 
-  const hasPublicNotes = Boolean(data?.publicNotes?.trim())
-  const hasPartyNotes = Boolean(data?.partyNotes?.trim())
-  const hasDmNotes = !hideSecrets && Boolean(data?.dmNotes?.trim())
-  const showDmHiddenBadge = !hideSecrets && Boolean(data?.isHidden)
-
   return (
     <>
       <BaseEdge
@@ -749,11 +1050,47 @@ function CustomEdge({
       {data?.label && (
         <EdgeLabelRenderer>
           <div
+            ref={labelPillRef}
             role={isReadOnly ? 'button' : undefined}
             tabIndex={isReadOnly ? 0 : undefined}
             aria-label={isReadOnly ? `Inspect relationship: ${data.label}` : undefined}
             onPointerDown={handleLabelPointerDown}
             onClick={selectEdgeReadOnly}
+            onDoubleClick={(e) => {
+              if (!isReadOnly) e.stopPropagation()
+            }}
+            onContextMenu={(e) => {
+              if (isReadOnly) return
+              e.preventDefault()
+              e.stopPropagation()
+              const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY })
+              const pillW = labelPillRef.current?.offsetWidth || 90
+              const pillH = labelPillRef.current?.offsetHeight || 26
+              const proj = projectPointToNodePerimeter(
+                flowPos.x,
+                flowPos.y,
+                {
+                  positionAbsolute: { x: finalLabelX - pillW / 2, y: finalLabelY - pillH / 2 },
+                  width: pillW,
+                  height: pillH,
+                  shape: 'label-pill',
+                  scaleFactor: 1
+                },
+                { magneticSnap: !e.altKey }
+              )
+              window.dispatchEvent(
+                new CustomEvent('dcc:edge-label-context-menu', {
+                  detail: {
+                    edgeId: id,
+                    screenX: e.clientX,
+                    screenY: e.clientY,
+                    flowX: flowPos.x,
+                    flowY: flowPos.y,
+                    labelAnchor: { side: proj.side, offset: proj.offset }
+                  }
+                })
+              )
+            }}
             onKeyDown={handleLabelKeyDown}
             className={`edge-label-pill nodrag nopan absolute px-2 py-0.5 border rounded-md text-xs font-bold whitespace-nowrap shadow-sm flex items-center gap-1.5 pointer-events-auto ${labelSurfaceClass} ${
               showDmHiddenBadge ? 'border-dashed' : 'border-solid'
@@ -829,115 +1166,38 @@ function CustomEdge({
         </EdgeLabelRenderer>
       )}
 
-      {selected && !isReadOnly && waypoints.length > 0 && (
-        <ViewportPortal>
-          {waypoints.map((w, idx) => (
-            <button
-              key={w.id}
-              type="button"
-              aria-label={`Curve anchor ${idx + 1} of ${waypoints.length} on ${
-                data?.label || 'connection'
-              }. Drag or use arrow keys to move, Delete or double-click to remove.`}
-              title={`Anchor ${idx + 1} — Drag anywhere on dot to bend line • Arrow keys to nudge • Double-click, Alt+click, or Delete to remove`}
-              className="edge-anchor-handle nodrag nopan no-export"
-              style={{
-                left: 0,
-                top: 0,
-                transform: `translate(${w.x}px, ${w.y}px) translate(-50%, -50%)`,
-                zIndex: 40
-              }}
-              onPointerDown={(e) => handleAnchorPointerDown(e, w)}
-              onClick={(e) => e.stopPropagation()}
-              onDoubleClick={(e) => {
-                e.preventDefault()
-                e.stopPropagation()
-                removeWaypoint(id, w.id)
-              }}
-              onKeyDown={(e) => handleAnchorKeyDown(e, w)}
-            />
-          ))}
-        </ViewportPortal>
-      )}
-
       {selected && !isReadOnly && (
-        <ViewportPortal>
-          <button
-            type="button"
-            aria-label={`Source attachment point on ${
-              sourceData?.label || 'connection start'
-            } (${formatPerimeterAnchorDescription(
-              sourceResolved.anchor,
-              sourceResolved.customPort?.label
-            )}). Drag along border or onto another entity, or use arrow keys to move.`}
-            title={`Source endpoint (${formatPerimeterAnchorDescription(
-              sourceResolved.anchor,
-              sourceResolved.customPort?.label
-            )}) — Drag around edge or onto another entity • Hold Alt for smooth free slide • Arrow keys to nudge • Double-click or Alt+Click to reset`}
-            className={`edge-endpoint-handle nodrag nopan no-export ${
-              sourceResolved.customPort ? 'is-custom-port' : ''
-            }`}
-            style={{
-              left: 0,
-              top: 0,
-              transform: `translate(${sourceBorderDot.x}px, ${sourceBorderDot.y}px) translate(-50%, -50%)`,
-              zIndex: 3500
-            }}
-            onPointerDown={(e) => handleEndpointPointerDown(e, 'source')}
-            onClick={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              updateEdgeEndpointAnchor(id, 'source', { anchor: null }, true)
-            }}
-            onKeyDown={(e) => handleEndpointKeyDown(e, 'source')}
-          />
-          <button
-            type="button"
-            aria-label={`Target attachment point on ${
-              targetData?.label || 'connection end'
-            } (${formatPerimeterAnchorDescription(
-              targetResolved.anchor,
-              targetResolved.customPort?.label
-            )}). Drag along border or onto another entity, or use arrow keys to move.`}
-            title={`Target endpoint (${formatPerimeterAnchorDescription(
-              targetResolved.anchor,
-              targetResolved.customPort?.label
-            )}) — Drag around edge or onto another entity • Hold Alt for smooth free slide • Arrow keys to nudge • Double-click or Alt+Click to reset`}
-            className={`edge-endpoint-handle nodrag nopan no-export ${
-              targetResolved.customPort ? 'is-custom-port' : ''
-            }`}
-            style={{
-              left: 0,
-              top: 0,
-              transform: `translate(${targetBorderDot.x}px, ${targetBorderDot.y}px) translate(-50%, -50%)`,
-              zIndex: 3500
-            }}
-            onPointerDown={(e) => handleEndpointPointerDown(e, 'target')}
-            onClick={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              updateEdgeEndpointAnchor(id, 'target', { anchor: null }, true)
-            }}
-            onKeyDown={(e) => handleEndpointKeyDown(e, 'target')}
-          />
-          {dragPreview && (dragPreview.isCrossNodeReconnect || dragPreview.matchedPortId) && (
-            <div
-              aria-hidden="true"
-              className={`pointer-events-none no-export absolute rounded-full border-2 ${
-                dragPreview.matchedPortId
-                  ? 'w-6 h-6 border-amber-500 bg-amber-400/20'
-                  : 'w-7 h-7 border-emerald-500 bg-emerald-400/15'
-              }`}
-              style={{
-                left: 0,
-                top: 0,
-                transform: `translate(${dragPreview.x}px, ${dragPreview.y}px) translate(-50%, -50%)`,
-                zIndex: 3499
-              }}
-            />
-          )}
-        </ViewportPortal>
+        <SelectedEdgeHandlesOverlay
+          edgeLabel={data?.label}
+          waypoints={waypoints}
+          sourceBorderDot={sourceBorderDot}
+          targetBorderDot={targetBorderDot}
+          sourceLabel={sourceData?.label}
+          targetLabel={targetData?.label}
+          sourceAnchor={sourceResolved.anchor}
+          targetAnchor={targetResolved.anchor}
+          sourceCustomPortLabel={sourceResolved.customPort?.label}
+          targetCustomPortLabel={targetResolved.customPort?.label}
+          sourceIsCustomPort={Boolean(sourceResolved.customPort)}
+          targetIsCustomPort={Boolean(targetResolved.customPort)}
+          dragPreview={dragPreview}
+          onAnchorPointerDown={handleAnchorPointerDown}
+          onAnchorContextMenu={handleAnchorContextMenu}
+          onAnchorDoubleClick={(e, waypointId) => {
+            e.preventDefault()
+            e.stopPropagation()
+            removeWaypoint(id, waypointId)
+          }}
+          onAnchorKeyDown={handleAnchorKeyDown}
+          onEndpointPointerDown={handleEndpointPointerDown}
+          onEndpointContextMenu={handleEndpointContextMenu}
+          onEndpointDoubleClick={(e, which) => {
+            e.preventDefault()
+            e.stopPropagation()
+            updateEdgeEndpointAnchor(id, which, { anchor: null }, true)
+          }}
+          onEndpointKeyDown={handleEndpointKeyDown}
+        />
       )}
     </>
   )

@@ -304,7 +304,10 @@ function prepareDossierModel(rawInput: DossierSourceInput, scope: DossierScope):
         Boolean(n.data.groupSubtitle?.trim()) ||
         Boolean(n.data.statusIcons && n.data.statusIcons.length > 0) ||
         collectEntityMetaPairs(n, scope).length > 0
-      return hasMembers || hasNotes || hasRelations || hasMeta
+      const hasSubMap = Boolean(
+        n.data.subMapId && accessibleSubMaps.some((sm) => sm.mapId === n.data.subMapId)
+      )
+      return hasMembers || hasNotes || hasRelations || hasMeta || hasSubMap
     })
     .sort((a, b) => (a.data.label || '').localeCompare(b.data.label || ''))
 
@@ -441,7 +444,7 @@ export function generateMarkdownDossier(rawInput: DossierSourceInput, scope: Dos
       lines.push(`- **${grp.groupTitle}** (${grp.nodes.length})`)
     }
     if (model.accessibleSubMaps.length > 0) {
-      lines.push(`- **Nested Entity Maps** (${model.accessibleSubMaps.length})`)
+      lines.push(`- **Nested Mind Maps** (${model.accessibleSubMaps.length})`)
     }
     if (model.snapshots.length > 0) {
       lines.push(`- **Session Timeline & Recaps** (${model.snapshots.length})`)
@@ -559,7 +562,7 @@ export function generateMarkdownDossier(rawInput: DossierSourceInput, scope: Dos
 
   if (model.accessibleSubMaps.length > 0) {
     lines.push('---')
-    lines.push('## Nested Entity Maps')
+    lines.push('## Nested Mind Maps')
     lines.push('')
     for (const sm of model.accessibleSubMaps) {
       const visFlag = scope === 'dm' && !sm.playerVisible ? ' *(DM Private Sub-Map)*' : ''
@@ -1090,7 +1093,7 @@ export function generateObsidianVaultEntries(
   }
 
   if (model.accessibleSubMaps.length > 0) {
-    indexLines.push('## Nested Entity Maps')
+    indexLines.push('## Nested Mind Maps')
     for (const sm of model.accessibleSubMaps) {
       const mocStem = subMapMocStemById.get(sm.mapId!) || `${sm.mapLabel} Map`
       const pathStr = ['Overmap', ...sm.mapPath.map((f) => f.ownerLabel)].join(' › ')
@@ -1330,8 +1333,8 @@ export function generatePdfDossierHtml(rawInput: DossierSourceInput, scope: Doss
     model.accessibleSubMaps.length > 0
       ? `<section class="type-section">
           <h2 class="section-heading" style="--accent: #0284c7">
-            <span class="section-dot" aria-hidden="true"></span>
-            Nested Entity Maps
+            <span className="section-dot" aria-hidden="true"></span>
+            Nested Mind Maps
             <span class="section-count">${model.accessibleSubMaps.length}</span>
           </h2>
           <div class="cards-stack">

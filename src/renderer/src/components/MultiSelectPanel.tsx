@@ -39,6 +39,7 @@ import {
 } from 'lucide-react'
 import { ENTITY_BG_SWATCHES, normalizeHexColor } from '../utils/colorUtils'
 import {
+  collectOwnedSubMapsSummary,
   findLinkedOccurrencesInOtherMaps,
   formatCrossMapDeleteMessage,
   materializeCampaignGraphs
@@ -930,22 +931,46 @@ export default function MultiSelectPanel({
       {(() => {
         const activeMapId =
           activeMapStack.length > 0 ? activeMapStack[activeMapStack.length - 1].subMapId : null
-        const linkedSummary = confirmDeleteOpen
-          ? findLinkedOccurrencesInOtherMaps(
-              selectedIds,
-              materializeCampaignGraphs({
-                nodes,
-                edges,
-                rootNodes,
-                rootEdges,
-                subMaps,
-                activeMapStack
-              }),
-              activeMapId,
-              { onlyPlayerCreated: isPlayerEdition, hideSecrets: isPlayerEdition }
-            )
-          : { otherInstanceCount: 0, otherMapLabels: [], includesOvermap: false }
+        const graphs = confirmDeleteOpen
+          ? materializeCampaignGraphs({
+              nodes,
+              edges,
+              rootNodes,
+              rootEdges,
+              subMaps,
+              activeMapStack
+            })
+          : null
+        const linkedSummary =
+          confirmDeleteOpen && graphs
+            ? findLinkedOccurrencesInOtherMaps(selectedIds, graphs, activeMapId, {
+                onlyPlayerCreated: isPlayerEdition,
+                hideSecrets: isPlayerEdition
+              })
+            : { otherInstanceCount: 0, otherMapLabels: [], includesOvermap: false }
+        const ownedSubSummary =
+          confirmDeleteOpen && graphs
+            ? collectOwnedSubMapsSummary(selectedIds, graphs, activeMapId, {
+                hideSecrets: isPlayerEdition
+              })
+            : { subMapCount: 0, totalEntityCount: 0, titles: [] }
         const hasOtherMapLinks = linkedSummary.otherInstanceCount > 0
+        const subMapNote =
+          ownedSubSummary.subMapCount > 0
+            ? ` This will also delete ${ownedSubSummary.subMapCount} nested ${
+                ownedSubSummary.subMapCount === 1 ? 'map' : 'maps'
+              } (${ownedSubSummary.totalEntityCount} nested ${
+                ownedSubSummary.totalEntityCount === 1 ? 'item' : 'items'
+              }).`
+            : ''
+        const baseMsg = hasOtherMapLinks
+          ? formatCrossMapDeleteMessage({
+              subjectLabel: `Some of these ${selectedNodes.length} entities`,
+              isPlural: true,
+              summary: linkedSummary,
+              isInsideSubMap: activeMapStack.length > 0
+            })
+          : `Remove all ${selectedNodes.length} selected entities and their connected lines? You can Undo with Ctrl+Z.`
         return (
           <ConfirmModal
             open={confirmDeleteOpen}
@@ -963,16 +988,7 @@ export default function MultiSelectPanel({
                 : undefined
             }
             title={`Delete ${selectedNodes.length} Entities?`}
-            message={
-              hasOtherMapLinks
-                ? formatCrossMapDeleteMessage({
-                    subjectLabel: `Some of these ${selectedNodes.length} entities`,
-                    isPlural: true,
-                    summary: linkedSummary,
-                    isInsideSubMap: activeMapStack.length > 0
-                  })
-                : `Remove all ${selectedNodes.length} selected entities and their connected lines? You can Undo with Ctrl+Z.`
-            }
+            message={`${baseMsg}${subMapNote}`}
             confirmLabel={
               hasOtherMapLinks
                 ? 'Delete From All Maps'

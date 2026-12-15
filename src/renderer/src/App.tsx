@@ -1,4 +1,4 @@
-import { memo, useMemo, useEffect, useState, useRef, useCallback } from 'react'
+import { useMemo, useEffect, useState, useRef, useCallback, useSyncExternalStore } from 'react'
 import {
   ReactFlow,
   Controls,
@@ -6,13 +6,12 @@ import {
   ConnectionMode,
   ReactFlowProvider,
   useReactFlow,
-  Handle,
-  Position,
   OnConnectStart,
   OnConnectEnd
 } from '@xyflow/react'
 import { useStore } from './store/useStore'
 import { STARTER_CAMPAIGN_TITLE } from './store/starterMap'
+import { DUNE_CAMPAIGN_TITLE } from './store/duneShowcaseMap'
 import {
   CameraBookmark,
   CanvasTheme,
@@ -23,6 +22,7 @@ import {
 } from './types'
 import EntityNode from './components/nodes/EntityNode'
 import GroupNode, { resolveGroupTint } from './components/nodes/GroupNode'
+import { EdgeLabelProxyNode } from './components/nodes/EdgeLabelProxyNode'
 import CustomEdge from './components/edges/CustomEdge'
 import { SharedEdgeMarkers } from './components/edges/SharedEdgeMarkers'
 import { FastCanvasGrid } from './components/FastCanvasGrid'
@@ -31,6 +31,7 @@ import Sidebar from './components/Sidebar'
 import PlayerInspector from './components/PlayerInspector'
 import MapBreadcrumbBar from './components/MapBreadcrumbBar'
 import SubMapImportModal, { PendingSubMapImport } from './components/SubMapImportModal'
+import PackGroupSubMapModal from './components/PackGroupSubMapModal'
 import ContextMenu, { ContextMenuState } from './components/ContextMenu'
 import TimelineBar, { SessionTimelineTray } from './components/TimelineBar'
 import BookmarksBar from './components/BookmarksBar'
@@ -54,10 +55,12 @@ import {
 } from './utils/campaignSerializer'
 import {
   collectAllMapNodes,
+  collectOwnedSubMapsSummary,
   findGlobalNodeById,
   findLinkedOccurrencesInOtherMaps,
   findSubMapImportMatches,
   formatCrossMapDeleteMessage,
+  inspectGroupPackPreview,
   materializeCampaignGraphs
 } from './utils/subMapPipeline'
 import { sanitizeCampaignForPlayers } from './utils/playerSanitizer'
@@ -67,8 +70,14 @@ import {
   computeVisibleGraph,
   DRAG_SNAP_LABELS,
   DRAG_SNAP_OPTIONS,
-  resolveNodeSize
+  resolveNodeSize,
+  snapCoordinateToStep
 } from './utils/graphPipeline'
+import {
+  getEdgeLabelSizeVersion,
+  getMeasuredEdgeLabelSize,
+  subscribeEdgeLabelSizes
+} from './utils/edgeLabelMetrics'
 import {
   CanvasPerfMode,
   PERF_MODE_LABELS,
@@ -127,33 +136,10 @@ function formatSavedClock(): string {
   return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
-const EdgeProxyNode = memo(function EdgeProxyNode({ data }: { data: any }) {
-  const isVisible = !!data?.selected
-  const opacityClass = isVisible ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-  return (
-    <div className="w-full h-full pointer-events-none relative group">
-      <Handle
-        type="target"
-        position={Position.Left}
-        id="target"
-        className={`edge-proxy-handle-left !w-2.5 !h-2.5 !bg-blue-500 !border-white pointer-events-auto ${opacityClass}`}
-        style={{ left: -10 }}
-      />
-      <Handle
-        type="source"
-        position={Position.Right}
-        id="source"
-        className={`edge-proxy-handle-right !w-2.5 !h-2.5 !bg-blue-500 !border-white pointer-events-auto ${opacityClass}`}
-        style={{ right: -10 }}
-      />
-    </div>
-  )
-})
-
 const nodeTypes = {
   entity: EntityNode,
   groupRegion: GroupNode,
-  edgeProxy: EdgeProxyNode
+  edgeProxy: EdgeLabelProxyNode
 }
 
 const edgeTypes = {
@@ -174,6 +160,7 @@ function FlowCanvas() {
     campaignTitle,
     setCampaignTitle,
     canvasTheme,
+    rootCanvasTheme,
     setCanvasTheme,
     nodes,
     edges,
@@ -184,6 +171,7 @@ function FlowCanvas() {
     enterSubMap,
     navigateMapStackTo,
     navigateToMapPath,
+    createGroupSubMapFromMembers,
     importSubMapForOwner,
     updateSubMapMeta,
     snapshots,
@@ -318,6 +306,8 @@ function FlowCanvas() {
   const [pendingDeleteNodeId, setPendingDeleteNodeId] = useState<string | null>(null)
   const [pendingDeleteEdgeId, setPendingDeleteEdgeId] = useState<string | null>(null)
   const [pendingDeleteGroupId, setPendingDeleteGroupId] = useState<string | null>(null)
+  const [pendingUngroupId, setPendingUngroupId] = useState<string | null>(null)
+  const [pendingPackGroupId, setPendingPackGroupId] = useState<string | null>(null)
   const [pendingDeleteSelectionIds, setPendingDeleteSelectionIds] = useState<string[] | null>(null)
   const [pendingSubMapImport, setPendingSubMapImport] = useState<PendingSubMapImport | null>(null)
   const subMapFileInputRef = useRef<HTMLInputElement>(null)
@@ -331,7 +321,7 @@ function FlowCanvas() {
     return capturePersistentCampaignSlice({
       campaignEdition: st.campaignEdition,
       campaignTitle: st.campaignTitle,
-      canvasTheme: st.canvasTheme,
+      canvasTheme: st.rootCanvasTheme,
       nodes: graphs.rootNodes,
       edges: graphs.rootEdges,
       connectionPresets: st.connectionPresets,
@@ -574,7 +564,13 @@ function FlowCanvas() {
     if (isReadOnlyCanvas) return
     const onPortContextMenu = (e: Event) => {
       const detail = (
-        e as CustomEvent<{ nodeId?: string; portId?: string; screenX?: number; screenY?: number }>
+        e as CustomEvent<{
+          nodeId?: string
+          portId?: string
+          screenX?: number
+          screenY?: number
+          focusName?: boolean
+        }>
       ).detail
       if (
         !detail?.nodeId ||
@@ -592,11 +588,118 @@ function FlowCanvas() {
         nodeId: detail.nodeId,
         portId: detail.portId,
         screenX: detail.screenX,
+        screenY: detail.screenY,
+        focusName: Boolean(detail.focusName)
+      })
+    }
+    const onEdgeAnchorContextMenu = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{
+          edgeId: string
+          waypointId: string
+          waypointIndex: number
+          screenX: number
+          screenY: number
+        }>
+      ).detail
+      if (!detail) return
+      setContextMenu({
+        mode: 'edge-anchor',
+        edgeId: detail.edgeId,
+        waypointId: detail.waypointId,
+        waypointIndex: detail.waypointIndex,
+        screenX: detail.screenX,
         screenY: detail.screenY
       })
     }
+    const onEdgeEndpointContextMenu = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{
+          edgeId: string
+          which: 'source' | 'target'
+          screenX: number
+          screenY: number
+        }>
+      ).detail
+      if (!detail) return
+      setContextMenu({
+        mode: 'edge-endpoint',
+        edgeId: detail.edgeId,
+        which: detail.which,
+        screenX: detail.screenX,
+        screenY: detail.screenY
+      })
+    }
+    const onEdgeLabelPortContextMenu = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{
+          edgeId?: string
+          portId?: string
+          screenX?: number
+          screenY?: number
+          focusName?: boolean
+        }>
+      ).detail
+      if (
+        !detail?.edgeId ||
+        !detail?.portId ||
+        typeof detail.screenX !== 'number' ||
+        typeof detail.screenY !== 'number'
+      ) {
+        return
+      }
+      const st = useStore.getState()
+      st.setNodes(st.nodes.map((n) => ({ ...n, selected: false })))
+      st.setEdges(st.edges.map((ed) => ({ ...ed, selected: ed.id === detail.edgeId })))
+      setContextMenu({
+        mode: 'custom-port',
+        edgeId: detail.edgeId,
+        portId: detail.portId,
+        screenX: detail.screenX,
+        screenY: detail.screenY,
+        focusName: Boolean(detail.focusName)
+      })
+    }
+    const onEdgeLabelContextMenu = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{
+          edgeId?: string
+          screenX?: number
+          screenY?: number
+          flowX?: number
+          flowY?: number
+          labelAnchor?: { side: 'top' | 'right' | 'bottom' | 'left'; offset: number }
+        }>
+      ).detail
+      if (
+        !detail?.edgeId ||
+        typeof detail.screenX !== 'number' ||
+        typeof detail.screenY !== 'number'
+      ) {
+        return
+      }
+      setContextMenu({
+        mode: 'edge',
+        edgeId: detail.edgeId,
+        screenX: detail.screenX,
+        screenY: detail.screenY,
+        flowX: detail.flowX ?? 0,
+        flowY: detail.flowY ?? 0,
+        labelAnchor: detail.labelAnchor
+      })
+    }
     window.addEventListener('dcc:port-context-menu', onPortContextMenu)
-    return () => window.removeEventListener('dcc:port-context-menu', onPortContextMenu)
+    window.addEventListener('dcc:edge-anchor-context-menu', onEdgeAnchorContextMenu)
+    window.addEventListener('dcc:edge-endpoint-context-menu', onEdgeEndpointContextMenu)
+    window.addEventListener('dcc:edge-label-port-context-menu', onEdgeLabelPortContextMenu)
+    window.addEventListener('dcc:edge-label-context-menu', onEdgeLabelContextMenu)
+    return () => {
+      window.removeEventListener('dcc:port-context-menu', onPortContextMenu)
+      window.removeEventListener('dcc:edge-anchor-context-menu', onEdgeAnchorContextMenu)
+      window.removeEventListener('dcc:edge-endpoint-context-menu', onEdgeEndpointContextMenu)
+      window.removeEventListener('dcc:edge-label-port-context-menu', onEdgeLabelPortContextMenu)
+      window.removeEventListener('dcc:edge-label-context-menu', onEdgeLabelContextMenu)
+    }
   }, [isReadOnlyCanvas])
 
   // Follow system color-scheme changes when no explicit override is pinned in localStorage
@@ -623,7 +726,7 @@ function FlowCanvas() {
     const graphs = materializeCampaignGraphs(st)
     const payload = sanitizeCampaignForPlayers({
       campaignTitle: st.campaignTitle,
-      canvasTheme: st.canvasTheme,
+      canvasTheme: st.rootCanvasTheme,
       nodes: graphs.rootNodes,
       edges: graphs.rootEdges,
       connectionPresets: st.connectionPresets,
@@ -955,7 +1058,7 @@ function FlowCanvas() {
     return serializeCampaign({
       edition: st.campaignEdition,
       campaignTitle: st.campaignTitle,
-      canvasTheme: st.canvasTheme,
+      canvasTheme: st.rootCanvasTheme,
       nodes: graphs.rootNodes,
       edges: graphs.rootEdges,
       connectionPresets: st.connectionPresets,
@@ -983,6 +1086,17 @@ function FlowCanvas() {
     activeMapStack.length > 0 ? activeMapStack[activeMapStack.length - 1].subMapId : null
   const activeSubMap = activeMapId ? subMaps[activeMapId] || null : null
 
+  const isActiveSubMapMaskedByHiddenOwner = useMemo(() => {
+    if (activeMapStack.length === 0) return false
+    let parentList = materializedCampaignGraphs.rootNodes
+    for (const frame of activeMapStack) {
+      const owner = parentList.find((n) => n.id === frame.ownerNodeId)
+      if (!owner || owner.data?.isHidden) return true
+      parentList = materializedCampaignGraphs.subMaps[frame.subMapId]?.nodes || []
+    }
+    return false
+  }, [activeMapStack, materializedCampaignGraphs])
+
   const globalAccessibleNodes = useMemo(
     () =>
       Object.keys(materializedCampaignGraphs.subMaps).length > 0
@@ -995,7 +1109,7 @@ function FlowCanvas() {
     () => ({
       campaignEdition,
       campaignTitle,
-      canvasTheme,
+      canvasTheme: rootCanvasTheme,
       nodes: materializedCampaignGraphs.rootNodes,
       edges: materializedCampaignGraphs.rootEdges,
       connectionPresets,
@@ -1007,7 +1121,7 @@ function FlowCanvas() {
     [
       campaignEdition,
       campaignTitle,
-      canvasTheme,
+      rootCanvasTheme,
       materializedCampaignGraphs,
       connectionPresets,
       customEntityTypes,
@@ -1101,8 +1215,12 @@ function FlowCanvas() {
         setSaveStatus('Saving…')
       }
 
+      if (!window.api?.autoSaveCampaign) {
+        setSaveStatus('Unsaved')
+        return
+      }
       const data = buildSerializedPayload()
-      const res = await window.api?.autoSaveCampaign?.(data, useStore.getState().campaignTitle)
+      const res = await window.api.autoSaveCampaign(data, useStore.getState().campaignTitle)
       setIsSaving(false)
 
       if (res?.success) {
@@ -1184,6 +1302,35 @@ function FlowCanvas() {
       }
     },
     [buildSerializedPayload, autoSaveEnabled, activeFilePath, lastSavedAt]
+  )
+
+  const handleLoadShowcaseDemo = useCallback(
+    async (demoId: 'hobbit' | 'dune') => {
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current)
+        timeoutRef.current = null
+      }
+      const nextTitle = demoId === 'dune' ? DUNE_CAMPAIGN_TITLE : STARTER_CAMPAIGN_TITLE
+      await window.api?.clearActiveCampaign?.(nextTitle)
+      useStore.getState().loadStarterDemo(demoId)
+      lastSavedSliceRef.current = captureLiveSlice()
+      setActiveFilePath(null)
+      setIsDirty(false)
+      setLastSavedAt(null)
+      setSaveStatus(demoId === 'dune' ? 'Dune showcase loaded' : 'Starter loaded')
+      setPoliteSaveAnnouncement(
+        demoId === 'dune'
+          ? 'Loaded Dune: Imperium of Arrakis showcase campaign'
+          : 'Loaded The Hobbit starter campaign'
+      )
+      setShowLoadDemoConfirm(false)
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          setTimeout(() => fitView({ padding: 0.1, maxZoom: 1.0, duration: 350 }), 90)
+        })
+      )
+    },
+    [captureLiveSlice, fitView]
   )
 
   const handleSave = useCallback(() => performManualSave(false), [performManualSave])
@@ -1517,12 +1664,41 @@ function FlowCanvas() {
     if (!isPlayerScreenOpen || st.activeMapStack.length === 0) return
     const cur = st.subMaps[st.activeMapStack[st.activeMapStack.length - 1].subMapId]
     if (!cur?.playerVisible) return
+    const graphs = materializeCampaignGraphs(st)
+    let parentList = graphs.rootNodes
+    for (const frame of st.activeMapStack) {
+      const owner = parentList.find((n) => n.id === frame.ownerNodeId)
+      if (!owner || owner.data?.isHidden) {
+        setPoliteSaveAnnouncement(
+          'Reveal the hidden parent group or entity before showing this nested map on Player TV'
+        )
+        return
+      }
+      parentList = graphs.subMaps[frame.subMapId]?.nodes || []
+    }
     pushSanitizedStateToPlayerWindow()
     window.api?.pushPlayerWindowCommand?.({
       type: 'navigateMap',
       mapStack: st.activeMapStack
     })
   }, [isPlayerScreenOpen, pushSanitizedStateToPlayerWindow])
+
+  const handleRequestUngroup = useCallback((groupId: string) => {
+    const st = useStore.getState()
+    const graphs = materializeCampaignGraphs(st)
+    const curMapId =
+      st.activeMapStack.length > 0
+        ? st.activeMapStack[st.activeMapStack.length - 1].subMapId
+        : null
+    const ownedSummary = collectOwnedSubMapsSummary([groupId], graphs, curMapId, {
+      hideSecrets: st.campaignEdition === 'player'
+    })
+    if (ownedSummary.subMapCount > 0) {
+      setPendingUngroupId(groupId)
+    } else {
+      st.ungroupNodes(groupId)
+    }
+  }, [])
 
   // Global Keyboard Shortcuts
   useEffect(() => {
@@ -1586,7 +1762,7 @@ function FlowCanvas() {
           const selGroup = useStore
             .getState()
             .nodes.find((n) => n.selected && (n.type === 'groupRegion' || n.data?.isGroup))
-          if (selGroup) ungroupNodes(selGroup.id)
+          if (selGroup) handleRequestUngroup(selGroup.id)
         } else {
           createGroupFromSelection()
         }
@@ -1656,7 +1832,7 @@ function FlowCanvas() {
     pasteClipboard,
     duplicateSelection,
     createGroupFromSelection,
-    ungroupNodes,
+    handleRequestUngroup,
     reorderNodes,
     handleSave,
     handleSaveAs,
@@ -1990,6 +2166,11 @@ function FlowCanvas() {
     }
   }, [activeSnapshot, showSnapshotDiff, diffCompareTarget, hideSecrets, nodes, edges, previewSelection])
 
+  const labelSizeVersion = useSyncExternalStore(
+    subscribeEdgeLabelSizes,
+    getEdgeLabelSizeVersion
+  )
+
   const {
     finalEdges,
     renderedNodes,
@@ -2009,7 +2190,8 @@ function FlowCanvas() {
         degrees,
         degreeMode,
         searchQuery,
-        lazyEdgeProxies: !isConnectingWire
+        lazyEdgeProxies: !isConnectingWire,
+        getLabelSize: getMeasuredEdgeLabelSize
       }),
     [
       baseNodes,
@@ -2021,7 +2203,8 @@ function FlowCanvas() {
       degrees,
       degreeMode,
       searchQuery,
-      isConnectingWire
+      isConnectingWire,
+      labelSizeVersion
     ]
   )
 
@@ -2088,7 +2271,7 @@ function FlowCanvas() {
           label: `Ungroup "${selectedNodes[0].data.label}" (Keep Entities)`,
           shortcut: 'Ctrl+Shift+G',
           category: 'Group',
-          onRun: () => ungroupNodes(selectedNodes[0].id)
+          onRun: () => handleRequestUngroup(selectedNodes[0].id)
         })
       }
       if (
@@ -2295,6 +2478,12 @@ function FlowCanvas() {
       }
     })
     actions.push({
+      id: 'load-showcase-dune',
+      label: 'Load Showcase Map: Dune — Imperium of Arrakis (7 Sub-Maps)',
+      category: 'File',
+      onRun: () => setShowLoadDemoConfirm(true)
+    })
+    actions.push({
       id: 'check-updates',
       label:
         updateState.phase === 'downloaded' && updateState.availableVersion
@@ -2317,7 +2506,7 @@ function FlowCanvas() {
     isPlayerEdition,
     selectedNodes,
     createGroupFromSelection,
-    ungroupNodes,
+    handleRequestUngroup,
     reorderNodes,
     resetEntitySize,
     matchSelectedEntitySizes,
@@ -2609,6 +2798,7 @@ function FlowCanvas() {
               {!isPlayerEdition && !isPlayerView && (
                 <button
                   type="button"
+                  data-testid="dcc-file-load-showcase"
                   onClick={() => {
                     closeFileMenu()
                     setShowLoadDemoConfirm(true)
@@ -2617,7 +2807,7 @@ function FlowCanvas() {
                 >
                   <span className="flex items-center gap-2">
                     <Sparkles size={13} className="text-amber-400" aria-hidden="true" />
-                    Load Hobbit Starter Map…
+                    Load Showcase Map…
                   </span>
                 </button>
               )}
@@ -3147,6 +3337,7 @@ function FlowCanvas() {
         activeSubMap={activeSubMap}
         canEdit={!isReadOnlyCanvas && !isPlayerEdition}
         isPlayerScreenOpen={isPlayerScreenOpen}
+        isMaskedByHiddenOwner={isActiveSubMapMaskedByHiddenOwner}
         onNavigateDepth={navigateMapStackTo}
         onToggleVisibility={() => {
           if (!activeSubMap) return
@@ -3301,6 +3492,22 @@ function FlowCanvas() {
               flowY: flowPos.y,
               edgeId: edge.id
             })
+          }}
+          onEdgeDoubleClick={(e, edge) => {
+            if (isReadOnlyCanvas) return
+            const state = useStore.getState()
+            if (state.activeSnapshotId !== null) return
+            if (state.campaignEdition === 'player' && !edge.data?.isPlayerCreated) return
+            e.preventDefault()
+            e.stopPropagation()
+            const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY })
+            const effectiveSnap = e.altKey ? !state.dragSnapEnabled : state.dragSnapEnabled
+            const x = snapCoordinateToStep(flowPos.x, effectiveSnap, state.dragSnapSize)
+            const y = snapCoordinateToStep(flowPos.y, effectiveSnap, state.dragSnapSize)
+            state.addWaypoint(edge.id, x, y)
+            if (!edge.selected) {
+              state.onEdgesChange([{ id: edge.id, type: 'select', selected: true }])
+            }
           }}
           onPaneContextMenu={(e) => {
             if (isReadOnlyCanvas) return
@@ -3638,6 +3845,8 @@ function FlowCanvas() {
           onRequestDeleteNode={(id) => setPendingDeleteNodeId(id)}
           onRequestDeleteEdge={(id) => setPendingDeleteEdgeId(id)}
           onRequestDeleteGroupWithContents={(gId) => setPendingDeleteGroupId(gId)}
+          onRequestUngroup={handleRequestUngroup}
+          onRequestPackGroupToSubMap={(gId) => setPendingPackGroupId(gId)}
           onRequestBatchDeleteNodes={(ids) => setPendingDeleteSelectionIds(ids)}
           onSelectNode={navigateToNode}
           onSpotlightNode={!isPlayerEdition ? handleSpotlightNode : undefined}
@@ -3679,6 +3888,8 @@ function FlowCanvas() {
             onSpotlightEdge={!isPlayerEdition ? handleSpotlightEdge : undefined}
             onFilterByTag={(tag) => applyPinnedFilter(`#${tag}`)}
             onRequestDeleteGroupWithContents={(gId) => setPendingDeleteGroupId(gId)}
+            onRequestUngroup={handleRequestUngroup}
+            onRequestPackGroupToSubMap={(gId) => setPendingPackGroupId(gId)}
             onRequestImportSubMap={(ownerId) => void handleRequestImportSubMap(ownerId)}
             onRequestExportSubMap={(ownerId) => void handleRequestExportSubMap(ownerId, false)}
             onJumpCanonicalNode={handleJumpCanonicalNode}
@@ -3977,7 +4188,7 @@ function FlowCanvas() {
           {!isPlayerView && !isPlayerEdition && (
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
               <span className="text-slate-500 dark:text-slate-400">
-                Explore The Hobbit: Eve of Five Armies starter map or launch the guided tour:
+                Explore built-in canonized showcase maps (Dune &amp; The Hobbit) or launch the guided tour:
               </span>
               <div className="flex items-center gap-1.5">
                 <button
@@ -3998,7 +4209,7 @@ function FlowCanvas() {
                   }}
                   className="px-2.5 py-1 rounded bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700 font-semibold flex items-center gap-1 cursor-pointer"
                 >
-                  Load Starter Demo
+                  Load Showcase Map
                 </button>
               </div>
             </div>
@@ -4143,21 +4354,36 @@ function FlowCanvas() {
               { onlyPlayerCreated: isPlayerEdition, hideSecrets: isPlayerEdition }
             )
           : { otherInstanceCount: 0, otherMapLabels: [], includesOvermap: false }
+        const ownedSubSummary = pendingDeleteNodeId
+          ? collectOwnedSubMapsSummary(
+              [pendingDeleteNodeId],
+              materializedCampaignGraphs,
+              activeMapId,
+              { hideSecrets: isPlayerEdition }
+            )
+          : { subMapCount: 0, totalEntityCount: 0, titles: [] }
         const hasOtherMapLinks = linkedSummary.otherInstanceCount > 0
         const nodeLabel = targetNode?.data?.label || 'this entity'
+        const subMapNote =
+          ownedSubSummary.subMapCount > 0
+            ? ` This will also delete its attached nested ${
+                ownedSubSummary.subMapCount === 1 ? 'map' : 'maps'
+              } (${ownedSubSummary.totalEntityCount} nested ${
+                ownedSubSummary.totalEntityCount === 1 ? 'item' : 'items'
+              }).`
+            : ''
+        const baseMessage = hasOtherMapLinks
+          ? formatCrossMapDeleteMessage({
+              subjectLabel: `"${nodeLabel}"`,
+              summary: linkedSummary,
+              isInsideSubMap: activeMapStack.length > 0
+            })
+          : `Are you sure you want to delete "${nodeLabel}" and its attached connections?`
         return (
           <ConfirmModal
             open={pendingDeleteNodeId !== null}
             title={isPlayerEdition ? 'Delete Theory Pin?' : 'Delete Entity?'}
-            message={
-              hasOtherMapLinks
-                ? formatCrossMapDeleteMessage({
-                    subjectLabel: `"${nodeLabel}"`,
-                    summary: linkedSummary,
-                    isInsideSubMap: activeMapStack.length > 0
-                  })
-                : `Are you sure you want to delete "${nodeLabel}" and its attached connections?`
-            }
+            message={`${baseMessage}${subMapNote}`}
             confirmLabel={
               hasOtherMapLinks
                 ? 'Delete From All Maps'
@@ -4219,21 +4445,37 @@ function FlowCanvas() {
                 }
               )
             : { otherInstanceCount: 0, otherMapLabels: [], includesOvermap: false }
+        const ownedSubSummary =
+          pendingDeleteGroupId && groupMemberIds.length > 0
+            ? collectOwnedSubMapsSummary(
+                groupMemberIds,
+                materializedCampaignGraphs,
+                activeMapId,
+                { hideSecrets: isPlayerEdition }
+              )
+            : { subMapCount: 0, totalEntityCount: 0, titles: [] }
         const hasOtherMapLinks = linkedSummary.otherInstanceCount > 0
+        const subMapNote =
+          ownedSubSummary.subMapCount > 0
+            ? ` This will also delete ${ownedSubSummary.subMapCount} attached nested ${
+                ownedSubSummary.subMapCount === 1 ? 'map' : 'maps'
+              } (${ownedSubSummary.totalEntityCount} nested ${
+                ownedSubSummary.totalEntityCount === 1 ? 'item' : 'items'
+              }).`
+            : ''
+        const baseMessage = hasOtherMapLinks
+          ? formatCrossMapDeleteMessage({
+              subjectLabel: `Group "${groupNode?.data?.label || 'Group'}" and its contents`,
+              isPlural: true,
+              summary: linkedSummary,
+              isInsideSubMap: activeMapStack.length > 0
+            })
+          : "This will delete both the group region frame and every entity inside it (plus their connections). Use 'Ungroup (Keep Entities)' instead if you only want to remove the frame."
         return (
           <ConfirmModal
             open={pendingDeleteGroupId !== null}
             title="Delete Group & Contents?"
-            message={
-              hasOtherMapLinks
-                ? formatCrossMapDeleteMessage({
-                    subjectLabel: `Group "${groupNode?.data?.label || 'Group'}" and its contents`,
-                    isPlural: true,
-                    summary: linkedSummary,
-                    isInsideSubMap: activeMapStack.length > 0
-                  })
-                : "This will delete both the group region frame and every entity inside it (plus their connections). Use 'Ungroup (Keep Entities)' instead if you only want to remove the frame."
-            }
+            message={`${baseMessage}${subMapNote}`}
             confirmLabel={hasOtherMapLinks ? 'Delete From All Maps' : 'Delete Group & Contents'}
             secondaryAction={
               hasOtherMapLinks
@@ -4273,22 +4515,38 @@ function FlowCanvas() {
                 { onlyPlayerCreated: isPlayerEdition, hideSecrets: isPlayerEdition }
               )
             : { otherInstanceCount: 0, otherMapLabels: [], includesOvermap: false }
+        const ownedSubSummary =
+          pendingDeleteSelectionIds && pendingDeleteSelectionIds.length > 0
+            ? collectOwnedSubMapsSummary(
+                pendingDeleteSelectionIds,
+                materializedCampaignGraphs,
+                activeMapId,
+                { hideSecrets: isPlayerEdition }
+              )
+            : { subMapCount: 0, totalEntityCount: 0, titles: [] }
         const hasOtherMapLinks = linkedSummary.otherInstanceCount > 0
         const count = pendingDeleteSelectionIds?.length || 0
+        const subMapNote =
+          ownedSubSummary.subMapCount > 0
+            ? ` This will also delete ${ownedSubSummary.subMapCount} attached nested ${
+                ownedSubSummary.subMapCount === 1 ? 'map' : 'maps'
+              } (${ownedSubSummary.totalEntityCount} nested ${
+                ownedSubSummary.totalEntityCount === 1 ? 'item' : 'items'
+              }).`
+            : ''
+        const baseMessage = hasOtherMapLinks
+          ? formatCrossMapDeleteMessage({
+              subjectLabel: `Some of these ${count} selected items`,
+              isPlural: true,
+              summary: linkedSummary,
+              isInsideSubMap: activeMapStack.length > 0
+            })
+          : `Are you sure you want to delete all ${count} selected items and their connections?`
         return (
           <ConfirmModal
             open={pendingDeleteSelectionIds !== null}
             title="Delete Selected Items?"
-            message={
-              hasOtherMapLinks
-                ? formatCrossMapDeleteMessage({
-                    subjectLabel: `Some of these ${count} selected items`,
-                    isPlural: true,
-                    summary: linkedSummary,
-                    isInsideSubMap: activeMapStack.length > 0
-                  })
-                : `Are you sure you want to delete all ${count} selected items and their connections?`
-            }
+            message={`${baseMessage}${subMapNote}`}
             confirmLabel={hasOtherMapLinks ? 'Delete From All Maps' : 'Delete Selected'}
             secondaryAction={
               hasOtherMapLinks
@@ -4318,30 +4576,163 @@ function FlowCanvas() {
         )
       })()}
 
-      <ConfirmModal
+      {(() => {
+        const targetGroup = pendingUngroupId
+          ? nodes.find((n) => n.id === pendingUngroupId)
+          : undefined
+        const ownedSummary = pendingUngroupId
+          ? collectOwnedSubMapsSummary(
+              [pendingUngroupId],
+              materializedCampaignGraphs,
+              activeMapId,
+              { hideSecrets: isPlayerEdition }
+            )
+          : { subMapCount: 0, totalEntityCount: 0, titles: [] }
+        const groupLabel = targetGroup?.data?.label || 'Group'
+        const mapTitle = ownedSummary.titles[0] || `${groupLabel}'s Map`
+        return (
+          <ConfirmModal
+            open={pendingUngroupId !== null}
+            title="Ungroup & Remove Nested Map?"
+            message={`Ungrouping "${groupLabel}" will keep its member entities on this map, but will remove its attached nested map "${mapTitle}" (${ownedSummary.totalEntityCount} nested ${
+              ownedSummary.totalEntityCount === 1 ? 'item' : 'items'
+            }). (You can press Ctrl+Z to undo.)`}
+            confirmLabel="Ungroup & Remove Map"
+            onConfirm={() => {
+              if (pendingUngroupId) {
+                ungroupNodes(pendingUngroupId)
+              }
+              setPendingUngroupId(null)
+            }}
+            onCancel={() => setPendingUngroupId(null)}
+          />
+        )
+      })()}
+
+      {(() => {
+        const packGroup = pendingPackGroupId
+          ? nodes.find((n) => n.id === pendingPackGroupId)
+          : undefined
+        const groupLabel = packGroup?.data?.label || 'Group'
+        const packStats = packGroup
+          ? inspectGroupPackPreview({
+              groupNode: packGroup,
+              activeNodes: nodes,
+              activeEdges: edges,
+              hideSecrets: isPlayerEdition
+            })
+          : {
+              memberCount: 0,
+              internalEdgeCount: 0,
+              externalEdgeCount: 0,
+              externallyConnectedMemberCount: 0
+            }
+        return (
+          <PackGroupSubMapModal
+            open={pendingPackGroupId !== null && Boolean(packGroup)}
+            groupLabel={groupLabel}
+            stats={packStats}
+            onCancel={() => setPendingPackGroupId(null)}
+            onConfirm={({ mode, externalEdgesBehavior, title, playerVisible }) => {
+              if (pendingPackGroupId) {
+                const res = createGroupSubMapFromMembers(pendingPackGroupId, {
+                  mode,
+                  externalEdgesBehavior,
+                  title,
+                  playerVisible,
+                  autoEnter: true
+                })
+                if (res) {
+                  setPoliteSaveAnnouncement(
+                    mode === 'pack-move'
+                      ? `Moved members into ${title}${
+                          res.rewiredEdgeCount > 0
+                            ? ` (${res.rewiredEdgeCount} external connections re-attached onto group)`
+                            : ''
+                        }${
+                          res.keptLinkedCount > 0
+                            ? ` (${res.keptLinkedCount} externally connected members kept linked on Overmap)`
+                            : ''
+                        }`
+                      : `Created ${mode === 'seed-linked' ? 'linked' : 'independent'} nested map "${title}" with ${res.memberCount} members`
+                  )
+                }
+              }
+              setPendingPackGroupId(null)
+            }}
+          />
+        )
+      })()}
+
+      <NativeModal
         open={showLoadDemoConfirm}
-        title="Load The Hobbit Starter Demo?"
-        message="This will replace the current unsaved workspace with the 36-node The Hobbit: Eve of Five Armies starter campaign (including custom Army / Host categories, saved camera views, aliases, #tags, embedded art, and 4 session timeline checkpoints)."
-        confirmLabel="Load Demo"
-        destructive={false}
-        onConfirm={async () => {
-          if (timeoutRef.current) {
-            clearTimeout(timeoutRef.current)
-            timeoutRef.current = null
-          }
-          await window.api.clearActiveCampaign?.(STARTER_CAMPAIGN_TITLE)
-          useStore.getState().loadStarterDemo()
-          lastSavedSliceRef.current = captureLiveSlice()
-          setActiveFilePath(null)
-          setIsDirty(false)
-          setLastSavedAt(null)
-          setSaveStatus('Starter loaded')
-          setPoliteSaveAnnouncement('Loaded The Hobbit starter campaign')
-          setShowLoadDemoConfirm(false)
-          requestAnimationFrame(() => fitView({ padding: 0.16, duration: 350 }))
-        }}
-        onCancel={() => setShowLoadDemoConfirm(false)}
-      />
+        onClose={() => setShowLoadDemoConfirm(false)}
+        title="Load Showcase Campaign Map"
+        maxWidthClass="max-w-lg"
+      >
+        <div className="flex flex-col gap-3 text-xs">
+          <p className="text-slate-600 dark:text-slate-300">
+            Choose a canonized showcase campaign to replace the current unsaved workspace and explore the full Dice Chaos Connections toolset:
+          </p>
+
+          {/* Dune: Imperium of Arrakis Flagship Showcase Card */}
+          <button
+            type="button"
+            data-testid="dcc-showcase-load-dune"
+            onClick={() => void handleLoadShowcaseDemo('dune')}
+            className="text-left p-3.5 rounded-xl border border-amber-500/45 bg-amber-500/10 hover:bg-amber-500/18 dark:bg-amber-500/12 dark:hover:bg-amber-500/20 transition-colors cursor-pointer flex flex-col gap-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-[13px] text-slate-900 dark:text-amber-100 flex items-center gap-1.5">
+                <Sparkles size={14} className="text-amber-500" aria-hidden="true" />
+                Dune: Imperium of Arrakis (Book 1)
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-900 dark:text-amber-200 text-[10px] font-bold uppercase tracking-wider">
+                Full Showcase
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+              5-territory constellation around Arrakeen featuring connectable Group Regions, labeled custom perimeter ports, edge-to-edge conspiracy links, all 4 themes across 6 character sub-maps + 1 Level-2 inception sub-map, bespoke SVG heraldry, and 4 Book I–III Timeline snapshots.
+            </p>
+            <div className="flex flex-wrap gap-1.5 pt-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15">5 Territories</span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15">7 Nested Sub-Maps</span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15">4 Themes</span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15">4 Book Snapshots</span>
+            </div>
+          </button>
+
+          {/* The Hobbit: Eve of Five Armies Flagship Showcase Card */}
+          <button
+            type="button"
+            data-testid="dcc-showcase-load-hobbit"
+            onClick={() => void handleLoadShowcaseDemo('hobbit')}
+            className="text-left p-3.5 rounded-xl border border-emerald-500/40 bg-emerald-500/5 hover:bg-emerald-500/10 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/15 transition-colors cursor-pointer flex flex-col gap-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-[13px] text-slate-900 dark:text-slate-100">
+                The Hobbit: Eve of Five Armies
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold uppercase tracking-wider">
+                Classic Showcase
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+              43-node campaign showcase: 36 characters &amp; realms + all 7 territorial group frame shapes with full-bleed backdrops, 8 nested maps (7 Character POVs + 1 Group Nested Map) across all 4 canvas themes, labeled perimeter &amp; edge-label ports, and 4 timeline checkpoints.
+            </p>
+          </button>
+
+          <div className="flex justify-end pt-1">
+            <button
+              type="button"
+              onClick={() => setShowLoadDemoConfirm(false)}
+              className="px-3 py-1.5 rounded-md text-xs font-semibold bg-slate-200/80 dark:bg-slate-700/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </NativeModal>
 
       <UpdateModal
         open={showUpdateModal}

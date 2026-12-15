@@ -108,7 +108,7 @@ export default function FeatureTourCard({
       title: '1. DM Secrets & Viewing: DM / Player',
       Icon: ShieldAlert,
       description: isHobbitStarter
-        ? 'Keep one master conspiracy map while hiding plot twists from your table. Toggle Viewing: Player to watch Bolg, the Goblin & Warg hosts, the Necromancer, and Bilbo’s Ring & Arkenstone secrets vanish—dropping Army / Host from 5 to 3 in the Legend.'
+        ? 'Keep one master conspiracy map while hiding plot twists from your table. Toggle Viewing: Player to watch Bolg, the Goblin & Warg hosts, Dol Guldur, Mount Gundabad, and Bilbo’s Ring & Arkenstone secrets vanish—dropping Army / Host from 5 to 3.'
         : 'Keep one master conspiracy map while hiding plot twists from your table. Toggle Viewing: Player at any time to preview the exact spoiler-scrubbed graph your players see.',
       actionLabel: isPlayerView ? 'Switch to Viewing: DM' : 'Switch to Viewing: Player',
       isActiveState: isPlayerView,
@@ -119,7 +119,7 @@ export default function FeatureTourCard({
       title: '2. Session Checkpoints & Visual Diffs',
       Icon: History,
       description: isHobbitStarter
-        ? 'Record campaign history in the bottom-left Campaign Timeline. Compare Session 3 (Doorstep of Erebor) against today’s Eve of Five Armies map to highlight +9 new arrivals and ~Changed rings where Smaug fell and Lake-town burned.'
+        ? 'Record campaign history in the bottom-left Campaign Timeline. Compare Session 3 (Doorstep of Erebor) against today’s Eve of Five Armies map to highlight +10 new arrivals and ~Changed rings where Smaug fell and Lake-town burned.'
         : 'Capture end-of-session snapshots in the bottom-left Campaign Timeline, then toggle Diff vs. Live to highlight newly discovered entities (+ New) and status changes (~ Changed).',
       actionLabel: isSnapshotDiffActive
         ? 'Return to Live Campaign'
@@ -134,7 +134,7 @@ export default function FeatureTourCard({
       title: '3. Portraits, Stats & [[Wiki-Links]]',
       Icon: BookOpen,
       description: isHobbitStarter
-        ? 'Cards support Banner or Token portraits (like Erebor, Smaug, and Bilbo), D&D stats, Public Lore, Party Conspiracy Notes, and DM Secrets. Click any [[Entity Name]] link inside a note to pan straight to that card.'
+        ? 'Cards support portraits, D&D stats, labeled perimeter & label ports, and double-clickable Character POV Sub-Maps (try Bilbo, Gandalf, Thorin, Smaug, Bard, or Thranduil!). Click any [[Entity Name]] wiki-link to jump straight to that card.'
         : 'Every entity supports Banner or Token portraits, D&D stat pills, Public Lore, Party Notes, and DM Secrets. Type [[ in any note to autocomplete clickable entity cross-links.',
       actionLabel: isHobbitStarter ? 'Inspect Bilbo Baggins Sheet' : 'Inspect Entity Sheet',
       isActiveState: false,

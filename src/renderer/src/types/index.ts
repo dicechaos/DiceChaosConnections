@@ -18,6 +18,8 @@ export interface PerimeterAnchor {
 
 export type BuiltinPortId = 't' | 'r' | 'b' | 'l' | 'tl' | 'tr' | 'bl' | 'br'
 
+export type LabelBuiltinPortId = 'target' | 'source'
+
 export type CustomPortShape = 'diamond' | 'circle' | 'ring' | 'square' | 'pill' | 'none'
 
 export type CustomPortSize = 'sm' | 'md' | 'lg'
@@ -80,11 +82,22 @@ export type GroupTintKey = 'gold' | 'emerald' | 'blue' | 'rose' | 'purple' | 'am
 
 export type GroupBorderStyle = 'dashed' | 'solid' | 'double'
 
-export type GroupShape = 'rounded' | 'sharp' | 'beveled' | 'arch'
+export type GroupShape =
+  | 'rounded'
+  | 'sharp'
+  | 'beveled'
+  | 'arch'
+  | 'circle'
+  | 'hexagon'
+  | 'octagon'
 
 export type GroupHeaderAlign = 'left' | 'center'
 
 export type GroupPortraitMode = 'badge' | 'banner' | 'hidden'
+
+export type GroupBannerFit = 'cover' | 'contain'
+
+export type GroupBannerPosition = 'top' | 'center' | 'bottom'
 
 export interface CustomEntityType {
   label: string
@@ -185,6 +198,11 @@ export type EntityNodeData = {
   groupShape?: GroupShape
   groupHeaderAlign?: GroupHeaderAlign
   groupPortraitMode?: GroupPortraitMode
+  groupBannerCoverage?: number
+  groupBannerFit?: GroupBannerFit
+  groupBannerPosition?: GroupBannerPosition
+  /** Horizontal alignment / focal shift for group crest or banner (0 = Left, 50 = Center, 100 = Right) */
+  groupBannerPositionX?: number
   // Stacked / Nested ("Inception") Sub-Map & Shared Identity properties
   /** Attached nested sub-map document ID stored in campaign `subMaps` registry */
   subMapId?: string
@@ -220,6 +238,8 @@ export type DndEdgeData = {
   labelPos?: { x: number; y: number }
   sourceAnchor?: PerimeterAnchor | null
   targetAnchor?: PerimeterAnchor | null
+  /** Optional perimeter connection points anchored around this edge's label pill */
+  labelPorts?: CustomPerimeterPort[]
   // Transient runtime flags (never saved to disk)
   isSearchFaded?: boolean
   isDegreeFaded?: boolean
@@ -246,6 +266,8 @@ export interface MapStackFrame {
   subMapId: string
   ownerNodeId: string
   ownerLabel: string
+  ownerIsGroup?: boolean
+  ownerGroupIcon?: string
 }
 
 export interface GlobalNodeRef {

@@ -9,12 +9,28 @@ import {
 } from '../types'
 import {
   ARKENSTONE_TOKEN_ART,
+  BARD_BLACK_ARROW_TOKEN,
+  BEORN_TOKEN_ART,
   BILBO_TOKEN_ART,
+  BOLG_TOKEN_ART,
+  DAIN_TOKEN_ART,
+  ELROND_TOKEN_ART,
   EREBOR_BANNER_ART,
+  EREBOR_GATE_CARD_ART,
   GANDALF_TOKEN_ART,
+  GOLLUM_TOKEN_ART,
+  GUNDABAD_WAR_BANNER,
+  LONG_LAKE_DALE_BANNER,
+  MIRKWOOD_LANTERNS_BANNER,
+  MISTY_MOUNTAINS_BANNER,
+  ONE_RING_TOKEN_ART,
+  SHIRE_ROUND_DOOR_CREST,
   SMAUG_BANNER_ART,
-  THORIN_TOKEN_ART
+  THORIN_TOKEN_ART,
+  THRANDUIL_TOKEN_ART,
+  WHITE_COUNCIL_SIGIL_ART
 } from './hobbitArt'
+export { STARTER_SUB_MAPS } from './hobbitSubMaps'
 
 export const STARTER_CAMPAIGN_TITLE = 'The Hobbit: Eve of Five Armies'
 
@@ -39,34 +55,42 @@ export const STARTER_CAMERA_BOOKMARKS: CameraBookmark[] = [
   {
     id: 'bm-shire-rivendell',
     label: 'The Shire & Rivendell',
-    centerX: 440,
-    centerY: 495,
-    zoom: 0.88,
+    centerX: 385,
+    centerY: 370,
+    zoom: 0.94,
     playerVisible: true
   },
   {
     id: 'bm-misty-beorn',
     label: 'Misty Mts & Beorn',
-    centerX: 1365,
-    centerY: 540,
-    zoom: 0.76,
+    centerX: 1380,
+    centerY: 455,
+    zoom: 0.82,
     playerVisible: true
   },
   {
     id: 'bm-mirkwood-laketown',
     label: 'Mirkwood & Lake-town',
-    centerX: 2070,
-    centerY: 690,
-    zoom: 0.68,
+    centerX: 2050,
+    centerY: 560,
+    zoom: 0.72,
     playerVisible: true
   },
   {
     id: 'bm-siege-erebor',
     label: 'Siege of Erebor',
-    centerX: 3335,
-    centerY: 660,
-    zoom: 0.64,
+    centerX: 3120,
+    centerY: 600,
+    zoom: 0.7,
     playerVisible: true
+  },
+  {
+    id: 'bm-northern-shadow',
+    label: 'Northern Shadow Muster',
+    centerX: 3340,
+    centerY: -120,
+    zoom: 0.88,
+    playerVisible: false
   }
 ]
 
@@ -106,16 +130,251 @@ export const STARTER_CONNECTION_PRESETS: ConnectionPreset[] = [
 
 export const STARTER_NODES: DndNode[] = [
   // ============================================================================
-  // COLUMN 1 (x = 80) — THE SHIRE (FAR WEST — LEAVES BOTTOM-LEFT LEGEND COVE OPEN)
+  // TERRITORIAL GROUP REGIONS (ALL 7 SHAPES + FULL-BLEED ART + GROUP SUB-MAP)
+  // ============================================================================
+  {
+    id: 'grp-hobbit-west',
+    type: 'groupRegion',
+    position: { x: -25, y: 75 },
+    data: {
+      label: 'The West: Shire & Rivendell',
+      entityType: 'Group',
+      isGroup: true,
+      groupWidth: 815,
+      groupHeight: 590,
+      hasBackground: true,
+      groupColor: 'emerald',
+      groupOpacity: 0.14,
+      groupBorderStyle: 'double',
+      groupShape: 'circle',
+      groupHeaderAlign: 'center',
+      groupIcon: 'Compass',
+      groupSubtitle: 'Hobbiton · Trollshaws · Last Homely House',
+      portrait: SHIRE_ROUND_DOOR_CREST,
+      groupPortraitMode: 'banner',
+      groupBannerCoverage: 100,
+      groupBannerFit: 'cover',
+      groupBannerPosition: 'center',
+      publicNotes:
+        'Safe western lands stretching from [[Bag End (The Shire)]] across the Trollshaws to [[Elrond]]\'s hidden refuge in [[Rivendell (Last Homely House)]].',
+      dmNotes:
+        'Demonstrates the **Circle / Oval** group frame with a full-bleed `100%` Bag End round-door backdrop while keeping the bottom-left Legend alcove unobstructed.'
+    }
+  },
+  {
+    id: 'grp-hobbit-misty',
+    type: 'groupRegion',
+    position: { x: 905, y: -60 },
+    data: {
+      label: 'Misty Mountains',
+      entityType: 'Group',
+      isGroup: true,
+      groupWidth: 520,
+      groupHeight: 1010,
+      hasBackground: true,
+      groupColor: 'slate',
+      groupOpacity: 0.16,
+      groupBorderStyle: 'solid',
+      groupShape: 'hexagon',
+      groupHeaderAlign: 'center',
+      groupIcon: 'Mountain',
+      groupSubtitle: 'High Pass · Eagle Eyries · Deep Tunnels',
+      portrait: MISTY_MOUNTAINS_BANNER,
+      groupPortraitMode: 'banner',
+      groupBannerCoverage: 100,
+      groupBannerFit: 'cover',
+      groupBannerPosition: 'top',
+      publicNotes:
+        'Storm-swept crags of [[The Great Goblin]] and [[Goblin-town (Misty Mountains)]], bordered above by the high eyries of [[The Great Eagles]] and below by [[Gollum]]\'s subterranean lake.',
+      dmNotes:
+        'Demonstrates the **Hexagon** group frame with full-bleed mountain crags artwork fading smoothly into alpine mist (`100%` coverage).'
+    }
+  },
+  {
+    id: 'grp-hobbit-mirkwood',
+    type: 'groupRegion',
+    position: { x: 1455, y: 20 },
+    data: {
+      label: 'Mirkwood',
+      entityType: 'Group',
+      isGroup: true,
+      groupWidth: 440,
+      groupHeight: 875,
+      hasBackground: true,
+      groupColor: 'emerald',
+      groupOpacity: 0.14,
+      groupBorderStyle: 'solid',
+      groupShape: 'octagon',
+      groupHeaderAlign: 'center',
+      groupIcon: 'TreePine',
+      groupSubtitle: 'Carrock · Elf-path · Forest River',
+      portrait: MIRKWOOD_LANTERNS_BANNER,
+      groupPortraitMode: 'banner',
+      groupBannerCoverage: 100,
+      groupBannerFit: 'cover',
+      groupBannerPosition: 'center',
+      publicNotes:
+        'From [[Beorn]]\'s oak hall east of the Anduin through the spider-haunted canopy of [[Mirkwood & Elvenking\'s Halls]], where [[Gandalf the Grey]] mysteriously parted ways.',
+      dmNotes:
+        'Demonstrates the **Octagon** group frame paired with full-bleed golden woodland lantern artwork (`100%` coverage).'
+    }
+  },
+  {
+    id: 'grp-hobbit-dolguldur',
+    type: 'groupRegion',
+    position: { x: 1455, y: 940 },
+    data: {
+      label: 'Dol Guldur',
+      entityType: 'Group',
+      isGroup: true,
+      isHidden: true,
+      groupWidth: 440,
+      groupHeight: 225,
+      hasBackground: true,
+      groupColor: 'purple',
+      groupOpacity: 0.18,
+      groupBorderStyle: 'dashed',
+      groupShape: 'arch',
+      groupHeaderAlign: 'left',
+      groupIcon: 'Eye',
+      groupSubtitle: 'Hill of Sorcery · Expelled by the Council',
+      portrait: WHITE_COUNCIL_SIGIL_ART,
+      groupPortraitMode: 'banner',
+      groupBannerCoverage: 100,
+      groupBannerFit: 'cover',
+      groupBannerPosition: 'center',
+      publicNotes: 'Hidden fortress in southern Mirkwood.',
+      dmNotes:
+        'DM SECRET GROUP: Houses [[The Necromancer (Dol Guldur)]]. Uses the **Sanctuary Arch** frame with a full-bleed arcane tower backdrop and vanishes cleanly in **Viewing: Player**.'
+    }
+  },
+  {
+    id: 'grp-hobbit-dalecamp',
+    type: 'groupRegion',
+    position: { x: 1920, y: 465 },
+    data: {
+      label: 'Long Lake & Dale',
+      entityType: 'Group',
+      isGroup: true,
+      subMapId: 'submap-hobbit-dalecamp',
+      groupWidth: 375,
+      groupHeight: 700,
+      hasBackground: true,
+      groupColor: 'blue',
+      groupOpacity: 0.15,
+      groupBorderStyle: 'solid',
+      groupShape: 'rounded',
+      groupHeaderAlign: 'left',
+      groupIcon: 'Anchor',
+      groupSubtitle: 'Esgaroth Survivors · Long Lake',
+      portrait: LONG_LAKE_DALE_BANNER,
+      groupPortraitMode: 'banner',
+      groupBannerCoverage: 100,
+      groupBannerFit: 'cover',
+      groupBannerPosition: 'center',
+      publicNotes:
+        'Lakeside relief camp where winter-starved survivors of [[Ruins of Lake-town (Esgaroth)]] rally behind [[Men of Lake-town]] and [[Bard the Bowman]] despite the [[Master of Lake-town]]\'s hoarding.',
+      dmNotes:
+        'Demonstrates the **Rounded Box** frame, **Astral Sapphire** palette, full-bleed `100%` lake harbor artwork, and a **Player-Visible Group Nested Map**.'
+    }
+  },
+  {
+    id: 'grp-hobbit-gundabad',
+    type: 'groupRegion',
+    position: { x: 2775, y: -275 },
+    data: {
+      label: 'Northern Threat: Mount Gundabad',
+      entityType: 'Group',
+      isGroup: true,
+      isHidden: true,
+      groupWidth: 1190,
+      groupHeight: 255,
+      hasBackground: true,
+      groupColor: 'rose',
+      groupCustomColor: '#991b1b',
+      groupOpacity: 0.18,
+      groupBorderStyle: 'double',
+      groupShape: 'sharp',
+      groupHeaderAlign: 'center',
+      groupIcon: 'Skull',
+      groupSubtitle: 'Forced March Beneath the Bat-Cloud · Armies #4 & #5',
+      portrait: GUNDABAD_WAR_BANNER,
+      groupPortraitMode: 'banner',
+      groupBannerCoverage: 100,
+      groupBannerFit: 'cover',
+      groupBannerPosition: 'center',
+      customPorts: [
+        {
+          id: 'p-gund-march',
+          side: 'bottom',
+          offset: 0.285,
+          label: 'Bat-Cloud Advance',
+          shape: 'diamond',
+          color: '#dc2626',
+          showLabel: true,
+          visibility: 'dm'
+        }
+      ],
+      publicNotes: 'Dark muster in the northern grey wastes.',
+      dmNotes:
+        'DM SECRET GROUP: Masks Armies #4 and #5 under [[Bolg of the North]]. Uses the **Sharp Box** frame + full-bleed war banner (`100%` coverage) + custom perimeter port (`Bat-Cloud Advance`).'
+    }
+  },
+  {
+    id: 'grp-hobbit-erebor',
+    type: 'groupRegion',
+    position: { x: 2775, y: 75 },
+    data: {
+      label: 'Erebor & The Battleground',
+      entityType: 'Group',
+      isGroup: true,
+      groupWidth: 1190,
+      groupHeight: 1090,
+      hasBackground: true,
+      groupColor: 'gold',
+      groupOpacity: 0.14,
+      groupBorderStyle: 'double',
+      groupShape: 'beveled',
+      groupHeaderAlign: 'left',
+      groupIcon: 'Castle',
+      groupSubtitle: 'The Lonely Mountain · Dale Valley · Ravenhill',
+      portrait: EREBOR_BANNER_ART,
+      groupPortraitMode: 'banner',
+      groupBannerCoverage: 100,
+      groupBannerFit: 'cover',
+      groupBannerPosition: 'center',
+      customPorts: [
+        {
+          id: 'p-erebor-grp-north',
+          side: 'top',
+          offset: 0.285,
+          label: 'Ravenhill Flank',
+          shape: 'diamond',
+          color: '#f59e0b',
+          showLabel: true,
+          visibility: 'public'
+        }
+      ],
+      publicNotes:
+        'The beleaguered slopes of [[The Lonely Mountain (Erebor)]], where [[Thorin Oakenshield]] awaits [[Dáin Ironfoot]] across the [[Siege of the Lonely Mountain]].',
+      dmNotes:
+        'Demonstrates the **Beveled Banner** group frame with sweeping full-bleed Lonely Mountain art (`100%` coverage), paired with distinct Fortified Gate card art inside.'
+    }
+  },
+
+  // ============================================================================
+  // COLUMN 1 (x = 85) — THE SHIRE (FAR WEST — LEAVES BOTTOM-LEFT LEGEND COVE OPEN)
   // ============================================================================
   {
     id: 'node-map',
     type: 'entity',
-    position: { x: 80, y: 290 },
+    position: { x: 68, y: 205 },
     data: {
       label: "Thrór's Map & Silver Key",
       entityType: 'Item',
       shape: 'sticky',
+      groupId: 'grp-hobbit-west',
+      bgColor: '#fef9c3',
       statusIcons: ['Key', 'Scroll'],
       publicNotes:
         'Ancient parchment map of [[The Lonely Mountain (Erebor)]] paired with a small silver key, passed by [[Gandalf the Grey]] to [[Thorin Oakenshield]] at [[Bag End (The Shire)]]. [[Elrond]] revealed its Moon-letters pointing to the secret western door.',
@@ -133,11 +392,13 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-bag-end',
     type: 'entity',
-    position: { x: 80, y: 610 },
+    position: { x: 68, y: 425 },
     data: {
       label: 'Bag End (The Shire)',
       entityType: 'Location',
       shape: 'arch',
+      groupId: 'grp-hobbit-west',
+      bgColor: '#ecfdf5',
       statusIcons: ['Sun'],
       publicNotes:
         'Comfortable, smoke-ringed hobbit-hole under the Hill in Hobbiton where [[Gandalf the Grey]] and [[Thorin & Company]] held their Unexpected Party and recruited [[Bilbo Baggins]].',
@@ -154,16 +415,20 @@ export const STARTER_NODES: DndNode[] = [
   },
 
   // ============================================================================
-  // COLUMN 2 (x = 535) — RIVENDELL
+  // COLUMN 2 (x = 440) — RIVENDELL
   // ============================================================================
   {
     id: 'node-elrond',
     type: 'entity',
-    position: { x: 535, y: 290 },
+    position: { x: 458, y: 205 },
     data: {
       label: 'Elrond',
       entityType: 'NPC',
       shape: 'pill',
+      groupId: 'grp-hobbit-west',
+      portrait: ELROND_TOKEN_ART,
+      portraitMode: 'token',
+      bgColor: '#eff6ff',
       aliases: ['Lord Elrond', 'Master of Rivendell'],
       tags: ['white-council'],
       stats: 'AC 18 | HP 165',
@@ -187,11 +452,13 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-rivendell',
     type: 'entity',
-    position: { x: 535, y: 610 },
+    position: { x: 458, y: 425 },
     data: {
       label: 'Rivendell (Last Homely House)',
       entityType: 'Location',
       shape: 'arch',
+      groupId: 'grp-hobbit-west',
+      bgColor: '#eff6ff',
       statusIcons: ['Sparkles'],
       publicNotes:
         'Hidden valley sanctuary of [[Elrond]] West of the Misty Mountains where [[Thorin & Company]] rested, healed, and resupplied in Midsummer.',
@@ -206,16 +473,18 @@ export const STARTER_NODES: DndNode[] = [
   },
 
   // ============================================================================
-  // COLUMN 3 (x = 1005) — THE MISTY MOUNTAINS
+  // COLUMN 3 (x = 1045) — THE MISTY MOUNTAINS
   // ============================================================================
   {
     id: 'node-eagles',
     type: 'entity',
-    position: { x: 1005, y: 40 },
+    position: { x: 1045, y: 35 },
     data: {
       label: 'The Great Eagles',
       entityType: 'Organization',
       shape: 'box',
+      groupId: 'grp-hobbit-misty',
+      bgColor: '#f8fafc',
       statusIcons: ['Feather', 'Crown'],
       publicNotes:
         'Proud, ancient eagles of the northern crags ruled by the Lord of the Eagles. Rescued [[Bilbo Baggins]], [[Gandalf the Grey]], and [[Thorin & Company]] from burning fir trees and bore them east toward [[Beorn]].',
@@ -232,11 +501,13 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-great-goblin',
     type: 'entity',
-    position: { x: 1005, y: 310 },
+    position: { x: 1045, y: 255 },
     data: {
       label: 'The Great Goblin',
       entityType: 'NPC',
       shape: 'box',
+      groupId: 'grp-hobbit-misty',
+      bgColor: '#fef2f2',
       stats: 'AC 15 | HP 68',
       statusIcons: ['Skull'],
       publicNotes:
@@ -258,11 +529,13 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-goblin-town',
     type: 'entity',
-    position: { x: 1005, y: 615 },
+    position: { x: 1035, y: 505 },
     data: {
       label: 'Goblin-town (Misty Mountains)',
       entityType: 'Location',
       shape: 'oval',
+      groupId: 'grp-hobbit-misty',
+      bgColor: '#f1f5f9',
       statusIcons: ['Mountain'],
       publicNotes:
         "Labyrinth of cavern halls and pitch-black abysses beneath the High Pass where goblins ambushed the Company's cave camp and [[Bilbo Baggins]] tumbled into the dark.",
@@ -278,11 +551,15 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-gollum',
     type: 'entity',
-    position: { x: 1005, y: 950 },
+    position: { x: 1045, y: 760 },
     data: {
       label: 'Gollum',
       entityType: 'NPC',
       shape: 'pill',
+      groupId: 'grp-hobbit-misty',
+      portrait: GOLLUM_TOKEN_ART,
+      portraitMode: 'token',
+      bgColor: '#f1f5f9',
       aliases: ['Smeagol', 'Sméagol'],
       tags: ['ring-lore'],
       stats: 'AC 14 | HP 38',
@@ -306,16 +583,20 @@ export const STARTER_NODES: DndNode[] = [
   },
 
   // ============================================================================
-  // COLUMN 4 (x = 1455) — WILDERLAND, MIRKWOOD & SOUTHERN SHADOW
+  // COLUMN 4 (x = 1545) — WILDERLAND, MIRKWOOD & SOUTHERN SHADOW
   // ============================================================================
   {
     id: 'node-beorn',
     type: 'entity',
-    position: { x: 1455, y: 230 },
+    position: { x: 1555, y: 160 },
     data: {
       label: 'Beorn',
       entityType: 'NPC',
       shape: 'box',
+      groupId: 'grp-hobbit-mirkwood',
+      portrait: BEORN_TOKEN_ART,
+      portraitMode: 'token',
+      bgColor: '#ecfdf5',
       stats: 'AC 16 | HP 148',
       statusIcons: ['Heart', 'Shield'],
       publicNotes:
@@ -338,11 +619,35 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-mirkwood',
     type: 'entity',
-    position: { x: 1455, y: 590 },
+    position: { x: 1545, y: 445 },
     data: {
       label: "Mirkwood & Elvenking's Halls",
       entityType: 'Location',
       shape: 'arch',
+      groupId: 'grp-hobbit-mirkwood',
+      bgColor: '#ecfdf5',
+      customPorts: [
+        {
+          id: 'p-mirk-elves',
+          side: 'right',
+          offset: 0.28,
+          label: 'Elf-path',
+          shape: 'diamond',
+          color: '#10b981',
+          visibility: 'public',
+          showLabel: true
+        },
+        {
+          id: 'p-mirk-river',
+          side: 'bottom',
+          offset: 0.78,
+          label: 'Forest River',
+          shape: 'diamond',
+          color: '#eab308',
+          visibility: 'public',
+          showLabel: true
+        }
+      ],
       statusIcons: ['TreePine', 'Lock'],
       publicNotes:
         'Vast, spider-choked woodland east of the Anduin and the subterranean river-palace where [[Thranduil (Elvenking)]] imprisoned [[Thorin & Company]] until [[Bilbo Baggins]] smuggled them out in empty wine-barrels.',
@@ -358,11 +663,13 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-theory-gandalf',
     type: 'entity',
-    position: { x: 1455, y: 950 },
+    position: { x: 1545, y: 730 },
     data: {
       label: 'Where Did Gandalf Vanish To?',
       entityType: 'Event',
       shape: 'sticky',
+      groupId: 'grp-hobbit-mirkwood',
+      bgColor: '#f5f3ff',
       isPlayerCreated: true,
       statusIcons: ['HelpCircle'],
       publicNotes:
@@ -378,11 +685,13 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-necromancer',
     type: 'entity',
-    position: { x: 1455, y: 1330 },
+    position: { x: 1545, y: 1035 },
     data: {
       label: 'The Necromancer (Dol Guldur)',
       entityType: 'NPC',
       shape: 'leaf',
+      groupId: 'grp-hobbit-dolguldur',
+      bgColor: '#f5f3ff',
       isHidden: true,
       aliases: ['Sauron', 'The Necromancer', 'Dol Guldur'],
       tags: ['white-council', 'ring-lore'],
@@ -406,16 +715,17 @@ export const STARTER_NODES: DndNode[] = [
   },
 
   // ============================================================================
-  // COLUMN 5 (x = 1915) — SMAUG (CARD BANNER!) & LAKE-TOWN
+  // COLUMN 5 (x = 1950) — WOOD-ELVES, SMAUG (OPEN SKY) & LONG LAKE CAMP
   // ============================================================================
   {
     id: 'node-wood-elves',
     type: 'entity',
-    position: { x: 1915, y: 40 },
+    position: { x: 1955, y: 25 },
     data: {
       label: 'Wood-elves of Mirkwood',
       entityType: 'Army / Host',
       shape: 'box',
+      bgColor: '#ecfdf5',
       tags: ['five-armies', 'dale-parley'],
       statusIcons: ['TreePine', 'Flag'],
       publicNotes:
@@ -433,11 +743,15 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-smaug',
     type: 'entity',
-    position: { x: 1915, y: 250 },
+    position: { x: 1945, y: 215 },
     data: {
       label: 'Smaug the Golden',
       entityType: 'NPC',
       shape: 'default',
+      subMapId: 'submap-hobbit-smaug',
+      entityWidth: 265,
+      entityHeight: 185,
+      bgColor: '#fee2e2',
       aliases: ['Smaug', 'Smaug the Magnificent'],
       tags: ['dragon-hoard'],
       portrait: SMAUG_BANNER_ART,
@@ -464,11 +778,13 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-men-laketown',
     type: 'entity',
-    position: { x: 1915, y: 650 },
+    position: { x: 1965, y: 540 },
     data: {
       label: 'Men of Lake-town',
       entityType: 'Army / Host',
       shape: 'box',
+      groupId: 'grp-hobbit-dalecamp',
+      bgColor: '#eff6ff',
       tags: ['five-armies', 'dale-parley'],
       statusIcons: ['Flag', 'Sword'],
       publicNotes:
@@ -486,11 +802,13 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-laketown',
     type: 'entity',
-    position: { x: 1915, y: 970 },
+    position: { x: 1950, y: 765 },
     data: {
       label: 'Ruins of Lake-town (Esgaroth)',
       entityType: 'Location',
       shape: 'oval',
+      groupId: 'grp-hobbit-dalecamp',
+      bgColor: '#e0f2fe',
       aliases: ['Lake-town', 'Esgaroth'],
       tags: ['dale-parley'],
       statusIcons: ['Flame', 'Anchor'],
@@ -508,11 +826,13 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-master-laketown',
     type: 'entity',
-    position: { x: 1915, y: 1280 },
+    position: { x: 1965, y: 1015 },
     data: {
       label: 'Master of Lake-town',
       entityType: 'NPC',
       shape: 'pill',
+      groupId: 'grp-hobbit-dalecamp',
+      bgColor: '#fef9c3',
       stats: 'AC 11 | HP 22',
       statusIcons: ['Coins'],
       publicNotes:
@@ -535,16 +855,20 @@ export const STARTER_NODES: DndNode[] = [
   },
 
   // ============================================================================
-  // COLUMN 6 (x = 2415) — DALE SIEGE CAMP & BILBO'S MIDNIGHT GAMBIT
+  // COLUMN 6 (x = 2370) — DALE SIEGE CAMP & BILBO'S MIDNIGHT GAMBIT
   // ============================================================================
   {
     id: 'node-thranduil',
     type: 'entity',
-    position: { x: 2415, y: 40 },
+    position: { x: 2370, y: 12 },
     data: {
       label: 'Thranduil (Elvenking)',
       entityType: 'NPC',
       shape: 'pill',
+      subMapId: 'submap-hobbit-thranduil',
+      portrait: THRANDUIL_TOKEN_ART,
+      portraitMode: 'token',
+      bgColor: '#ecfdf5',
       aliases: ['Thranduil', 'Elvenking'],
       tags: ['dale-parley', 'five-armies'],
       stats: 'AC 18 | HP 152',
@@ -570,11 +894,15 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-bard',
     type: 'entity',
-    position: { x: 2415, y: 330 },
+    position: { x: 2370, y: 250 },
     data: {
       label: 'Bard the Bowman',
       entityType: 'NPC',
       shape: 'box',
+      subMapId: 'submap-hobbit-bard',
+      portrait: BARD_BLACK_ARROW_TOKEN,
+      portraitMode: 'token',
+      bgColor: '#e0f2fe',
       aliases: ['Bard', 'Heir of Girion'],
       tags: ['dale-parley', 'five-armies'],
       baseScale: 1.06,
@@ -601,11 +929,12 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-arkenstone',
     type: 'entity',
-    position: { x: 2415, y: 650 },
+    position: { x: 2370, y: 520 },
     data: {
       label: 'The Arkenstone of Thráin',
       entityType: 'Item',
       shape: 'sticky',
+      bgColor: '#f0f9ff',
       aliases: ['Arkenstone', 'Heart of the Mountain'],
       tags: ['dragon-hoard', 'dale-parley'],
       portrait: ARKENSTONE_TOKEN_ART,
@@ -627,11 +956,35 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-bilbo',
     type: 'entity',
-    position: { x: 2415, y: 1005 },
+    position: { x: 2370, y: 765 },
     data: {
       label: 'Bilbo Baggins',
       entityType: 'PC',
       shape: 'pill',
+      subMapId: 'submap-hobbit-bilbo',
+      bgColor: '#ecfdf5',
+      customPorts: [
+        {
+          id: 'p-bilbo-ring',
+          side: 'bottom',
+          offset: 0.2,
+          label: 'Ring Pocket',
+          shape: 'diamond',
+          color: '#d97706',
+          visibility: 'public',
+          showLabel: true
+        },
+        {
+          id: 'p-bilbo-sting',
+          side: 'bottom',
+          offset: 0.48,
+          label: 'Scabbard',
+          shape: 'diamond',
+          color: '#64748b',
+          visibility: 'public',
+          showLabel: true
+        }
+      ],
       aliases: ['Bilbo', 'Burglar', 'Ring-winner'],
       tags: ['thorins-company', 'dale-parley', 'ring-lore'],
       portrait: BILBO_TOKEN_ART,
@@ -660,11 +1013,14 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-ring',
     type: 'entity',
-    position: { x: 2415, y: 1345 },
+    position: { x: 2370, y: 1015 },
     data: {
       label: 'Bilbo\'s "Magic" Ring',
       entityType: 'Item',
       shape: 'sticky',
+      portrait: ONE_RING_TOKEN_ART,
+      portraitMode: 'token',
+      bgColor: '#fef3c7',
       aliases: ['Magic Ring', 'My Precious'],
       tags: ['ring-lore'],
       statusIcons: ['Eye', 'Sparkles'],
@@ -683,16 +1039,20 @@ export const STARTER_NODES: DndNode[] = [
   },
 
   // ============================================================================
-  // COLUMN 7 (x = 2925) — BEFORE THE GATE & NORTHERN THREAT
+  // COLUMN 7 (x = 2825) — BEFORE THE GATE & NORTHERN THREAT
   // ============================================================================
   {
     id: 'node-bolg',
     type: 'entity',
-    position: { x: 2925, y: -110 },
+    position: { x: 2815, y: -140 },
     data: {
       label: 'Bolg of the North',
       entityType: 'NPC',
       shape: 'box',
+      groupId: 'grp-hobbit-gundabad',
+      portrait: BOLG_TOKEN_ART,
+      portraitMode: 'token',
+      bgColor: '#ffe4e6',
       isHidden: true,
       aliases: ['Bolg', 'Son of Azog'],
       tags: ['five-armies'],
@@ -716,11 +1076,13 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-siege',
     type: 'entity',
-    position: { x: 2925, y: 260 },
+    position: { x: 2815, y: 185 },
     data: {
       label: 'Siege of the Lonely Mountain',
       entityType: 'Event',
       shape: 'box',
+      groupId: 'grp-hobbit-erebor',
+      bgColor: '#fef3c7',
       tags: ['dale-parley', 'five-armies'],
       baseScale: 1.08,
       statusIcons: ['AlertTriangle', 'Scale'],
@@ -739,11 +1101,13 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-roac',
     type: 'entity',
-    position: { x: 2925, y: 640 },
+    position: { x: 2815, y: 470 },
     data: {
       label: 'Roäc the Raven',
       entityType: 'NPC',
       shape: 'pill',
+      groupId: 'grp-hobbit-erebor',
+      bgColor: '#f8fafc',
       stats: 'AC 13 | HP 18',
       statusIcons: ['Feather'],
       publicNotes:
@@ -765,11 +1129,14 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-gandalf',
     type: 'entity',
-    position: { x: 2925, y: 1005 },
+    position: { x: 2815, y: 765 },
     data: {
       label: 'Gandalf the Grey',
       entityType: 'NPC',
       shape: 'pill',
+      groupId: 'grp-hobbit-erebor',
+      subMapId: 'submap-hobbit-gandalf',
+      bgColor: '#f5f3ff',
       aliases: ['Gandalf', 'Mithrandir', 'The Grey Pilgrim'],
       tags: ['thorins-company', 'white-council', 'five-armies'],
       portrait: GANDALF_TOKEN_ART,
@@ -798,11 +1165,13 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-sting',
     type: 'entity',
-    position: { x: 2925, y: 1345 },
+    position: { x: 2815, y: 1015 },
     data: {
       label: 'Sting & Mithril Mail-Coat',
       entityType: 'Item',
       shape: 'sticky',
+      groupId: 'grp-hobbit-erebor',
+      bgColor: '#f0f9ff',
       aliases: ['Sting', 'Mithril Coat'],
       tags: ['dragon-hoard', 'thorins-company'],
       statusIcons: ['Sword', 'Shield'],
@@ -821,16 +1190,18 @@ export const STARTER_NODES: DndNode[] = [
   },
 
   // ============================================================================
-  // COLUMN 8 (x = 3455) — THE LONELY MOUNTAIN (CARD BANNER!) & GOBLIN HOST
+  // COLUMN 8 (x = 3210) — THE LONELY MOUNTAIN GATE & GOBLIN HOST
   // ============================================================================
   {
     id: 'node-goblins-north',
     type: 'entity',
-    position: { x: 3455, y: -110 },
+    position: { x: 3235, y: -140 },
     data: {
       label: 'Goblins of the North',
       entityType: 'Army / Host',
       shape: 'box',
+      groupId: 'grp-hobbit-gundabad',
+      bgColor: '#ffe4e6',
       isHidden: true,
       tags: ['five-armies'],
       statusIcons: ['AlertTriangle', 'Skull'],
@@ -848,11 +1219,14 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-thorin',
     type: 'entity',
-    position: { x: 3455, y: 250 },
+    position: { x: 3235, y: 185 },
     data: {
       label: 'Thorin Oakenshield',
       entityType: 'PC',
       shape: 'box',
+      groupId: 'grp-hobbit-erebor',
+      subMapId: 'submap-hobbit-thorin',
+      bgColor: '#fef3c7',
       aliases: ['Thorin', 'King under the Mountain'],
       tags: ['thorins-company', 'dragon-hoard', 'five-armies'],
       portrait: THORIN_TOKEN_ART,
@@ -881,14 +1255,40 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-erebor',
     type: 'entity',
-    position: { x: 3455, y: 580 },
+    position: { x: 3220, y: 425 },
     data: {
       label: 'The Lonely Mountain (Erebor)',
       entityType: 'Location',
       shape: 'arch',
+      groupId: 'grp-hobbit-erebor',
+      entityWidth: 270,
+      entityHeight: 185,
+      bgColor: '#fef3c7',
+      customPorts: [
+        {
+          id: 'p-erebor-secret',
+          side: 'bottom',
+          offset: 0.22,
+          label: 'Secret Door',
+          shape: 'diamond',
+          color: '#d97706',
+          visibility: 'public',
+          showLabel: true
+        },
+        {
+          id: 'p-erebor-gate',
+          side: 'bottom',
+          offset: 0.72,
+          label: 'Main Gate',
+          shape: 'diamond',
+          color: '#10b981',
+          visibility: 'public',
+          showLabel: true
+        }
+      ],
       aliases: ['Erebor', 'Lonely Mountain', 'The Lonely Mountain'],
       tags: ['dragon-hoard', 'five-armies'],
-      portrait: EREBOR_BANNER_ART,
+      portrait: EREBOR_GATE_CARD_ART,
       portraitMode: 'card',
       baseScale: 1.06,
       statusIcons: ['Mountain', 'Castle'],
@@ -906,11 +1306,13 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-company',
     type: 'entity',
-    position: { x: 3455, y: 1005 },
+    position: { x: 3235, y: 765 },
     data: {
       label: 'Thorin & Company',
       entityType: 'Organization',
       shape: 'box',
+      groupId: 'grp-hobbit-erebor',
+      bgColor: '#fef3c7',
       tags: ['thorins-company', 'five-armies'],
       statusIcons: ['Shield', 'Users'],
       publicNotes:
@@ -930,11 +1332,13 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-balin',
     type: 'entity',
-    position: { x: 3455, y: 1345 },
+    position: { x: 3235, y: 1015 },
     data: {
       label: 'Balin',
       entityType: 'NPC',
       shape: 'pill',
+      groupId: 'grp-hobbit-erebor',
+      bgColor: '#fef3c7',
       tags: ['thorins-company'],
       stats: 'AC 17 | HP 65',
       statusIcons: ['Users', 'Book'],
@@ -958,16 +1362,18 @@ export const STARTER_NODES: DndNode[] = [
   },
 
   // ============================================================================
-  // COLUMN 9 (x = 3985) — EASTERN FLANK, IRON HILLS & WILD WARGS
+  // COLUMN 9 (x = 3595) — EASTERN FLANK, IRON HILLS & WILD WARGS
   // ============================================================================
   {
     id: 'node-wargs-north',
     type: 'entity',
-    position: { x: 3985, y: -110 },
+    position: { x: 3665, y: -140 },
     data: {
       label: 'Wild Wargs of the North',
       entityType: 'Army / Host',
       shape: 'box',
+      groupId: 'grp-hobbit-gundabad',
+      bgColor: '#ffe4e6',
       isHidden: true,
       tags: ['five-armies'],
       statusIcons: ['AlertTriangle', 'Flame'],
@@ -985,11 +1391,15 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-dain',
     type: 'entity',
-    position: { x: 3985, y: 250 },
+    position: { x: 3665, y: 185 },
     data: {
       label: 'Dáin Ironfoot',
       entityType: 'NPC',
       shape: 'box',
+      groupId: 'grp-hobbit-erebor',
+      portrait: DAIN_TOKEN_ART,
+      portraitMode: 'token',
+      bgColor: '#f1f5f9',
       aliases: ['Dain', 'Dain Ironfoot', 'Lord of the Iron Hills'],
       tags: ['five-armies'],
       stats: 'AC 19 | HP 135',
@@ -1013,11 +1423,13 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-iron-hills',
     type: 'entity',
-    position: { x: 3985, y: 640 },
+    position: { x: 3665, y: 470 },
     data: {
       label: 'Dwarves of the Iron Hills',
       entityType: 'Army / Host',
       shape: 'box',
+      groupId: 'grp-hobbit-erebor',
+      bgColor: '#ffe4e6',
       tags: ['five-armies'],
       statusIcons: ['Shield', 'Sword'],
       publicNotes:
@@ -1035,11 +1447,13 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-fili-kili',
     type: 'entity',
-    position: { x: 3985, y: 1005 },
+    position: { x: 3665, y: 765 },
     data: {
       label: 'Fíli & Kíli',
       entityType: 'NPC',
       shape: 'pill',
+      groupId: 'grp-hobbit-erebor',
+      bgColor: '#fef3c7',
       aliases: ['Fili and Kili', 'Fili & Kili'],
       tags: ['thorins-company'],
       stats: 'AC 17 | HP 58',
@@ -1098,7 +1512,37 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'dotted',
       thickness: 2,
       direction: 'forward',
-      publicNotes: "Stone-giants in the thunder drove the Company into the goblins' front porch."
+      publicNotes: "Stone-giants in the thunder drove the Company into the goblins' front porch.",
+      labelPorts: [
+        {
+          id: 'lp-high-pass-ambush',
+          side: 'top',
+          offset: 0.38,
+          label: 'Cave Ambush',
+          shape: 'diamond',
+          color: '#ef4444',
+          visibility: 'public',
+          showLabel: true
+        }
+      ]
+    }
+  },
+  {
+    id: 'edge-greatgoblin-proxy-trail2',
+    type: 'dndEdge',
+    source: 'node-great-goblin',
+    target: 'proxy-edge-trail-2',
+    sourceHandle: 'bl',
+    targetHandle: 'lp-high-pass-ambush',
+    data: {
+      label: 'Ambushed Cave Camp',
+      preset: 'Enemies / Siege',
+      color: '#ef4444',
+      lineStyle: 'dashed',
+      thickness: 2,
+      direction: 'forward',
+      publicNotes:
+        "Meta-link anchored directly to High Pass Storm's styled Cave Ambush label port."
     }
   },
   {
@@ -1138,7 +1582,7 @@ export const STARTER_EDGES: DndEdge[] = [
     type: 'dndEdge',
     source: 'node-mirkwood',
     target: 'node-laketown',
-    sourceHandle: 'br',
+    sourceHandle: 'p-mirk-river',
     targetHandle: 'tl',
     data: {
       label: 'Barrels Out of Bond',
@@ -1148,7 +1592,7 @@ export const STARTER_EDGES: DndEdge[] = [
       thickness: 2,
       direction: 'forward',
       publicNotes: 'Bilbo floated the dwarves down the Forest River into the Long Lake.',
-      waypoints: [{ id: 'wp-trail-5', x: 1755, y: 865 }]
+      waypoints: [{ id: 'wp-trail-5', x: 1865, y: 668 }]
     }
   },
   {
@@ -1157,7 +1601,7 @@ export const STARTER_EDGES: DndEdge[] = [
     source: 'node-laketown',
     target: 'node-erebor',
     sourceHandle: 'tr',
-    targetHandle: 'bl',
+    targetHandle: 'p-erebor-secret',
     data: {
       label: 'Up Running River',
       preset: 'Journey / Trail',
@@ -1166,11 +1610,11 @@ export const STARTER_EDGES: DndEdge[] = [
       thickness: 2,
       direction: 'forward',
       waypoints: [
-        { id: 'wp-trail-6a', x: 2275, y: 855 },
-        { id: 'wp-trail-6b', x: 2790, y: 830 },
-        { id: 'wp-trail-6c', x: 3255, y: 780 }
+        { id: 'wp-trail-6a', x: 2295, y: 675 },
+        { id: 'wp-trail-6b', x: 2740, y: 675 },
+        { id: 'wp-trail-6c', x: 3095, y: 645 }
       ],
-      labelPos: { x: 42, y: -6 }
+      labelPos: { x: 20, y: -12 }
     }
   },
 
@@ -1207,7 +1651,8 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'solid',
       thickness: 2,
       direction: 'forward',
-      publicNotes: '"Stand by the grey stone when the thrush knocks..."'
+      publicNotes: '"Stand by the grey stone when the thrush knocks..."',
+      waypoints: [{ id: 'wp-elrond-map', x: 386, y: 158 }]
     }
   },
   {
@@ -1291,10 +1736,10 @@ export const STARTER_EDGES: DndEdge[] = [
       publicNotes: 'Outwitted in the riddle-game beneath the Misty Mountains.',
       partyNotes: 'Gollum screamed "Thief! Baggins! We hates it forever!" as Bilbo fled invisible.',
       waypoints: [
-        { id: 'wp-gollum-ring-1', x: 1240, y: 1535 },
-        { id: 'wp-gollum-ring-2', x: 2150, y: 1535 }
+        { id: 'wp-gollum-ring-1', x: 1265, y: 1225 },
+        { id: 'wp-gollum-ring-2', x: 2245, y: 1225 }
       ],
-      labelPos: { x: 235, y: 0 }
+      labelPos: { x: -245, y: 0 }
     }
   },
 
@@ -1306,7 +1751,7 @@ export const STARTER_EDGES: DndEdge[] = [
     type: 'dndEdge',
     source: 'node-mirkwood',
     target: 'node-wood-elves',
-    sourceHandle: 'tr',
+    sourceHandle: 'p-mirk-elves',
     targetHandle: 'bl',
     data: {
       label: 'Home realm of',
@@ -1315,7 +1760,7 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'solid',
       thickness: 2,
       direction: 'forward',
-      waypoints: [{ id: 'wp-mirkwood-elves', x: 1755, y: 245 }]
+      waypoints: [{ id: 'wp-mirkwood-elves', x: 1845, y: 200 }]
     }
   },
   {
@@ -1353,7 +1798,7 @@ export const STARTER_EDGES: DndEdge[] = [
       isHidden: true,
       dmNotes:
         "Bound to the Dark Lord's spirit; slipped off Gollum's finger seeking a way back into the world.",
-      waypoints: [{ id: 'wp-ring-necro', x: 2050, y: 1455 }]
+      waypoints: [{ id: 'wp-ring-necro', x: 2050, y: 1162 }]
     }
   },
   {
@@ -1373,8 +1818,8 @@ export const STARTER_EDGES: DndEdge[] = [
       isHidden: true,
       dmNotes: 'Gandalf, Elrond, Galadriel, and Saruman drove the Necromancer out of Dol Guldur.',
       waypoints: [
-        { id: 'wp-gandalf-necro-1', x: 2740, y: 1655 },
-        { id: 'wp-gandalf-necro-2', x: 1760, y: 1655 }
+        { id: 'wp-gandalf-necro-1', x: 2660, y: 1280 },
+        { id: 'wp-gandalf-necro-2', x: 1825, y: 1280 }
       ],
       labelPos: { x: 60, y: 0 }
     }
@@ -1429,7 +1874,8 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'dashed',
       thickness: 2,
       direction: 'forward',
-      publicNotes: "Guided by the old thrush to the hollow above Smaug's left breast."
+      publicNotes: "Guided by the old thrush to the hollow above Smaug's left breast.",
+      waypoints: [{ id: 'wp-bard-smaug', x: 2290, y: 160 }]
     }
   },
   {
@@ -1446,7 +1892,7 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'dashed',
       thickness: 2,
       direction: 'forward',
-      waypoints: [{ id: 'wp-smaug-lake', x: 2265, y: 755 }]
+      waypoints: [{ id: 'wp-smaug-lake', x: 2295, y: 626 }]
     }
   },
   {
@@ -1455,7 +1901,7 @@ export const STARTER_EDGES: DndEdge[] = [
     source: 'node-bard',
     target: 'node-men-laketown',
     sourceHandle: 'bl',
-    targetHandle: 'tr',
+    targetHandle: 'r',
     data: {
       label: 'Leads Army #2',
       preset: 'Commands',
@@ -1463,7 +1909,7 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'solid',
       thickness: 3,
       direction: 'forward',
-      waypoints: [{ id: 'wp-bard-men', x: 2275, y: 545 }]
+      waypoints: [{ id: 'wp-bard-men', x: 2322, y: 455 }]
     }
   },
   {
@@ -1540,7 +1986,7 @@ export const STARTER_EDGES: DndEdge[] = [
     type: 'dndEdge',
     source: 'node-bilbo',
     target: 'node-ring',
-    sourceHandle: 'b',
+    sourceHandle: 'p-bilbo-ring',
     targetHandle: 't',
     data: {
       label: 'Wears for invisibility',
@@ -1556,7 +2002,7 @@ export const STARTER_EDGES: DndEdge[] = [
     type: 'dndEdge',
     source: 'node-bilbo',
     target: 'node-sting',
-    sourceHandle: 'br',
+    sourceHandle: 'p-bilbo-sting',
     targetHandle: 'tl',
     data: {
       label: 'Bears blade & Mithril',
@@ -1580,7 +2026,8 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#10b981',
       lineStyle: 'solid',
       thickness: 2,
-      direction: 'none'
+      direction: 'none',
+      waypoints: [{ id: 'wp-bilbo-gandalf', x: 2695, y: 712 }]
     }
   },
 
@@ -1601,7 +2048,7 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'dashed',
       thickness: 2,
       direction: 'forward',
-      waypoints: [{ id: 'wp-thranduil-siege', x: 2770, y: 155 }]
+      waypoints: [{ id: 'wp-thranduil-siege', x: 2712, y: 158 }]
     }
   },
   {
@@ -1634,6 +2081,7 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'dashed',
       thickness: 2,
       direction: 'bidirectional',
+      waypoints: [{ id: 'wp-siege-thorin', x: 3165, y: 135 }],
       publicNotes:
         'Thorin refuses to bargain while armed hosts camp at his gate; Bard refuses to withdraw while Lake-men starve.'
     }
@@ -1651,7 +2099,19 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#ef4444',
       lineStyle: 'solid',
       thickness: 3,
-      direction: 'forward'
+      direction: 'forward',
+      labelPorts: [
+        {
+          id: 'lp-front-gate',
+          side: 'top',
+          offset: 0.5,
+          label: 'Parley Point',
+          shape: 'diamond',
+          color: '#f59e0b',
+          visibility: 'public',
+          showLabel: true
+        }
+      ]
     }
   },
   {
@@ -1660,7 +2120,7 @@ export const STARTER_EDGES: DndEdge[] = [
     source: 'node-siege',
     target: 'proxy-edge-thorin-erebor',
     sourceHandle: 'br',
-    targetHandle: 'target',
+    targetHandle: 'lp-front-gate',
     data: {
       label: 'Blockading',
       preset: 'Enemies / Siege',
@@ -1668,9 +2128,9 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'dashed',
       thickness: 2,
       direction: 'forward',
-      labelPos: { x: -22, y: 0 },
+      labelPos: { x: -38, y: 18 },
       publicNotes:
-        "Edge-to-Label link: Men and Wood-elves have sealed the valley directly against Thorin's fortified gate."
+        "Edge-to-Label link: Men and Wood-elves have sealed the valley directly against Thorin's fortified Front Gate Parley Point."
     }
   },
   {
@@ -1686,7 +2146,8 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#10b981',
       lineStyle: 'solid',
       thickness: 2,
-      direction: 'forward'
+      direction: 'forward',
+      waypoints: [{ id: 'wp-roac-erebor', x: 3092, y: 380 }]
     }
   },
   {
@@ -1734,7 +2195,8 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#3b82f6',
       lineStyle: 'solid',
       thickness: 2,
-      direction: 'forward'
+      direction: 'forward',
+      waypoints: [{ id: 'wp-ironhills-erebor', x: 3610, y: 654 }]
     }
   },
   {
@@ -1743,7 +2205,7 @@ export const STARTER_EDGES: DndEdge[] = [
     source: 'node-company',
     target: 'node-erebor',
     sourceHandle: 't',
-    targetHandle: 'b',
+    targetHandle: 'p-erebor-gate',
     data: {
       label: 'Holding Gatehouse',
       preset: 'Allied',
@@ -1782,7 +2244,8 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#64748b',
       lineStyle: 'solid',
       thickness: 2,
-      direction: 'forward'
+      direction: 'forward',
+      labelPos: { x: -24, y: 0 }
     }
   },
   {
@@ -1854,6 +2317,7 @@ export const STARTER_EDGES: DndEdge[] = [
       thickness: 2,
       direction: 'bidirectional',
       isHidden: true,
+      waypoints: [{ id: 'wp-goblins-wargs', x: 3555, y: -188 }],
       dmNotes: 'Goblins and Wild Wargs form the fourth and fifth armies of the coming battle.'
     }
   },
@@ -1925,7 +2389,7 @@ export const STARTER_EDGES: DndEdge[] = [
       direction: 'forward',
       isHidden: true,
       dmNotes: "Eagles will arrive from the West alongside Beorn at the battle's darkest hour.",
-      waypoints: [{ id: 'wp-eagles-bolg', x: 1960, y: -165 }]
+      waypoints: [{ id: 'wp-eagles-bolg', x: 1960, y: -155 }]
     }
   },
   {
@@ -1945,9 +2409,29 @@ export const STARTER_EDGES: DndEdge[] = [
       isHidden: true,
       dmNotes: 'Beorn will carry the mortally wounded Thorin out of the fray and crush Bolg himself.',
       waypoints: [
-        { id: 'wp-beorn-bolg-1', x: 1755, y: -70 },
-        { id: 'wp-beorn-bolg-2', x: 2415, y: -90 }
+        { id: 'wp-beorn-bolg-1', x: 1815, y: -70 },
+        { id: 'wp-beorn-bolg-2', x: 2395, y: -75 }
       ]
+    }
+  },
+  {
+    id: 'edge-gundabad-group-march',
+    type: 'dndEdge',
+    source: 'grp-hobbit-gundabad',
+    target: 'grp-hobbit-erebor',
+    sourceHandle: 'p-gund-march',
+    targetHandle: 'p-erebor-grp-north',
+    data: {
+      label: 'Main Invasion Vector',
+      preset: 'Enemies / Siege',
+      color: '#991b1b',
+      lineStyle: 'dashed',
+      thickness: 2,
+      direction: 'forward',
+      isHidden: true,
+      labelPos: { x: 0, y: -12 },
+      dmNotes:
+        'Connects custom perimeter ports directly across Group Frames—showing macro campaign armies threatening the valley of Erebor.'
     }
   }
 ]
@@ -1961,9 +2445,13 @@ function buildSnapshotSubset(
   extraEdges: DndEdge[] = [],
   excludedEdgeIds: Set<string> = new Set()
 ): { nodes: DndNode[]; edges: DndEdge[] } {
-  const nodes = STARTER_NODES.filter((n) => allowedNodeIds.has(n.id)).map((n) =>
-    nodeOverrides[n.id] ? nodeOverrides[n.id](n) : n
-  )
+  const nodes = STARTER_NODES.filter((n) => allowedNodeIds.has(n.id)).map((n) => {
+    const cleanGroupNode =
+      n.data.groupId && !allowedNodeIds.has(n.data.groupId)
+        ? { ...n, data: { ...n.data, groupId: undefined } }
+        : n
+    return nodeOverrides[n.id] ? nodeOverrides[n.id](cleanGroupNode) : cleanGroupNode
+  })
 
   const candidateEdges = [
     ...STARTER_EDGES.filter((e) => !excludedEdgeIds.has(e.id)),
@@ -2019,11 +2507,12 @@ const earlyRivendellCampEdge: DndEdge = {
     lineStyle: 'solid',
     thickness: 2,
     direction: 'none',
-    waypoints: [{ id: 'wp-s1-riv-gan', x: 1750, y: 1180 }]
+    waypoints: [{ id: 'wp-s1-riv-gan', x: 1700, y: 900 }]
   }
 }
 
 const session1Ids = new Set([
+  'grp-hobbit-west',
   'node-bag-end',
   'node-map',
   'node-rivendell',
@@ -2089,6 +2578,8 @@ const session1 = buildSnapshotSubset(
 
 const session2Ids = new Set([
   ...session1Ids,
+  'grp-hobbit-misty',
+  'grp-hobbit-dolguldur',
   'node-goblin-town',
   'node-great-goblin',
   'node-gollum',
@@ -2144,7 +2635,7 @@ const session2 = buildSnapshotSubset(
       source: 'node-beorn',
       target: 'node-gandalf',
       sourceHandle: 'r',
-      targetHandle: 'tl',
+      targetHandle: 't',
       data: {
         label: 'Hosted party at Oak Hall',
         preset: 'Allied',
@@ -2152,7 +2643,7 @@ const session2 = buildSnapshotSubset(
         lineStyle: 'solid',
         thickness: 2,
         direction: 'forward',
-        waypoints: [{ id: 'wp-s2-beorn-gan', x: 2300, y: 495 }]
+        waypoints: [{ id: 'wp-s2-beorn-gan', x: 2560, y: 420 }]
       }
     }
   ],
@@ -2161,6 +2652,9 @@ const session2 = buildSnapshotSubset(
 
 const session3Ids = new Set([
   ...session2Ids,
+  'grp-hobbit-mirkwood',
+  'grp-hobbit-dalecamp',
+  'grp-hobbit-erebor',
   'node-mirkwood',
   'node-theory-gandalf',
   'node-wood-elves',
@@ -2246,7 +2740,7 @@ const session3 = buildSnapshotSubset(
         lineStyle: 'solid',
         thickness: 2,
         direction: 'forward',
-        waypoints: [{ id: 'wp-s3-bard-lake', x: 2265, y: 740 }]
+        waypoints: [{ id: 'wp-s3-bard-lake', x: 2295, y: 600 }]
       }
     },
     {
@@ -2264,8 +2758,8 @@ const session3 = buildSnapshotSubset(
         thickness: 3,
         direction: 'forward',
         waypoints: [
-          { id: 'wp-s3-smaug-erebor-1', x: 2415, y: 215 },
-          { id: 'wp-s3-smaug-erebor-2', x: 3060, y: 470 }
+          { id: 'wp-s3-smaug-erebor-1', x: 2530, y: 180 },
+          { id: 'wp-s3-smaug-erebor-2', x: 2890, y: 260 }
         ]
       }
     }

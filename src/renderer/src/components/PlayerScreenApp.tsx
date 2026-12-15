@@ -1,13 +1,11 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   ReactFlow,
   Controls,
   MiniMap,
   ConnectionMode,
   ReactFlowProvider,
-  useReactFlow,
-  Handle,
-  Position
+  useReactFlow
 } from '@xyflow/react'
 import { useStore } from '../store/useStore'
 import {
@@ -19,6 +17,7 @@ import {
 } from '../types'
 import EntityNode from './nodes/EntityNode'
 import GroupNode, { resolveGroupTint } from './nodes/GroupNode'
+import { EdgeLabelProxyNode } from './nodes/EdgeLabelProxyNode'
 import CustomEdge from './edges/CustomEdge'
 import { SharedEdgeMarkers } from './edges/SharedEdgeMarkers'
 import { FastCanvasGrid } from './FastCanvasGrid'
@@ -46,6 +45,11 @@ import { OTHER_EDGE_FILTER_KEY } from '../utils/edgeFilters'
 import { normalizeHexColor } from '../utils/colorUtils'
 import { computeVisibleGraph, resolveNodeSize } from '../utils/graphPipeline'
 import {
+  getEdgeLabelSizeVersion,
+  getMeasuredEdgeLabelSize,
+  subscribeEdgeLabelSizes
+} from '../utils/edgeLabelMetrics'
+import {
   CanvasPerfMode,
   PERF_MODE_STORAGE_KEY,
   applyPerfModeAttribute,
@@ -69,33 +73,14 @@ import {
   ChevronDown
 } from 'lucide-react'
 
-const EdgeProxyNode = memo(function EdgeProxyNode({ data }: { data: any }) {
-  const isVisible = !!data?.selected
-  const opacityClass = isVisible ? 'opacity-100' : 'opacity-0'
-  return (
-    <div className="w-full h-full pointer-events-none relative">
-      <Handle
-        type="target"
-        position={Position.Left}
-        id="target"
-        className={`!w-2 !h-2 !bg-blue-500 !border-white pointer-events-none ${opacityClass}`}
-        style={{ left: -10 }}
-      />
-      <Handle
-        type="source"
-        position={Position.Right}
-        id="source"
-        className={`!w-2 !h-2 !bg-blue-500 !border-white pointer-events-none ${opacityClass}`}
-        style={{ right: -10 }}
-      />
-    </div>
-  )
+const ReadOnlyEdgeProxyNode = memo(function ReadOnlyEdgeProxyNode(props: any) {
+  return <EdgeLabelProxyNode {...props} isReadOnlyOverride />
 })
 
 const nodeTypes = {
   entity: EntityNode,
   groupRegion: GroupNode,
-  edgeProxy: EdgeProxyNode
+  edgeProxy: ReadOnlyEdgeProxyNode
 }
 
 const edgeTypes = {
@@ -339,7 +324,12 @@ function PlayerScreenCanvas() {
           const owner = checkParentNodes.find((n) => n.id === frame.ownerNodeId)
           const sm = nextSubMaps[frame.subMapId]
           if (!owner || !sm || !sm.playerVisible) break
-          validStack.push({ ...frame, ownerLabel: owner.data.label || frame.ownerLabel })
+          validStack.push({
+            ...frame,
+            ownerLabel: owner.data.label || frame.ownerLabel,
+            ownerIsGroup: owner.type === 'groupRegion' || Boolean(owner.data?.isGroup),
+            ...(owner.data?.groupIcon ? { ownerGroupIcon: owner.data.groupIcon } : {})
+          })
           checkParentNodes = sm.nodes || []
         }
 
@@ -359,7 +349,10 @@ function PlayerScreenCanvas() {
           campaignEdition: 'player',
           isPlayerView: true,
           campaignTitle: payload.campaignTitle || 'Campaign Map',
-          canvasTheme: localThemeOverrideRef.current ? prev.canvasTheme : payload.canvasTheme,
+          rootCanvasTheme: payload.canvasTheme,
+          canvasTheme: localThemeOverrideRef.current
+            ? prev.canvasTheme
+            : activeSub?.canvasTheme || payload.canvasTheme,
           rootNodes: nextRootNodes,
           rootEdges: nextRootEdges,
           subMaps: nextSubMaps,
@@ -634,6 +627,11 @@ function PlayerScreenCanvas() {
     [baseNodes, isSnapshotPreview, spotlightTarget]
   )
 
+  const labelSizeVersion = useSyncExternalStore(
+    subscribeEdgeLabelSizes,
+    getEdgeLabelSizeVersion
+  )
+
   const {
     finalEdges,
     renderedNodes,
@@ -652,7 +650,8 @@ function PlayerScreenCanvas() {
         degrees,
         degreeMode,
         searchQuery,
-        lazyEdgeProxies: true
+        lazyEdgeProxies: true,
+        getLabelSize: getMeasuredEdgeLabelSize
       }),
     [
       decoratedBaseNodes,
@@ -662,7 +661,8 @@ function PlayerScreenCanvas() {
       connectionPresets,
       degrees,
       degreeMode,
-      searchQuery
+      searchQuery,
+      labelSizeVersion
     ]
   )
 

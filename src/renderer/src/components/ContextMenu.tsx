@@ -1,11 +1,13 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useStore } from '../store/useStore'
 import {
   BuiltinPortId,
   CustomPortSize,
   CustomPortVisibility,
   DragSnapOption,
+  LabelBuiltinPortId,
   PartyDisposition,
+  PerimeterAnchor,
   PerimeterSide
 } from '../types'
 import { GROUP_TINT_PALETTE, resolveGroupTint } from './nodes/GroupNode'
@@ -18,6 +20,7 @@ import {
   resolveDefaultNodePortAccent
 } from '../utils/colorUtils'
 import {
+  buildEdgeProxyBorderGeometry,
   buildNodeBorderGeometry,
   CUSTOM_PORT_SHAPES,
   CUSTOM_PORT_SHAPE_LABELS,
@@ -28,22 +31,30 @@ import {
   DRAG_SNAP_LABELS,
   DRAG_SNAP_OPTIONS,
   formatPerimeterAnchorDescription,
+  getDefaultLabelPortStyleForId,
   getDefaultPortStyleForId,
   getNodeStackBounds,
   hasModifiedBuiltinPorts,
+  hasModifiedLabelBuiltinPorts,
   isBuiltinPerimeterPortId,
   isBuiltinPortModified,
+  isLabelBuiltinPortId,
+  isLabelBuiltinPortModified,
   isNodeEffectivelyLocked,
   PERIMETER_SIDES,
   PERIMETER_SIDE_LABELS,
   projectPointToNodePerimeter,
+  resolveActiveEdgeLabelPorts,
   resolveActivePerimeterPorts,
+  resolveEffectiveEdgePerimeterAnchor,
+  resolvePerimeterAnchorPoint,
   resolvePortDisplayName,
   sanitizeCustomPortShape,
   sanitizeCustomPortSize,
   sanitizeCustomPortVisibility,
   tidySelectedNodesGrid
 } from '../utils/graphPipeline'
+import { getMeasuredEdgeLabelSize } from '../utils/edgeLabelMetrics'
 import {
   Plus,
   CircleDot,
@@ -78,7 +89,14 @@ import {
   Download,
   Unlink,
   ArrowUpRight,
-  FolderPlus
+  FolderPlus,
+  AlignHorizontalJustifyCenter,
+  AlignVerticalJustifyCenter,
+  Minus,
+  Spline,
+  Crosshair,
+  RefreshCw,
+  Package
 } from 'lucide-react'
 
 export type ContextMenuState =
@@ -111,6 +129,7 @@ export type ContextMenuState =
       flowX: number
       flowY: number
       edgeId: string
+      labelAnchor?: PerimeterAnchor
     }
   | {
       mode: 'pane'
@@ -133,8 +152,25 @@ export type ContextMenuState =
       mode: 'custom-port'
       screenX: number
       screenY: number
-      nodeId: string
+      nodeId?: string
+      edgeId?: string
       portId: string
+      focusName?: boolean
+    }
+  | {
+      mode: 'edge-anchor'
+      screenX: number
+      screenY: number
+      edgeId: string
+      waypointId: string
+      waypointIndex: number
+    }
+  | {
+      mode: 'edge-endpoint'
+      screenX: number
+      screenY: number
+      edgeId: string
+      which: 'source' | 'target'
     }
 
 interface ContextMenuProps {
@@ -154,6 +190,8 @@ interface ContextMenuProps {
   onRequestImportSubMap?: (ownerNodeId: string) => void
   onRequestExportSubMap?: (ownerNodeId: string) => void
   onJumpCanonicalNode?: (canonicalNodeId: string) => void
+  onRequestUngroup?: (groupId: string) => void
+  onRequestPackGroupToSubMap?: (groupId: string) => void
 }
 
 const QUICK_ENTITY_TYPES = [
@@ -185,13 +223,20 @@ export default function ContextMenu({
   onFitView,
   onRequestImportSubMap,
   onRequestExportSubMap,
-  onJumpCanonicalNode
+  onJumpCanonicalNode,
+  onRequestUngroup,
+  onRequestPackGroupToSubMap
 }: ContextMenuProps) {
   const anchorRef = useRef<HTMLDivElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
   const groupRef = useRef<HTMLDivElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
   const suppressToggleCloseRef = useRef(false)
+  const portNameInputRef = useRef<HTMLInputElement>(null)
+  const portNameHistoryPushedRef = useRef(false)
+  const pendingSelectNameRef = useRef(false)
+  const expectedPortLabelRef = useRef('')
+  const [portLabelDraft, setPortLabelDraft] = useState('')
 
   const {
     campaignEdition,
@@ -203,6 +248,7 @@ export default function ContextMenu({
     activeMapStack,
     enterSubMap,
     createBlankSubMap,
+    syncGroupMembersToSubMap,
     detachSubMap,
     unlinkNodeFromCanonical,
     promoteNodeToOvermap,
@@ -232,8 +278,17 @@ export default function ContextMenu({
     removeCustomPort,
     resetBuiltinPorts,
     applyPortStyleToAllNodePorts,
+    addEdgeLabelPort,
+    updateEdgeLabelPort,
+    removeEdgeLabelPort,
+    resetEdgeLabelBuiltinPorts,
+    applyLabelPortStyleToAll,
     resetEdgeEndpointAnchors,
+    updateEdgeEndpointAnchor,
     addWaypoint,
+    insertWaypointAdjacent,
+    alignWaypoint,
+    removeWaypoint,
     clearWaypoints,
     copySelection,
     pasteClipboard,
@@ -242,6 +297,48 @@ export default function ContextMenu({
     dragSnapSize,
     setDragSnapOption
   } = useStore()
+
+  useEffect(() => {
+    portNameHistoryPushedRef.current = false
+    if (menu?.mode !== 'custom-port') {
+      pendingSelectNameRef.current = false
+      return
+    }
+    const st = useStore.getState()
+    let rawLabel = ''
+    if (menu.edgeId) {
+      const edge = st.edges.find((ed) => ed.id === menu.edgeId)
+      const p = edge
+        ? resolveActiveEdgeLabelPorts(edge.data).find((item) => item.id === menu.portId)
+        : undefined
+      rawLabel = p?.label ?? ''
+    } else if (menu.nodeId) {
+      const node = st.nodes.find((n) => n.id === menu.nodeId)
+      const isGrp = Boolean(node && (node.type === 'groupRegion' || node.data?.isGroup))
+      const p = node
+        ? resolveActivePerimeterPorts(node.data, isGrp).find((item) => item.id === menu.portId)
+        : undefined
+      rawLabel = p?.label ?? ''
+    }
+    pendingSelectNameRef.current = Boolean(menu.focusName)
+    expectedPortLabelRef.current = rawLabel
+    setPortLabelDraft(rawLabel)
+  }, [menu])
+
+  useEffect(() => {
+    if (menu?.mode !== 'custom-port' || !pendingSelectNameRef.current) return
+    const input = portNameInputRef.current
+    if (!input || input.disabled) {
+      pendingSelectNameRef.current = false
+      return
+    }
+    if (input.value !== expectedPortLabelRef.current) return
+    pendingSelectNameRef.current = false
+    requestAnimationFrame(() => {
+      input.focus({ preventScroll: true })
+      input.select()
+    })
+  }, [menu, portLabelDraft])
 
   // Sync popover open/close with `menu` state and position against zero-size anchor
   useLayoutEffect(() => {
@@ -255,14 +352,18 @@ export default function ContextMenu({
         popover.hidePopover()
         suppressToggleCloseRef.current = false
       }
-      if (previousFocusRef.current && document.contains(previousFocusRef.current)) {
-        try {
-          ;(previousFocusRef.current as any).focus({ preventScroll: true, focusVisible: false })
-        } catch {
-          previousFocusRef.current.focus({ preventScroll: true })
-        }
-      }
+      const restoreTarget = previousFocusRef.current
       previousFocusRef.current = null
+      if (restoreTarget && document.contains(restoreTarget)) {
+        requestAnimationFrame(() => {
+          if (!document.contains(restoreTarget)) return
+          try {
+            ;(restoreTarget as any).focus({ preventScroll: true, focusVisible: false })
+          } catch {
+            restoreTarget.focus({ preventScroll: true })
+          }
+        })
+      }
       return
     }
 
@@ -310,8 +411,18 @@ export default function ContextMenu({
       popover.style.top = ''
     }
 
-    const firstBtn = groupRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')
-    firstBtn?.focus({ preventScroll: true })
+    if (
+      menu.mode === 'custom-port' &&
+      menu.focusName &&
+      portNameInputRef.current &&
+      !portNameInputRef.current.disabled
+    ) {
+      portNameInputRef.current.focus({ preventScroll: true })
+      portNameInputRef.current.select()
+    } else {
+      const firstBtn = groupRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')
+      firstBtn?.focus({ preventScroll: true })
+    }
   }, [menu])
 
   // Sync native light-dismiss (`Escape` or outside click) back into React state
@@ -348,6 +459,17 @@ export default function ContextMenu({
           item.getAttribute('aria-disabled') !== 'true'
       )
 
+    const isTextInputFocused = () => {
+      const el = document.activeElement as HTMLElement | null
+      if (!el) return false
+      if (el.tagName === 'TEXTAREA') return true
+      if (el.tagName === 'INPUT') {
+        const type = (el as HTMLInputElement).type
+        return type !== 'range' && type !== 'color' && type !== 'checkbox' && type !== 'radio'
+      }
+      return Boolean(el.isContentEditable)
+    }
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -355,6 +477,7 @@ export default function ContextMenu({
         onClose()
         return
       }
+      if (isTextInputFocused()) return
 
       const items = getItems()
       if (items.length === 0) return
@@ -379,6 +502,7 @@ export default function ContextMenu({
     }
 
     const handlePointerMove = (event: PointerEvent) => {
+      if (isTextInputFocused() && group.contains(document.activeElement)) return
       const btn = (event.target as HTMLElement | null)?.closest('button')
       if (btn && group.contains(btn) && !btn.disabled && document.activeElement !== btn) {
         try {
@@ -502,6 +626,29 @@ export default function ContextMenu({
     )
     const isInsideSubMap = activeMapStack.length > 0
     const isLinked = Boolean(targetNode.data.linkedEntityId)
+    const isTargetGroup = targetNode.type === 'groupRegion' || Boolean(targetNode.data?.isGroup)
+    const groupMembers = isTargetGroup
+      ? nodes.filter(
+          (n) =>
+            n.data?.groupId === targetNode.id &&
+            n.type !== 'groupRegion' &&
+            !n.data?.isGroup &&
+            (!hideSecretsLocal || !n.data?.isHidden)
+        )
+      : []
+    const missingMembersCount =
+      isTargetGroup && attachedSubMap
+        ? (() => {
+            const repIds = new Set<string>()
+            for (const sn of attachedSubMap.nodes || []) {
+              repIds.add(sn.id)
+              if (sn.data?.linkedEntityId) repIds.add(sn.data.linkedEntityId)
+            }
+            return groupMembers.filter(
+              (m) => !repIds.has(m.id) && !(m.data?.linkedEntityId && repIds.has(m.data.linkedEntityId))
+            ).length
+          })()
+        : 0
 
     if (!canSeeSubMap && !canModify && !isLinked) return null
 
@@ -522,6 +669,44 @@ export default function ContextMenu({
           >
             <span className="flex items-center gap-2 font-bold text-sky-600 dark:text-sky-400">
               <Layers size={13} /> Open Nested Map ({attachedSubMap.nodes.length})
+            </span>
+          </button>
+        )}
+        {isTargetGroup && canSeeSubMap && canModify && missingMembersCount > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              const added = syncGroupMembersToSubMap(targetNode.id)
+              if (added > 0) {
+                window.dispatchEvent(
+                  new CustomEvent('dcc:announce', {
+                    detail: {
+                      message: `Synced ${added} new ${added === 1 ? 'member' : 'members'} into ${targetNode.data.label}'s nested map`
+                    }
+                  })
+                )
+              }
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2 font-semibold text-emerald-700 dark:text-emerald-300">
+              <RefreshCw size={13} /> Sync +{missingMembersCount}{' '}
+              {missingMembersCount === 1 ? 'Member' : 'Members'} to Map
+            </span>
+          </button>
+        )}
+        {!canSeeSubMap && canModify && isTargetGroup && groupMembers.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              onRequestPackGroupToSubMap?.(targetNode.id)
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2 font-semibold text-sky-600 dark:text-sky-400">
+              <Package size={13} /> Pack Members into Sub-Map ({groupMembers.length})…
             </span>
           </button>
         )}
@@ -603,7 +788,8 @@ export default function ContextMenu({
               className={itemClass}
             >
               <span className="flex items-center gap-2 font-semibold text-sky-600 dark:text-sky-400">
-                <ArrowUpRight size={13} /> Jump to Overmap Entity
+                <ArrowUpRight size={13} />{' '}
+                {isTargetGroup ? 'Jump to Overmap Group' : 'Jump to Overmap Entity'}
               </span>
             </button>
             {canModify && (
@@ -643,34 +829,50 @@ export default function ContextMenu({
   let bodyContent: React.ReactNode = null
 
   if (menu?.mode === 'custom-port') {
-    const targetNode = nodes.find((n) => n.id === menu.nodeId)
+    const isEdgeLabelPort = Boolean(menu.edgeId)
+    const targetEdge = isEdgeLabelPort ? edges.find((e) => e.id === menu.edgeId) : undefined
+    const targetNode =
+      !isEdgeLabelPort && menu.nodeId ? nodes.find((n) => n.id === menu.nodeId) : undefined
     const isGroupTarget = Boolean(
       targetNode && (targetNode.type === 'groupRegion' || targetNode.data?.isGroup)
     )
-    const activePorts = targetNode
-      ? resolveActivePerimeterPorts(targetNode.data, isGroupTarget)
-      : []
+    const activePorts = targetEdge
+      ? resolveActiveEdgeLabelPorts(targetEdge.data)
+      : targetNode
+        ? resolveActivePerimeterPorts(targetNode.data, isGroupTarget)
+        : []
     const port = activePorts.find((p) => p.id === menu.portId)
-    if (targetNode && port) {
-      menuLabel = 'Connection Point Options'
+    if ((targetNode || targetEdge) && port) {
+      menuLabel = isEdgeLabelPort ? 'Label Connection Point Options' : 'Connection Point Options'
       widthClass = 'w-64'
       const nodeById = new Map(nodes.map((n) => [n.id, n]))
-      const canEditPort =
-        !isNodeEffectivelyLocked(targetNode, nodeById) &&
-        (!isPlayerEdition || Boolean(targetNode.data?.isPlayerCreated))
+      const canEditPort = targetEdge
+        ? !isPlayerEdition || Boolean(targetEdge.data?.isPlayerCreated)
+        : Boolean(
+            targetNode &&
+              !isNodeEffectivelyLocked(targetNode, nodeById) &&
+              (!isPlayerEdition || Boolean(targetNode.data?.isPlayerCreated))
+          )
       const isDarkSurface =
         canvasTheme === 'arcane' || (canvasTheme === 'modern' && isDarkMode)
-      const customCategory = customEntityTypes.find((c) => c.label === targetNode.data?.entityType)
-      const defaultPortAccent = isGroupTarget
-        ? resolveGroupTint(targetNode.data?.groupColor, targetNode.data?.groupCustomColor).swatchHex
-        : resolveDefaultNodePortAccent({
-            entityType: targetNode.data?.entityType,
-            customCategoryColor: customCategory?.color,
-            isDarkSurface: targetNode.data?.bgColor
-              ? isHexColorDark(targetNode.data.bgColor)
-              : isDarkSurface
-          })
-      const defaults = getDefaultPortStyleForId(port.id, isGroupTarget)
+      const customCategory = targetNode
+        ? customEntityTypes.find((c) => c.label === targetNode.data?.entityType)
+        : undefined
+      const defaultPortAccent = targetEdge
+        ? normalizeHexColor(targetEdge.data?.color) || '#3b82f6'
+        : isGroupTarget
+          ? resolveGroupTint(targetNode!.data?.groupColor, targetNode!.data?.groupCustomColor)
+              .swatchHex
+          : resolveDefaultNodePortAccent({
+              entityType: targetNode!.data?.entityType,
+              customCategoryColor: customCategory?.color,
+              isDarkSurface: targetNode!.data?.bgColor
+                ? isHexColorDark(targetNode!.data.bgColor)
+                : isDarkSurface
+            })
+      const defaults = targetEdge
+        ? getDefaultLabelPortStyleForId(port.id)
+        : getDefaultPortStyleForId(port.id, isGroupTarget)
       const portShape = sanitizeCustomPortShape(port.shape, defaults.shape)
       const portSize = sanitizeCustomPortSize(port.size, defaults.size)
       const portVis = sanitizeCustomPortVisibility(port.visibility, defaults.visibility)
@@ -678,21 +880,77 @@ export default function ContextMenu({
       const resolvedPortColor = customPortHex || defaultPortAccent
       const displayName = resolvePortDisplayName(port)
       const pct = Math.round(port.offset * 100)
-      const isBuiltin = isBuiltinPerimeterPortId(port.id)
-      const canResetBuiltin = isBuiltin && isBuiltinPortModified(port, isGroupTarget)
+      const isBuiltin = targetEdge
+        ? isLabelBuiltinPortId(port.id)
+        : isBuiltinPerimeterPortId(port.id)
+      const canResetBuiltin = targetEdge
+        ? isBuiltin && isLabelBuiltinPortModified(port)
+        : isBuiltin && isBuiltinPortModified(port, isGroupTarget)
+      const updatePort = (patch: any, recordHistory = true) => {
+        if (targetEdge) updateEdgeLabelPort(targetEdge.id, port.id, patch, recordHistory)
+        else if (targetNode) updateCustomPort(targetNode.id, port.id, patch, recordHistory)
+      }
+      const applyAllPorts = () => {
+        if (targetEdge) applyLabelPortStyleToAll(targetEdge.id, port.id)
+        else if (targetNode) applyPortStyleToAllNodePorts(targetNode.id, port.id)
+      }
+      const resetThisBuiltin = () => {
+        if (targetEdge) resetEdgeLabelBuiltinPorts(targetEdge.id, port.id as LabelBuiltinPortId)
+        else if (targetNode) resetBuiltinPorts(targetNode.id, port.id as BuiltinPortId)
+      }
+      const deleteThisPort = () => {
+        if (targetEdge) removeEdgeLabelPort(targetEdge.id, port.id)
+        else if (targetNode) removeCustomPort(targetNode.id, port.id)
+      }
 
       bodyContent = (
         <>
-          <div className="px-3 py-1.5 flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-700/70">
-            <span className="flex items-center gap-1.5 min-w-0">
-              <PortShapePreviewGlyph
-                shape={portShape}
-                color={resolvedPortColor}
-                isDark={isDarkMode}
-              />
-              <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
-                {displayName}
+          <div className="px-2.5 py-1.5 flex items-center justify-between gap-1.5 border-b border-slate-100 dark:border-slate-700/70">
+            <span className="flex items-center gap-1 min-w-0 flex-1">
+              <span className="shrink-0 pl-0.5">
+                <PortShapePreviewGlyph
+                  shape={portShape}
+                  color={resolvedPortColor}
+                  isDark={isDarkMode}
+                />
               </span>
+              <input
+                ref={portNameInputRef}
+                type="text"
+                aria-label="Connection point name"
+                placeholder={displayName}
+                value={portLabelDraft}
+                disabled={!canEditPort}
+                onFocus={() => {
+                  portNameHistoryPushedRef.current = false
+                }}
+                onBlur={() => {
+                  portNameHistoryPushedRef.current = false
+                  setPortLabelDraft((prev) => prev.trim())
+                }}
+                onChange={(e) => {
+                  const nextVal = e.target.value
+                  setPortLabelDraft(nextVal)
+                  if (!portNameHistoryPushedRef.current) {
+                    useStore.getState().pushHistory(true)
+                    portNameHistoryPushedRef.current = true
+                  }
+                  updatePort({ label: nextVal }, false)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    e.nativeEvent.stopImmediatePropagation()
+                    portNameHistoryPushedRef.current = false
+                    requestAnimationFrame(() => onClose())
+                  }
+                }}
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+                title={canEditPort ? 'Type to rename connection point (Enter to close)' : undefined}
+                className="flex-1 min-w-0 bg-transparent hover:bg-slate-100/80 dark:hover:bg-slate-800/80 focus:bg-white dark:focus:bg-slate-900 border border-transparent hover:border-slate-200 dark:hover:border-slate-700 focus:border-blue-500 rounded px-1.5 py-0.5 text-[11px] font-bold text-slate-800 dark:text-slate-100 placeholder-slate-400 outline-none transition-colors disabled:opacity-60"
+              />
               {isBuiltin && (
                 <span className="px-1 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-[9px] font-semibold text-slate-500 dark:text-slate-400 shrink-0">
                   Default
@@ -715,7 +973,7 @@ export default function ContextMenu({
                     type="button"
                     disabled={!canEditPort}
                     aria-pressed={activeSide}
-                    onClick={() => updateCustomPort(targetNode.id, port.id, { side: s }, true)}
+                    onClick={() => updatePort({ side: s }, true)}
                     className={`py-0.5 min-h-6 rounded border text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
                       activeSide
                         ? 'bg-blue-600 text-white border-blue-600'
@@ -748,12 +1006,7 @@ export default function ContextMenu({
                   useStore.getState().pushHistory(true)
                 }}
                 onChange={(e) =>
-                  updateCustomPort(
-                    targetNode.id,
-                    port.id,
-                    { offset: parseInt(e.target.value, 10) / 100 },
-                    false
-                  )
+                  updatePort({ offset: parseInt(e.target.value, 10) / 100 }, false)
                 }
                 className="flex-1 cursor-pointer h-1.5"
               />
@@ -777,7 +1030,7 @@ export default function ContextMenu({
                     type="button"
                     disabled={!canEditPort}
                     aria-pressed={active}
-                    onClick={() => updateCustomPort(targetNode.id, port.id, { shape: sh }, true)}
+                    onClick={() => updatePort({ shape: sh }, true)}
                     className={`px-1.5 py-1 min-h-6 rounded border text-[10px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-40 ${
                       active
                         ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-500 text-blue-700 dark:text-blue-200'
@@ -811,7 +1064,7 @@ export default function ContextMenu({
                       type="button"
                       disabled={!canEditPort}
                       aria-pressed={active}
-                      onClick={() => updateCustomPort(targetNode.id, port.id, { size: sz }, true)}
+                      onClick={() => updatePort({ size: sz }, true)}
                       className={`px-2 py-0.5 min-h-6 rounded border text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-40 ${
                         active
                           ? 'bg-blue-600 text-white border-blue-600'
@@ -839,9 +1092,7 @@ export default function ContextMenu({
                       disabled={!canEditPort}
                       aria-pressed={active}
                       title={CUSTOM_PORT_VISIBILITY_LABELS[vis]}
-                      onClick={() =>
-                        updateCustomPort(targetNode.id, port.id, { visibility: vis }, true)
-                      }
+                      onClick={() => updatePort({ visibility: vis }, true)}
                       className={`px-1.5 py-1 min-h-6 rounded border text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
                         active
                           ? 'bg-blue-600 text-white border-blue-600'
@@ -866,9 +1117,7 @@ export default function ContextMenu({
                 type="button"
                 disabled={!canEditPort}
                 aria-pressed={!customPortHex}
-                onClick={() =>
-                  updateCustomPort(targetNode.id, port.id, { color: undefined }, true)
-                }
+                onClick={() => updatePort({ color: undefined }, true)}
                 className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40 ${
                   !customPortHex
                     ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-500 text-blue-700 dark:text-blue-200'
@@ -880,7 +1129,7 @@ export default function ContextMenu({
                   style={{ backgroundColor: defaultPortAccent }}
                   className="dcc-color-swatch w-2.5 h-2.5 rounded-full border border-black/20 dark:border-white/30"
                 />
-                <span>Match Border</span>
+                <span>{targetEdge ? 'Match Line' : 'Match Border'}</span>
               </button>
             </div>
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -894,9 +1143,7 @@ export default function ContextMenu({
                     aria-label={sw.label}
                     aria-pressed={selectedSwatch}
                     title={sw.label}
-                    onClick={() =>
-                      updateCustomPort(targetNode.id, port.id, { color: sw.hex }, true)
-                    }
+                    onClick={() => updatePort({ color: sw.hex }, true)}
                     style={{ backgroundColor: sw.hex }}
                     className={`dcc-color-swatch w-5 h-5 rounded-full border inline-flex items-center justify-center transition-transform cursor-pointer disabled:opacity-40 ${
                       selectedSwatch
@@ -923,14 +1170,7 @@ export default function ContextMenu({
             type="button"
             disabled={!canEditPort}
             aria-pressed={Boolean(port.showLabel)}
-            onClick={() =>
-              updateCustomPort(
-                targetNode.id,
-                port.id,
-                { showLabel: !port.showLabel },
-                true
-              )
-            }
+            onClick={() => updatePort({ showLabel: !port.showLabel }, true)}
             className={itemClass}
           >
             <span className="flex items-center gap-2">
@@ -945,7 +1185,7 @@ export default function ContextMenu({
               type="button"
               disabled={!canEditPort}
               onClick={() => {
-                applyPortStyleToAllNodePorts(targetNode.id, port.id)
+                applyAllPorts()
                 onClose()
               }}
               className={itemClass}
@@ -962,7 +1202,7 @@ export default function ContextMenu({
               type="button"
               disabled={!canEditPort}
               onClick={() => {
-                resetBuiltinPorts(targetNode.id, port.id as BuiltinPortId)
+                resetThisBuiltin()
                 onClose()
               }}
               className={itemClass}
@@ -978,7 +1218,7 @@ export default function ContextMenu({
             type="button"
             disabled={!canEditPort}
             onClick={() => {
-              removeCustomPort(targetNode.id, port.id)
+              deleteThisPort()
               onClose()
             }}
             className="w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center justify-between gap-3 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 focus-visible:bg-red-50 dark:focus-visible:bg-red-950/40 outline-none transition-colors cursor-pointer disabled:opacity-40"
@@ -988,7 +1228,7 @@ export default function ContextMenu({
               <span>Remove Connection Point</span>
             </span>
             <span className="text-[10px] opacity-75" aria-hidden="true">
-              Alt+Click
+              Ctrl+Alt+Click
             </span>
           </button>
         </>
@@ -1381,6 +1621,8 @@ export default function ContextMenu({
             {groupNode.data.label} · {memberCount} {memberCount === 1 ? 'entity' : 'entities'}
           </div>
 
+          {renderNestedMapMenuItems(groupNode, canModifyGroup)}
+
           {canModifyGroup && (
             <>
               <button
@@ -1720,15 +1962,17 @@ export default function ContextMenu({
             </span>
           </button>
 
-          {renderNestedMapMenuItems(groupNode, canModifyGroup)}
-
           {canModifyGroup && (
             <>
               <hr className="my-1 border-slate-200 dark:border-slate-700" />
               <button
                 type="button"
                 onClick={() => {
-                  ungroupNodes(menu.groupId)
+                  if (onRequestUngroup) {
+                    onRequestUngroup(menu.groupId)
+                  } else {
+                    ungroupNodes(menu.groupId)
+                  }
                   onClose()
                 }}
                 className={itemClass}
@@ -2184,6 +2428,34 @@ export default function ContextMenu({
                   <GitCommitHorizontal size={13} /> Add Anchor Point Here
                 </span>
               </button>
+              {targetEdge.data?.label && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    addEdgeLabelPort(menu.edgeId, menu.labelAnchor)
+                    onClose()
+                  }}
+                  className={itemClass}
+                >
+                  <span className="flex items-center gap-2">
+                    <CircleDot size={13} className="text-amber-500" /> Add Connection Point on Label
+                  </span>
+                </button>
+              )}
+              {targetEdge.data?.label && hasModifiedLabelBuiltinPorts(targetEdge.data) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetEdgeLabelBuiltinPorts(menu.edgeId)
+                    onClose()
+                  }}
+                  className={itemClass}
+                >
+                  <span className="flex items-center gap-2">
+                    <RotateCcw size={13} className="text-amber-500" /> Restore Default Label Points
+                  </span>
+                </button>
+              )}
               {hasWaypoints && (
                 <button
                   type="button"
@@ -2295,6 +2567,337 @@ export default function ContextMenu({
               Select connection to add Party Notes in the right panel.
             </div>
           )}
+        </>
+      )
+    }
+  } else if (menu?.mode === 'edge-anchor') {
+    const targetEdge = edges.find((e) => e.id === menu.edgeId)
+    const waypoints = targetEdge?.data?.waypoints || []
+    const wpIndex = waypoints.findIndex((w) => w.id === menu.waypointId)
+    const canModifyEdge = Boolean(
+      targetEdge && (!isPlayerEdition || targetEdge.data?.isPlayerCreated)
+    )
+    if (targetEdge && wpIndex >= 0 && canModifyEdge) {
+      widthClass = 'w-60'
+      const isStraightCurve = targetEdge.data?.pathStyle === 'straight'
+      menuLabel = `Curve Anchor ${wpIndex + 1} Options`
+      bodyContent = (
+        <>
+          <div className="px-3 py-1.5 border-b border-slate-100 dark:border-slate-700/70 mb-1">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+              Curve Anchor {wpIndex + 1} of {waypoints.length}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              {targetEdge.data?.label || 'Connection'}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              insertWaypointAdjacent(menu.edgeId, menu.waypointId, 'before')
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <Plus size={13} className="text-blue-500" /> Insert Anchor Before
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              insertWaypointAdjacent(menu.edgeId, menu.waypointId, 'after')
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <Plus size={13} className="text-blue-500" /> Insert Anchor After
+            </span>
+          </button>
+          <hr className="my-1 border-slate-200 dark:border-slate-700" />
+          <div className="px-3 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Align Anchor
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              alignWaypoint(menu.edgeId, menu.waypointId, 'horizontal')
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <AlignHorizontalJustifyCenter size={13} /> Align Horizontally
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              alignWaypoint(menu.edgeId, menu.waypointId, 'vertical')
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <AlignVerticalJustifyCenter size={13} /> Align Vertically
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              alignWaypoint(menu.edgeId, menu.waypointId, 'line')
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <Minus size={13} /> Snap to Straight Line
+            </span>
+          </button>
+          <hr className="my-1 border-slate-200 dark:border-slate-700" />
+          <button
+            type="button"
+            onClick={() => {
+              updateEdgeData(
+                menu.edgeId,
+                { pathStyle: isStraightCurve ? 'smooth' : 'straight' },
+                true
+              )
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <Spline size={13} />
+              {isStraightCurve ? 'Switch to Smooth Curve' : 'Switch to Straight Segments'}
+            </span>
+          </button>
+          <hr className="my-1 border-slate-200 dark:border-slate-700" />
+          <button
+            type="button"
+            onClick={() => {
+              removeWaypoint(menu.edgeId, menu.waypointId)
+              onClose()
+            }}
+            className="w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center justify-between gap-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 focus-visible:bg-red-50 dark:focus-visible:bg-red-900/30 outline-none transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Trash2 size={13} /> Delete This Anchor
+            </span>
+            <span className="text-[10px] opacity-75" aria-hidden="true">
+              Alt+Click
+            </span>
+          </button>
+          {waypoints.length > 1 && (
+            <button
+              type="button"
+              onClick={() => {
+                clearWaypoints(menu.edgeId)
+                onClose()
+              }}
+              className={itemClass}
+            >
+              <span className="flex items-center gap-2">
+                <RotateCcw size={13} /> Reset Curve Routing
+              </span>
+            </button>
+          )}
+        </>
+      )
+    }
+  } else if (menu?.mode === 'edge-endpoint') {
+    const targetEdge = edges.find((e) => e.id === menu.edgeId)
+    const hostId = targetEdge
+      ? menu.which === 'source'
+        ? targetEdge.source
+        : targetEdge.target
+      : ''
+    const isProxyHost = hostId.startsWith('proxy-')
+    const hostParentEdge = isProxyHost ? edges.find((e) => e.id === hostId.slice(6)) : undefined
+    const hostNode = !isProxyHost ? nodes.find((n) => n.id === hostId) : undefined
+    const hasHost = Boolean(
+      targetEdge && (hostNode || (hostParentEdge && hostParentEdge.data?.label))
+    )
+    const canModifyEdge = Boolean(
+      hasHost && (!isPlayerEdition || targetEdge?.data?.isPlayerCreated)
+    )
+    if (targetEdge && canModifyEdge) {
+      widthClass = 'w-64'
+      const whichLabel = menu.which === 'source' ? 'Source Endpoint' : 'Target Endpoint'
+      const handleId =
+        menu.which === 'source' ? targetEdge.sourceHandle : targetEdge.targetHandle
+      const explicitAnchor =
+        menu.which === 'source' ? targetEdge.data?.sourceAnchor : targetEdge.data?.targetAnchor
+      const fallbackSide: PerimeterSide = menu.which === 'source' ? 'right' : 'left'
+      const resolved = resolveEffectiveEdgePerimeterAnchor({
+        handleId,
+        explicitAnchor,
+        nodeData: hostNode?.data,
+        edgeLabelData: hostParentEdge?.data,
+        fallbackSide
+      })
+      const geom = hostParentEdge
+        ? buildEdgeProxyBorderGeometry(hostParentEdge, nodes, edges, {
+            hideSecrets: isPlayerEdition,
+            getLabelSize: getMeasuredEdgeLabelSize
+          })
+        : buildNodeBorderGeometry(hostNode!, edges)
+      const currentPt = resolvePerimeterAnchorPoint(resolved.anchor, geom, 0)
+      const activePorts = hostParentEdge
+        ? resolveActiveEdgeLabelPorts(hostParentEdge.data)
+        : resolveActivePerimeterPorts(
+            hostNode!.data,
+            hostNode!.type === 'groupRegion' || Boolean(hostNode!.data?.isGroup)
+          )
+      let closestPort = null as (typeof activePorts)[number] | null
+      let closestDist = Infinity
+      for (const port of activePorts) {
+        const portPt = resolvePerimeterAnchorPoint({ side: port.side, offset: port.offset }, geom, 0)
+        const dist = Math.hypot(portPt.x - currentPt.x, portPt.y - currentPt.y)
+        if (dist < closestDist) {
+          closestDist = dist
+          closestPort = port
+        }
+      }
+      const canSnapToClosestPort = Boolean(
+        closestPort && (closestPort.id !== resolved.customPort?.id || closestDist > 4)
+      )
+      const hasAnyCustomEndpoint = Boolean(
+        targetEdge.data?.sourceAnchor ||
+          targetEdge.data?.targetAnchor ||
+          targetEdge.sourceHandle?.startsWith('cp-') ||
+          targetEdge.targetHandle?.startsWith('cp-')
+      )
+      const hostDisplayLabel = hostParentEdge
+        ? `Label "${hostParentEdge.data?.label || 'Connection'}"`
+        : hostNode?.data?.label || 'Entity'
+
+      menuLabel = `${whichLabel} Options`
+      bodyContent = (
+        <>
+          <div className="px-3 py-1.5 border-b border-slate-100 dark:border-slate-700/70 mb-1">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+              {whichLabel}
+            </div>
+            <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate font-medium">
+              {hostDisplayLabel} ·{' '}
+              {formatPerimeterAnchorDescription(resolved.anchor, resolved.customPort?.label)}
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={!resolved.isExplicitOrCustom}
+            onClick={() => {
+              updateEdgeEndpointAnchor(menu.edgeId, menu.which, { anchor: null }, true)
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <RotateCcw size={13} /> Reset to Default Side
+            </span>
+          </button>
+          {closestPort && (
+            <button
+              type="button"
+              disabled={!canSnapToClosestPort}
+              onClick={() => {
+                updateEdgeEndpointAnchor(
+                  menu.edgeId,
+                  menu.which,
+                  {
+                    anchor: { side: closestPort.side, offset: closestPort.offset },
+                    customPortId:
+                      !hostParentEdge && isBuiltinPerimeterPortId(closestPort.id)
+                        ? undefined
+                        : closestPort.id
+                  },
+                  true
+                )
+                onClose()
+              }}
+              className={itemClass}
+            >
+              <span className="flex items-center gap-2 truncate">
+                <Crosshair size={13} className="text-amber-500 shrink-0" />
+                <span className="truncate">
+                  Snap to Closest Port ({resolvePortDisplayName(closestPort)})
+                </span>
+              </span>
+            </button>
+          )}
+          {!resolved.customPort && (
+            <button
+              type="button"
+              onClick={() => {
+                const created = hostParentEdge
+                  ? addEdgeLabelPort(hostParentEdge.id, {
+                      side: resolved.anchor.side,
+                      offset: resolved.anchor.offset
+                    })
+                  : addCustomPort(hostNode!.id, {
+                      side: resolved.anchor.side,
+                      offset: resolved.anchor.offset
+                    })
+                if (created) {
+                  updateEdgeEndpointAnchor(
+                    menu.edgeId,
+                    menu.which,
+                    {
+                      anchor: { side: created.side, offset: created.offset },
+                      customPortId: created.id
+                    },
+                    false
+                  )
+                }
+                onClose()
+              }}
+              className={itemClass}
+            >
+              <span className="flex items-center gap-2">
+                <CircleDot size={13} className="text-amber-500" /> Create Custom Port Here
+              </span>
+            </button>
+          )}
+          <hr className="my-1 border-slate-200 dark:border-slate-700" />
+          <button
+            type="button"
+            onClick={() => {
+              reverseEdgeDirection(menu.edgeId)
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <ArrowLeftRight size={13} /> Swap Source &amp; Target
+            </span>
+          </button>
+          {hasAnyCustomEndpoint && (
+            <button
+              type="button"
+              onClick={() => {
+                resetEdgeEndpointAnchors(menu.edgeId)
+                onClose()
+              }}
+              className={itemClass}
+            >
+              <span className="flex items-center gap-2">
+                <RotateCcw size={13} /> Reset Both Endpoints
+              </span>
+            </button>
+          )}
+          <hr className="my-1 border-slate-200 dark:border-slate-700" />
+          <button
+            type="button"
+            onClick={() => {
+              onRequestDeleteEdge(menu.edgeId)
+              onClose()
+            }}
+            className="w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center gap-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 focus-visible:bg-red-50 dark:focus-visible:bg-red-900/30 outline-none transition-colors cursor-pointer"
+          >
+            <Trash2 size={13} /> {isPlayerEdition ? 'Delete Theory Link' : 'Delete Connection'}
+          </button>
         </>
       )
     }

@@ -14,7 +14,8 @@ import {
 import {
   cleanEdgeForPersistence,
   cleanNodeForPersistence,
-  sanitizeCustomPorts
+  sanitizeCustomPorts,
+  sanitizeLabelPorts
 } from './campaignSerializer'
 
 /**
@@ -78,12 +79,16 @@ export function sanitizeNodeForPlayers(
  */
 export function sanitizeEdgeForPlayers(edge: DndEdge): DndEdge {
   const cleaned = cleanEdgeForPersistence(edge)
-  const { dmNotes: _dm, isHidden: _hidden, ...publicData } = cleaned.data || {}
+  const { dmNotes: _dm, isHidden: _hidden, labelPorts, ...publicData } = cleaned.data || {}
+  const safeLabelPorts = sanitizeLabelPorts(labelPorts, true)
 
   return {
     ...cleaned,
     selected: false,
-    data: publicData
+    data: {
+      ...publicData,
+      ...(safeLabelPorts ? { labelPorts: safeLabelPorts } : {})
+    }
   }
 }
 

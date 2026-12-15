@@ -16,9 +16,13 @@ import {
 import {
   clampPerimeterOffset,
   getBuiltinPortSpec,
+  getDefaultLabelPortStyleForId,
   getDefaultPortStyleForId,
+  getLabelBuiltinPortSpec,
   isBuiltinPerimeterPortId,
   isBuiltinPortModified,
+  isLabelBuiltinPortId,
+  isLabelBuiltinPortModified,
   sanitizeCustomPortShape,
   sanitizeCustomPortSize,
   sanitizeCustomPortVisibility,
@@ -96,6 +100,75 @@ export function sanitizeCustomPorts(
   return cleaned.length > 0 ? cleaned : undefined
 }
 
+export function sanitizeLabelPorts(
+  raw: unknown,
+  hideSecrets = false
+): CustomPerimeterPort[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined
+  const seenIds = new Set<string>()
+  const cleaned: CustomPerimeterPort[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const id = typeof (item as any).id === 'string' ? (item as any).id.trim() : ''
+    if (!id || seenIds.has(id)) continue
+    seenIds.add(id)
+
+    const builtinSpec = getLabelBuiltinPortSpec(id)
+    const defaults = getDefaultLabelPortStyleForId(id)
+    const side = sanitizePerimeterSide((item as any).side, builtinSpec?.side ?? 'top')
+    const rawOffset = Number((item as any).offset)
+    const offset = clampPerimeterOffset(
+      Number.isFinite(rawOffset) ? rawOffset : (builtinSpec?.offset ?? 0.5)
+    )
+    const disabled = Boolean(builtinSpec && (item as any).disabled)
+
+    if (!builtinSpec && Boolean((item as any).disabled)) {
+      continue
+    }
+
+    const visibility = sanitizeCustomPortVisibility((item as any).visibility, defaults.visibility)
+    const isPublic = visibility === 'public' && !disabled
+    const label =
+      (!hideSecrets || isPublic) &&
+      typeof (item as any).label === 'string' &&
+      (item as any).label.trim()
+        ? (item as any).label.trim()
+        : undefined
+    const shape =
+      !hideSecrets || isPublic
+        ? sanitizeCustomPortShape((item as any).shape, defaults.shape)
+        : defaults.shape
+    const color =
+      !hideSecrets || isPublic ? normalizeHexColor((item as any).color) : undefined
+    const size =
+      !hideSecrets || isPublic
+        ? sanitizeCustomPortSize((item as any).size, defaults.size)
+        : defaults.size
+    const effectiveVisibility = !hideSecrets || isPublic ? visibility : defaults.visibility
+    const showLabel = Boolean((!hideSecrets || isPublic) && (item as any).showLabel)
+
+    const entry: CustomPerimeterPort = {
+      id,
+      side,
+      offset,
+      ...(label ? { label } : {}),
+      ...(shape !== defaults.shape ? { shape } : {}),
+      ...(color ? { color } : {}),
+      ...(size !== defaults.size ? { size } : {}),
+      ...(effectiveVisibility !== defaults.visibility ? { visibility: effectiveVisibility } : {}),
+      ...(showLabel ? { showLabel: true } : {}),
+      ...(disabled ? { disabled: true } : {})
+    }
+
+    if (isLabelBuiltinPortId(id) && !isLabelBuiltinPortModified(entry)) {
+      continue
+    }
+
+    cleaned.push(entry)
+  }
+  return cleaned.length > 0 ? cleaned : undefined
+}
+
 function sanitizePerimeterAnchor(
   raw: unknown,
   fallbackSide: 'top' | 'right' | 'bottom' | 'left'
@@ -108,6 +181,27 @@ function sanitizePerimeterAnchor(
     side: sanitizePerimeterSide((raw as any).side, fallbackSide),
     offset: clampPerimeterOffset((raw as any).offset)
   }
+}
+
+function sanitizeBannerPositionX(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return Math.min(100, Math.max(0, Math.round(raw)))
+  }
+  if (typeof raw === 'string') {
+    const normalized = raw.trim().toLowerCase()
+    if (normalized === 'left') return 0
+    if (normalized === 'center') return 50
+    if (normalized === 'right') return 100
+  }
+  return undefined
+}
+
+function formatBannerPositionX(raw: unknown): string {
+  const normalized = sanitizeBannerPositionX(raw) ?? 50
+  if (normalized === 0) return 'Left (0%)'
+  if (normalized === 50) return 'Center (50%)'
+  if (normalized === 100) return 'Right (100%)'
+  return `${normalized}%`
 }
 
 export function cleanNodeForPersistence(node: DndNode): DndNode {
@@ -133,10 +227,14 @@ export function cleanNodeForPersistence(node: DndNode): DndNode {
       ? Math.round(restData.entityHeight)
       : undefined
   const sanitizedCustomPorts = sanitizeCustomPorts(restData.customPorts, isGroupNode, false)
+  const sanitizedBannerPositionX = isGroupNode
+    ? sanitizeBannerPositionX(restData.groupBannerPositionX)
+    : undefined
   const {
     entityWidth: _ew,
     entityHeight: _eh,
     customPorts: _cp,
+    groupBannerPositionX: _gbpx,
     ...cleanRestData
   } = restData
 
@@ -152,6 +250,9 @@ export function cleanNodeForPersistence(node: DndNode): DndNode {
       ...(sanitizedEntityWidth !== undefined ? { entityWidth: sanitizedEntityWidth } : {}),
       ...(sanitizedEntityHeight !== undefined ? { entityHeight: sanitizedEntityHeight } : {}),
       ...(sanitizedCustomPorts ? { customPorts: sanitizedCustomPorts } : {}),
+      ...(sanitizedBannerPositionX !== undefined
+        ? { groupBannerPositionX: sanitizedBannerPositionX }
+        : {}),
       ...(isGroupNode ? { isGroup: true, entityType: cleanRestData.entityType || 'Group' } : {}),
       publicNotes: resolvedPublic
     }
@@ -166,11 +267,13 @@ export function cleanEdgeForPersistence(edge: DndEdge): DndEdge {
     diffStatus: _ds,
     sourceAnchor: rawSourceAnchor,
     targetAnchor: rawTargetAnchor,
+    labelPorts: rawLabelPorts,
     ...restData
   } = edge.data || {}
 
   const sanitizedSourceAnchor = sanitizePerimeterAnchor(rawSourceAnchor, 'right')
   const sanitizedTargetAnchor = sanitizePerimeterAnchor(rawTargetAnchor, 'left')
+  const sanitizedLabelPorts = restData.label ? sanitizeLabelPorts(rawLabelPorts, false) : undefined
 
   return {
     id: edge.id,
@@ -182,7 +285,8 @@ export function cleanEdgeForPersistence(edge: DndEdge): DndEdge {
     data: {
       ...restData,
       ...(sanitizedSourceAnchor ? { sourceAnchor: sanitizedSourceAnchor } : {}),
-      ...(sanitizedTargetAnchor ? { targetAnchor: sanitizedTargetAnchor } : {})
+      ...(sanitizedTargetAnchor ? { targetAnchor: sanitizedTargetAnchor } : {}),
+      ...(sanitizedLabelPorts ? { labelPorts: sanitizedLabelPorts } : {})
     }
   }
 }
@@ -481,6 +585,18 @@ export function computeNodeDiffFields(
     pushScalar('Group Icon', b.groupIcon || 'Default', a.groupIcon || 'Default')
     pushScalar('Group Shape', b.groupShape || 'rounded', a.groupShape || 'rounded')
     pushScalar('Header Align', b.groupHeaderAlign || 'left', a.groupHeaderAlign || 'left')
+    pushScalar(
+      'Banner Size',
+      b.groupBannerCoverage != null ? `${Math.round(b.groupBannerCoverage)}%` : 'Default',
+      a.groupBannerCoverage != null ? `${Math.round(a.groupBannerCoverage)}%` : 'Default'
+    )
+    pushScalar('Banner Fit', b.groupBannerFit || 'cover', a.groupBannerFit || 'cover')
+    pushScalar('Banner Position', b.groupBannerPosition || 'top', a.groupBannerPosition || 'top')
+    pushScalar(
+      'Banner Horizontal',
+      formatBannerPositionX(b.groupBannerPositionX),
+      formatBannerPositionX(a.groupBannerPositionX)
+    )
   } else {
     pushScalar('Category', String(b.entityType || ''), String(a.entityType || ''))
     pushScalar('Card Color', b.bgColor || 'Default', a.bgColor || 'Default')
@@ -655,6 +771,11 @@ function nodeSignature(n: DndNode, hideSecrets: boolean): string {
     groupShape: d.groupShape || '',
     groupHeaderAlign: d.groupHeaderAlign || '',
     groupPortraitMode: d.groupPortraitMode || '',
+    groupBannerCoverage:
+      typeof d.groupBannerCoverage === 'number' ? Math.round(d.groupBannerCoverage) : null,
+    groupBannerFit: d.groupBannerFit || '',
+    groupBannerPosition: d.groupBannerPosition || '',
+    groupBannerPositionX: sanitizeBannerPositionX(d.groupBannerPositionX) ?? null,
     portrait: d.portrait ? 'has-portrait' : '',
     publicNotes: d.publicNotes ?? d.description ?? '',
     partyNotes: d.partyNotes || '',
@@ -691,6 +812,7 @@ function edgeSignature(e: DndEdge, hideSecrets: boolean): string {
     targetCustomPort: e.targetHandle?.startsWith('cp-') ? e.targetHandle : null,
     sourceAnchor: sanitizePerimeterAnchor(d.sourceAnchor, 'right') || null,
     targetAnchor: sanitizePerimeterAnchor(d.targetAnchor, 'left') || null,
+    labelPorts: sanitizeLabelPorts(d.labelPorts, hideSecrets) || null,
     label: d.label || '',
     color: d.color || '',
     lineStyle: d.lineStyle || 'solid',

@@ -7,13 +7,16 @@ import {
   CustomPortSize,
   CustomPortVisibility,
   DndEdge,
+  DndEdgeData,
   DndNode,
   DragSnapOption,
   DragSnapSize,
   EntityNodeData,
+  LabelBuiltinPortId,
   PerimeterAnchor,
   PerimeterSide
 } from '../types'
+import { computeEdgeMarkerMetrics } from '../components/edges/SharedEdgeMarkers'
 import { normalizeHexColor } from './colorUtils'
 import { resolveEdgeFilterKey } from './edgeFilters'
 
@@ -249,6 +252,8 @@ export function computeVisibleGraph(params: {
   searchQuery: string
   /** When true, only materialize EdgeProxyNodes for selected edges or edges that have proxy-attached child edges */
   lazyEdgeProxies?: boolean
+  /** Optional lookup returning live DOM-measured edge label pill sizes */
+  getLabelSize?: (edgeId: string) => { width: number; height: number } | undefined
 }): {
   displayNodes: DndNode[]
   displayEdges: DndEdge[]
@@ -270,7 +275,8 @@ export function computeVisibleGraph(params: {
     degrees,
     degreeMode,
     searchQuery,
-    lazyEdgeProxies = false
+    lazyEdgeProxies = false,
+    getLabelSize
   } = params
 
   // 1. Filter visible entity & group region nodes
@@ -499,6 +505,8 @@ export function computeVisibleGraph(params: {
     for (const e of finalEdges) {
       if (e.selected && e.data?.label) {
         markProxyChain(e.id)
+      } else if (e.data?.label && hasAlwaysVisibleLabelPort(e.data, hideSecrets)) {
+        markProxyChain(e.id)
       }
       if (e.source.startsWith('proxy-')) markProxyChain(e.source.slice(6))
       if (e.target.startsWith('proxy-')) markProxyChain(e.target.slice(6))
@@ -509,32 +517,53 @@ export function computeVisibleGraph(params: {
     if (!e.data?.label) continue
     if (requiredProxyEdgeIds && !requiredProxyEdgeIds.has(e.id)) continue
 
-    let lx = 0
-    let ly = 0
-    const s = nodeAndProxyById.get(e.source)
-    const t = nodeAndProxyById.get(e.target)
-    if (s && t) {
-      const { w: sw, h: sh } = resolveNodeSize(s)
-      const { w: tw, h: th } = resolveNodeSize(t)
-
-      const sx = s.position.x + sw / 2
-      const sy = s.position.y + sh / 2
-      const tx = t.position.x + tw / 2
-      const ty = t.position.y + th / 2
-
-      const mid = computeEdgeCurveMidpoint(sx, sy, tx, ty, e.data.waypoints, e.data.labelPos)
-      lx = mid.x
-      ly = mid.y
+    const box = resolveEdgeLabelBox(e, finalNodes, finalEdges, {
+      hideSecrets,
+      getLabelSize
+    })
+    const activeLabelPorts = resolveActiveEdgeLabelPorts(e.data)
+    const labelGeom: NodeBorderGeometryInput = {
+      positionAbsolute: { x: 0, y: 0 },
+      width: box.width,
+      height: box.height,
+      shape: 'label-pill',
+      scaleFactor: 1
     }
+    const handles = activeLabelPorts.map((port) => {
+      const pt = resolvePerimeterAnchorPoint(port, labelGeom, 0)
+      return {
+        id: port.id,
+        type: port.id === 'target' ? 'target' : 'source',
+        position: port.side,
+        x: Math.round((pt.x - 5) * 100) / 100,
+        y: Math.round((pt.y - 5) * 100) / 100,
+        width: 10,
+        height: 10
+      }
+    })
     const proxyNode = {
       id: `proxy-${e.id}`,
       type: 'edgeProxy',
-      position: { x: lx - 30, y: ly - 10 },
-      data: { edgeId: e.id, label: e.data.label, selected: e.selected },
+      position: { x: box.x, y: box.y },
+      width: box.width,
+      height: box.height,
+      initialWidth: box.width,
+      initialHeight: box.height,
+      measured: { width: box.width, height: box.height },
+      handles,
+      data: {
+        edgeId: e.id,
+        label: e.data.label,
+        color: e.data.color,
+        selected: e.selected,
+        labelPorts: e.data.labelPorts,
+        isPlayerCreated: e.data.isPlayerCreated,
+        isHidden: e.data.isHidden
+      },
       selectable: false,
       draggable: false,
       zIndex: 9000,
-      style: { width: 60, height: 20, zIndex: 9000, pointerEvents: 'none' }
+      style: { width: box.width, height: box.height, zIndex: 9000, pointerEvents: 'none' }
     }
     proxyNodes.push(proxyNode)
     nodeAndProxyById.set(proxyNode.id, proxyNode)
@@ -588,6 +617,123 @@ export function computeEdgeCurveMidpoint(
   }
 }
 
+function calculateBezierControlOffset(distance: number, curvature: number): number {
+  if (distance >= 0) return 0.5 * distance
+  return curvature * 25 * Math.sqrt(-distance)
+}
+
+function getBezierControlWithCurvature(
+  pos: PerimeterSide,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  c: number
+): [number, number] {
+  switch (pos) {
+    case 'left':
+      return [x1 - calculateBezierControlOffset(x1 - x2, c), y1]
+    case 'right':
+      return [x1 + calculateBezierControlOffset(x2 - x1, c), y1]
+    case 'top':
+      return [x1, y1 - calculateBezierControlOffset(y1 - y2, c)]
+    case 'bottom':
+      return [x1, y1 + calculateBezierControlOffset(y2 - y1, c)]
+  }
+}
+
+/**
+ * Matches `@xyflow/system`'s exact `getBezierPath` cubic midpoint (`t = 0.5`) so
+ * unmeasured `EdgeLabelProxyNode` anchors align with `.edge-label-pill` on frame 0.
+ */
+export function computeBezierEdgeMidpoint(
+  sx: number,
+  sy: number,
+  sSide: PerimeterSide,
+  tx: number,
+  ty: number,
+  tSide: PerimeterSide,
+  curvature = 0.25
+): { x: number; y: number } {
+  const [scx, scy] = getBezierControlWithCurvature(sSide, sx, sy, tx, ty, curvature)
+  const [tcx, tcy] = getBezierControlWithCurvature(tSide, tx, ty, sx, sy, curvature)
+  return {
+    x: sx * 0.125 + scx * 0.375 + tcx * 0.375 + tx * 0.125,
+    y: sy * 0.125 + scy * 0.375 + tcy * 0.375 + ty * 0.125
+  }
+}
+
+/**
+ * Estimates the rendered pixel dimensions of `.edge-label-pill` (`rounded-md`, `px-2 py-0.5`,
+ * `text-xs font-bold`) for frame-0 proxy placement and headless geometric tests.
+ */
+export function estimateEdgeLabelPillSize(
+  data?: Partial<DndEdgeData>,
+  hideSecrets = false
+): { width: number; height: number } {
+  const labelText = (data?.label || '').trim()
+  let extraIcons = 0
+  if (data?.diffStatus) extraIcons += 22
+  if (!hideSecrets && data?.isHidden) extraIcons += 15
+  if (data?.publicNotes?.trim()) extraIcons += 14
+  if (data?.partyNotes?.trim()) extraIcons += 14
+  if (!hideSecrets && data?.dmNotes?.trim()) extraIcons += 15
+  const estimatedWidth = Math.round(Math.max(64, Math.min(340, labelText.length * 6.9 + 30 + extraIcons)))
+  return { width: estimatedWidth, height: 26 }
+}
+
+/**
+ * Computes the exact flow-space bounding box `{ x, y, width, height, cx, cy }` of an edge's label pill.
+ */
+export function resolveEdgeLabelBox(
+  edge: DndEdge,
+  nodes: DndNode[],
+  edges: DndEdge[],
+  options?: {
+    hideSecrets?: boolean
+    getLabelSize?: (edgeId: string) => { width: number; height: number } | undefined
+    depth?: number
+  }
+): { x: number; y: number; width: number; height: number; cx: number; cy: number } {
+  const depth = options?.depth ?? 0
+  const hideSecrets = Boolean(options?.hideSecrets)
+  const direction = edge.data?.direction || 'none'
+  const showMarkerEnd = direction === 'forward' || direction === 'bidirectional'
+  const showMarkerStart = direction === 'reverse' || direction === 'bidirectional'
+  const { arrowOutsetPx } = computeEdgeMarkerMetrics(edge.data?.thickness || 2, edge.selected)
+  const sourceOutset = showMarkerStart ? arrowOutsetPx : -1.2
+  const targetOutset = showMarkerEnd ? arrowOutsetPx : -1.2
+
+  const src = resolveEdgeEndpointWithSide(edge, 'source', nodes, edges, depth, options?.getLabelSize, sourceOutset)
+  const tgt = resolveEdgeEndpointWithSide(edge, 'target', nodes, edges, depth, options?.getLabelSize, targetOutset)
+
+  const waypoints = edge.data?.waypoints || []
+  let midX = 0
+  let midY = 0
+  if (waypoints.length > 0) {
+    const mid = computeEdgeCurveMidpoint(src.x, src.y, tgt.x, tgt.y, waypoints)
+    midX = mid.x
+    midY = mid.y
+  } else {
+    const mid = computeBezierEdgeMidpoint(src.x, src.y, src.side, tgt.x, tgt.y, tgt.side)
+    midX = mid.x
+    midY = mid.y
+  }
+
+  const cx = midX + (edge.data?.labelPos?.x || 0)
+  const cy = midY + (edge.data?.labelPos?.y || 0)
+  const measured = options?.getLabelSize?.(edge.id)
+  const { width, height } = measured || estimateEdgeLabelPillSize(edge.data, hideSecrets)
+  return {
+    x: cx - width / 2,
+    y: cy - height / 2,
+    width,
+    height,
+    cx,
+    cy
+  }
+}
+
 export function resolveEdgeEndpointCenter(
   endpointId: string,
   nodes: DndNode[],
@@ -597,16 +743,8 @@ export function resolveEdgeEndpointCenter(
   if (endpointId.startsWith('proxy-') && depth < 5) {
     const parentEdge = edges.find((e) => e.id === endpointId.slice(6))
     if (parentEdge) {
-      const s = resolveEdgeEndpointCenter(parentEdge.source, nodes, edges, depth + 1)
-      const t = resolveEdgeEndpointCenter(parentEdge.target, nodes, edges, depth + 1)
-      return computeEdgeCurveMidpoint(
-        s.x,
-        s.y,
-        t.x,
-        t.y,
-        parentEdge.data?.waypoints,
-        parentEdge.data?.labelPos
-      )
+      const box = resolveEdgeLabelBox(parentEdge, nodes, edges, { depth: depth + 1 })
+      return { x: box.cx, y: box.cy }
     }
   }
 
@@ -710,6 +848,109 @@ export function computeNextDefaultWaypointPosition(
   }
 }
 
+/**
+ * Keeps edge anchor/endpoint handles comfortably clickable when the user zooms out
+ * without shrinking them into sub-10px dots or over-inflating them when zoomed in.
+ */
+export function computeHandleZoomScale(zoom: number, minScale = 1, maxScale = 2.6): number {
+  if (!Number.isFinite(zoom) || zoom <= 0) return minScale
+  const inverse = 1 / Math.max(0.25, zoom)
+  const clamped = Math.min(maxScale, Math.max(minScale, inverse))
+  return Math.round(clamped * 1000) / 1000
+}
+
+/**
+ * Computes the coordinates for inserting a new curve anchor directly before or after
+ * an existing waypoint along the edge polyline.
+ */
+export function computeAdjacentWaypointPosition(
+  waypoints: Array<{ id: string; x: number; y: number }>,
+  waypointIndex: number,
+  direction: 'before' | 'after',
+  sourcePoint: { x: number; y: number },
+  targetPoint: { x: number; y: number }
+): { x: number; y: number } {
+  const anchor = waypoints[waypointIndex]
+  if (!anchor) {
+    return {
+      x: Math.round((sourcePoint.x + targetPoint.x) / 2),
+      y: Math.round((sourcePoint.y + targetPoint.y) / 2)
+    }
+  }
+  const neighbor =
+    direction === 'before'
+      ? waypointIndex > 0
+        ? waypoints[waypointIndex - 1]
+        : sourcePoint
+      : waypointIndex < waypoints.length - 1
+        ? waypoints[waypointIndex + 1]
+        : targetPoint
+
+  const dist = Math.hypot(anchor.x - neighbor.x, anchor.y - neighbor.y)
+  if (dist < 4) {
+    return {
+      x: Math.round(anchor.x + (direction === 'before' ? -28 : 28)),
+      y: Math.round(anchor.y)
+    }
+  }
+
+  return {
+    x: Math.round((anchor.x + neighbor.x) / 2),
+    y: Math.round((anchor.y + neighbor.y) / 2)
+  }
+}
+
+export type WaypointAlignMode = 'horizontal' | 'vertical' | 'line'
+
+/**
+ * Aligns a curve anchor relative to its adjacent polyline neighbors (or endpoints),
+ * either horizontally (matching neighbor midpoint Y), vertically (matching midpoint X),
+ * or projecting orthogonally onto the straight segment connecting its neighbors.
+ */
+export function computeAlignedWaypointPosition(
+  waypoints: Array<{ id: string; x: number; y: number }>,
+  waypointIndex: number,
+  mode: WaypointAlignMode,
+  sourcePoint: { x: number; y: number },
+  targetPoint: { x: number; y: number }
+): { x: number; y: number } | null {
+  const anchor = waypoints[waypointIndex]
+  if (!anchor) return null
+
+  const prev = waypointIndex > 0 ? waypoints[waypointIndex - 1] : sourcePoint
+  const next = waypointIndex < waypoints.length - 1 ? waypoints[waypointIndex + 1] : targetPoint
+
+  if (mode === 'horizontal') {
+    return {
+      x: anchor.x,
+      y: Math.round((prev.y + next.y) / 2)
+    }
+  }
+  if (mode === 'vertical') {
+    return {
+      x: Math.round((prev.x + next.x) / 2),
+      y: anchor.y
+    }
+  }
+
+  const dx = next.x - prev.x
+  const dy = next.y - prev.y
+  const lenSq = dx * dx + dy * dy
+  if (lenSq < 1e-6) {
+    return {
+      x: Math.round(prev.x),
+      y: Math.round(prev.y)
+    }
+  }
+
+  const rawT = ((anchor.x - prev.x) * dx + (anchor.y - prev.y) * dy) / lenSq
+  const clampedT = Math.max(0.08, Math.min(0.92, rawT))
+  return {
+    x: Math.round(prev.x + clampedT * dx),
+    y: Math.round(prev.y + clampedT * dy)
+  }
+}
+
 // ============================================================================
 // SHAPE-AWARE NODE BORDER PROJECTION (FLUSH EDGE ENDPOINTS ON ROUNDED SHAPES)
 // ============================================================================
@@ -784,9 +1025,76 @@ export interface NodeBorderGeometryInput {
   scaleFactor?: number
 }
 
+export function computeOctagonCut(w: number, h: number): number {
+  return Math.min(w * 0.36, h * 0.36, Math.min(w, h) * 0.2928932)
+}
+
+/**
+ * Computes exact SVG/CSS polygon vertices for angular Group Region frames (`hexagon`, `octagon`)
+ * matching `snapEndpointToNodeBorder` so borders, backdrop clips, and perimeter connection ports align flush.
+ */
+export function computeGroupPolygonPoints(
+  shape: 'hexagon' | 'octagon',
+  width: number,
+  height: number,
+  insetPx = 0
+): Array<[number, number]> {
+  const left = insetPx
+  const right = Math.max(insetPx + 2, width - insetPx)
+  const top = insetPx
+  const bottom = Math.max(insetPx + 2, height - insetPx)
+  const w0 = right - left
+  const h0 = bottom - top
+  const cy = (top + bottom) / 2
+
+  if (shape === 'hexagon') {
+    return [
+      [left + w0 * 0.25, top],
+      [left + w0 * 0.75, top],
+      [right, cy],
+      [left + w0 * 0.75, bottom],
+      [left + w0 * 0.25, bottom],
+      [left, cy]
+    ]
+  }
+
+  const cut = computeOctagonCut(w0, h0)
+  return [
+    [left + cut, top],
+    [right - cut, top],
+    [right, top + cut],
+    [right, bottom - cut],
+    [right - cut, bottom],
+    [left + cut, bottom],
+    [left, bottom - cut],
+    [left, top + cut]
+  ]
+}
+
+export function formatSvgPolygonPoints(pts: Array<[number, number]>): string {
+  return pts.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' ')
+}
+
+export function formatCssClipPolygon(
+  pts: Array<[number, number]>,
+  width: number,
+  height: number
+): string {
+  const safeW = Math.max(1, width)
+  const safeH = Math.max(1, height)
+  const coords = pts
+    .map(
+      ([x, y]) =>
+        `${((x / safeW) * 100).toFixed(3)}% ${((y / safeH) * 100).toFixed(3)}%`
+    )
+    .join(', ')
+  return `polygon(${coords})`
+}
+
 /**
  * Projects a React Flow handle endpoint `(rawX, rawY)` directly onto the painted outer border
- * of an `EntityNode` across all 7 card shapes (`default`, `box`, `pill`, `leaf`, `arch`, `oval`, `sticky`),
+ * of an `EntityNode` across all 7 card shapes (`default`, `box`, `pill`, `leaf`, `arch`, `oval`, `sticky`)
+ * or `GroupNode` across all 7 group shapes (`rounded`, `sharp`, `beveled`, `arch`, `circle`, `hexagon`, `octagon`),
  * eliminating both the 5px invisible-handle overhang and floating gaps outside curved corners/semicircles/ellipses.
  *
  * @param borderOutsetPx Radial offset relative to the outer card border:
@@ -822,7 +1130,7 @@ export function snapEndpointToNodeBorder(
   const shape = node.shape || 'default'
 
   // True ellipse (`rounded-[50%]`)
-  if (shape === 'oval') {
+  if (shape === 'oval' || shape === 'group:circle') {
     const a = w0 / 2
     const b = h0 / 2
     if (side === 'top' || side === 'bottom') {
@@ -836,6 +1144,63 @@ export function snapEndpointToNodeBorder(
       const dx = a * Math.sqrt(Math.max(0, 1 - v * v))
       return { x: side === 'left' ? cx - dx : cx + dx, y: clampedY }
     }
+  }
+
+  // Flat-top hexagon group region
+  if (shape === 'group:hexagon') {
+    const xGuard = Math.min(4 * s, w0 * 0.04)
+    const yGuard = Math.min(4 * s, h0 * 0.04)
+    if (side === 'top') {
+      const x = Math.max(left + xGuard, Math.min(right - xGuard, rawX))
+      const u = (x - left) / w0
+      if (u < 0.25) return { x, y: cy - (u / 0.25) * (h0 / 2) }
+      if (u > 0.75) return { x, y: top + ((u - 0.75) / 0.25) * (h0 / 2) }
+      return { x, y: top }
+    }
+    if (side === 'bottom') {
+      const x = Math.max(left + xGuard, Math.min(right - xGuard, rawX))
+      const u = (x - left) / w0
+      if (u < 0.25) return { x, y: cy + (u / 0.25) * (h0 / 2) }
+      if (u > 0.75) return { x, y: bottom - ((u - 0.75) / 0.25) * (h0 / 2) }
+      return { x, y: bottom }
+    }
+    if (side === 'left') {
+      const y = Math.max(top + yGuard, Math.min(bottom - yGuard, rawY))
+      const v = (y - top) / h0
+      return { x: left + (Math.abs(v - 0.5) / 0.5) * (w0 * 0.25), y }
+    }
+    const y = Math.max(top + yGuard, Math.min(bottom - yGuard, rawY))
+    const v = (y - top) / h0
+    return { x: right - (Math.abs(v - 0.5) / 0.5) * (w0 * 0.25), y }
+  }
+
+  // Chamfered 8-sided octagon group region
+  if (shape === 'group:octagon') {
+    const xGuard = Math.min(4 * s, w0 * 0.04)
+    const yGuard = Math.min(4 * s, h0 * 0.04)
+    const cut = computeOctagonCut(w0, h0)
+    if (side === 'top') {
+      const x = Math.max(left + xGuard, Math.min(right - xGuard, rawX))
+      if (x < left + cut) return { x, y: top + (left + cut - x) }
+      if (x > right - cut) return { x, y: top + (x - (right - cut)) }
+      return { x, y: top }
+    }
+    if (side === 'bottom') {
+      const x = Math.max(left + xGuard, Math.min(right - xGuard, rawX))
+      if (x < left + cut) return { x, y: bottom - (left + cut - x) }
+      if (x > right - cut) return { x, y: bottom - (x - (right - cut)) }
+      return { x, y: bottom }
+    }
+    if (side === 'left') {
+      const y = Math.max(top + yGuard, Math.min(bottom - yGuard, rawY))
+      if (y < top + cut) return { x: left + (top + cut - y), y }
+      if (y > bottom - cut) return { x: left + (y - (bottom - cut)), y }
+      return { x: left, y }
+    }
+    const y = Math.max(top + yGuard, Math.min(bottom - yGuard, rawY))
+    if (y < top + cut) return { x: right - (top + cut - y), y }
+    if (y > bottom - cut) return { x: right - (y - (bottom - cut)), y }
+    return { x: right, y }
   }
 
   // Generalized 4-corner rounded rectangle (CSS Backgrounds & Borders L3 corner-radius normalization)
@@ -867,6 +1232,9 @@ export function snapEndpointToNodeBorder(
   } else if (shape === 'group:arch') {
     rTL = rTR = Math.max(0, 40 * s - inset)
     rBR = rBL = Math.max(0, 12 * s - inset)
+  } else if (shape === 'label-pill') {
+    // Tailwind rounded-md (6px)
+    rTL = rTR = rBR = rBL = Math.max(0, 6 * s - inset)
   } else {
     // 'default' -> rounded-lg (8px)
     rTL = rTR = rBR = rBL = Math.max(0, 8 * s - inset)
@@ -996,17 +1364,44 @@ export const BUILTIN_PERIMETER_PORTS: readonly BuiltinPortSpec[] = [
   { id: 'br', side: 'bottom', offset: 0.75, defaultLabel: 'Bottom-Right' }
 ]
 
-const BUILTIN_PORT_BY_ID: ReadonlyMap<string, BuiltinPortSpec> = new Map(
+export const BUILTIN_PORT_BY_ID: ReadonlyMap<string, BuiltinPortSpec> = new Map(
   BUILTIN_PERIMETER_PORTS.map((spec) => [spec.id, spec])
+)
+
+export interface LabelBuiltinPortSpec {
+  id: LabelBuiltinPortId
+  side: PerimeterSide
+  offset: number
+  defaultLabel: string
+}
+
+export const LABEL_BUILTIN_PERIMETER_PORTS: readonly LabelBuiltinPortSpec[] = [
+  { id: 'target', side: 'left', offset: 0.5, defaultLabel: 'Left' },
+  { id: 'source', side: 'right', offset: 0.5, defaultLabel: 'Right' }
+]
+
+const LABEL_BUILTIN_PORT_BY_ID: ReadonlyMap<string, LabelBuiltinPortSpec> = new Map(
+  LABEL_BUILTIN_PERIMETER_PORTS.map((spec) => [spec.id, spec])
 )
 
 export function isBuiltinPerimeterPortId(id: unknown): id is BuiltinPortId {
   return typeof id === 'string' && BUILTIN_PORT_BY_ID.has(id)
 }
 
+export function isLabelBuiltinPortId(id: unknown): id is LabelBuiltinPortId {
+  return typeof id === 'string' && LABEL_BUILTIN_PORT_BY_ID.has(id)
+}
+
 export function getBuiltinPortSpec(id: string | null | undefined): BuiltinPortSpec | undefined {
   if (!id) return undefined
   return BUILTIN_PORT_BY_ID.get(id)
+}
+
+export function getLabelBuiltinPortSpec(
+  id: string | null | undefined
+): LabelBuiltinPortSpec | undefined {
+  if (!id) return undefined
+  return LABEL_BUILTIN_PORT_BY_ID.get(id)
 }
 
 export function getDefaultPortStyleForId(
@@ -1031,9 +1426,28 @@ export function getDefaultPortStyleForId(
   }
 }
 
+export function getDefaultLabelPortStyleForId(id: string): {
+  shape: CustomPortShape
+  size: CustomPortSize
+  visibility: CustomPortVisibility
+} {
+  if (isLabelBuiltinPortId(id)) {
+    return {
+      shape: 'circle',
+      size: 'sm',
+      visibility: 'hover'
+    }
+  }
+  return {
+    shape: 'diamond',
+    size: 'sm',
+    visibility: 'dm'
+  }
+}
+
 export function resolvePortDisplayName(port: CustomPerimeterPort, customIndex?: number): string {
   if (port.label?.trim()) return port.label.trim()
-  const spec = getBuiltinPortSpec(port.id)
+  const spec = getBuiltinPortSpec(port.id) || getLabelBuiltinPortSpec(port.id)
   if (spec) return spec.defaultLabel
   return customIndex !== undefined ? `Point ${customIndex + 1}` : 'Custom Point'
 }
@@ -1214,6 +1628,115 @@ export function hasModifiedBuiltinPorts(
   )
 }
 
+export function isLabelBuiltinPortModified(port: CustomPerimeterPort): boolean {
+  const spec = getLabelBuiltinPortSpec(port.id)
+  if (!spec) return false
+  if (port.disabled) return true
+  const defaults = getDefaultLabelPortStyleForId(spec.id)
+  if (sanitizePerimeterSide(port.side, spec.side) !== spec.side) return true
+  if (Math.abs(clampPerimeterOffset(port.offset) - spec.offset) > 0.0005) return true
+  if (port.label?.trim()) return true
+  if (sanitizeCustomPortShape(port.shape, defaults.shape) !== defaults.shape) return true
+  if (normalizeHexColor(port.color)) return true
+  if (sanitizeCustomPortSize(port.size, defaults.size) !== defaults.size) return true
+  if (sanitizeCustomPortVisibility(port.visibility, defaults.visibility) !== defaults.visibility) {
+    return true
+  }
+  if (port.showLabel) return true
+  return false
+}
+
+/**
+ * Resolves all perimeter connection points around an edge label pill:
+ * - Pre-populated `target` (`Left 50%`) and `source` (`Right 50%`), merged with any edits in `edgeData.labelPorts`.
+ * - Followed by user-added `cp-*` custom label ports in creation order.
+ */
+export function resolveEdgeLabelPerimeterPorts(
+  edgeData?: Partial<DndEdgeData>
+): CustomPerimeterPort[] {
+  const stored = edgeData?.labelPorts || []
+  const overrideById = new Map<string, CustomPerimeterPort>()
+  const addedPorts: CustomPerimeterPort[] = []
+
+  for (const raw of stored) {
+    if (!raw || typeof raw.id !== 'string') continue
+    if (isLabelBuiltinPortId(raw.id)) {
+      overrideById.set(raw.id, raw)
+    } else if (!raw.disabled) {
+      const defaults = getDefaultLabelPortStyleForId(raw.id)
+      addedPorts.push({
+        id: raw.id,
+        side: sanitizePerimeterSide(raw.side, 'top'),
+        offset: clampPerimeterOffset(raw.offset),
+        ...(raw.label?.trim() ? { label: raw.label.trim() } : {}),
+        shape: sanitizeCustomPortShape(raw.shape, defaults.shape),
+        ...(normalizeHexColor(raw.color) ? { color: normalizeHexColor(raw.color) } : {}),
+        size: sanitizeCustomPortSize(raw.size, defaults.size),
+        visibility: sanitizeCustomPortVisibility(raw.visibility, defaults.visibility),
+        ...(raw.showLabel ? { showLabel: true } : {})
+      })
+    }
+  }
+
+  const resolvedBuiltins: CustomPerimeterPort[] = LABEL_BUILTIN_PERIMETER_PORTS.map((spec) => {
+    const ov = overrideById.get(spec.id)
+    const defaults = getDefaultLabelPortStyleForId(spec.id)
+    if (!ov) {
+      return {
+        id: spec.id,
+        side: spec.side,
+        offset: spec.offset,
+        shape: defaults.shape,
+        size: defaults.size,
+        visibility: defaults.visibility
+      }
+    }
+    return {
+      id: spec.id,
+      side: sanitizePerimeterSide(ov.side, spec.side),
+      offset: clampPerimeterOffset(ov.offset ?? spec.offset),
+      ...(ov.label?.trim() ? { label: ov.label.trim() } : {}),
+      shape: sanitizeCustomPortShape(ov.shape, defaults.shape),
+      ...(normalizeHexColor(ov.color) ? { color: normalizeHexColor(ov.color) } : {}),
+      size: sanitizeCustomPortSize(ov.size, defaults.size),
+      visibility: sanitizeCustomPortVisibility(ov.visibility, defaults.visibility),
+      ...(ov.showLabel ? { showLabel: true } : {}),
+      ...(ov.disabled ? { disabled: true } : {})
+    }
+  })
+
+  return [...resolvedBuiltins, ...addedPorts]
+}
+
+export function resolveActiveEdgeLabelPorts(
+  edgeData?: Partial<DndEdgeData>
+): CustomPerimeterPort[] {
+  return resolveEdgeLabelPerimeterPorts(edgeData).filter((p) => !p.disabled)
+}
+
+export function hasModifiedLabelBuiltinPorts(edgeData?: Partial<DndEdgeData>): boolean {
+  if (!edgeData?.labelPorts || edgeData.labelPorts.length === 0) return false
+  return edgeData.labelPorts.some(
+    (p) => isLabelBuiltinPortId(p.id) && isLabelBuiltinPortModified(p)
+  )
+}
+
+/**
+ * Returns true if the edge has any active label port that must remain mounted even when unselected
+ * (e.g. a `'public'` port or a `'dm'` studio port when not hiding secrets).
+ */
+export function hasAlwaysVisibleLabelPort(
+  edgeData?: Partial<DndEdgeData>,
+  hideSecrets = false
+): boolean {
+  if (!edgeData?.labelPorts || edgeData.labelPorts.length === 0) return false
+  return resolveActiveEdgeLabelPorts(edgeData).some((p) => {
+    const vis = sanitizeCustomPortVisibility(p.visibility, getDefaultLabelPortStyleForId(p.id).visibility)
+    if (vis === 'public') return p.shape !== 'none' || Boolean(p.showLabel)
+    return !hideSecrets && vis === 'dm'
+  })
+}
+
 export function resolveNodeShapeKey(
   nodeData?: Partial<EntityNodeData>,
   isGroup = false
@@ -1254,13 +1777,14 @@ export function resolveEffectiveEdgePerimeterAnchor(params: {
   handleId?: string | null
   explicitAnchor?: PerimeterAnchor | null
   nodeData?: Partial<EntityNodeData>
+  edgeLabelData?: Partial<DndEdgeData>
   fallbackSide?: PerimeterSide
 }): {
   anchor: PerimeterAnchor
   customPort?: CustomPerimeterPort
   isExplicitOrCustom: boolean
 } {
-  const { handleId, explicitAnchor, nodeData, fallbackSide = 'right' } = params
+  const { handleId, explicitAnchor, nodeData, edgeLabelData, fallbackSide = 'right' } = params
 
   // 1. Explicit per-edge freeform anchors take priority over carrier handles ('t' | 'r' | 'b' | 'l')
   if (
@@ -1277,8 +1801,33 @@ export function resolveEffectiveEdgePerimeterAnchor(params: {
     }
   }
 
-  // 2. Match against unified perimeter ports (both customized/default built-in ports and added cp-* ports)
-  if (handleId) {
+  // 2a. Match against edge label perimeter ports when targeting a `proxy-<edgeId>` label pill
+  if (edgeLabelData) {
+    const labelPorts = resolveEdgeLabelPerimeterPorts(edgeLabelData)
+    const fallbackPortId = fallbackSide === 'right' ? 'source' : 'target'
+    const matchedPort =
+      (handleId ? labelPorts.find((p) => p.id === handleId && !p.disabled) : undefined) ||
+      labelPorts.find((p) => p.id === fallbackPortId && !p.disabled)
+    if (matchedPort) {
+      const spec = getLabelBuiltinPortSpec(matchedPort.id)
+      const isMovedBuiltin = Boolean(
+        spec &&
+          (matchedPort.side !== spec.side ||
+            Math.abs(matchedPort.offset - spec.offset) > 0.0005)
+      )
+      return {
+        anchor: {
+          side: sanitizePerimeterSide(matchedPort.side, fallbackSide),
+          offset: clampPerimeterOffset(matchedPort.offset)
+        },
+        customPort: matchedPort,
+        isExplicitOrCustom: !spec || isMovedBuiltin
+      }
+    }
+  }
+
+  // 2b. Match against unified entity/group perimeter ports (built-in and cp-* ports)
+  if (handleId && !edgeLabelData) {
     const isGroup = Boolean(nodeData?.isGroup)
     const allPorts = resolveNodePerimeterPorts(nodeData, isGroup)
     const matchedPort = allPorts.find((p) => p.id === handleId && !p.disabled)
@@ -1309,7 +1858,7 @@ export function resolveEffectiveEdgePerimeterAnchor(params: {
 /**
  * Resolves a normalized `{ side, offset }` perimeter anchor into exact flow coordinates `(x, y)`
  * along the painted border of any entity shape (`default`, `box`, `sticky`, `pill`, `leaf`, `arch`, `oval`)
- * or group shape (`group:rounded`, `group:sharp`, `group:beveled`, `group:arch`).
+ * or group shape (`group:rounded`, `group:sharp`, `group:beveled`, `group:arch`, `group:circle`, `group:hexagon`, `group:octagon`).
  */
 export function resolvePerimeterAnchorPoint(
   anchor: PerimeterAnchor,
@@ -1632,9 +2181,72 @@ export function buildNodeBorderGeometry(
   }
 }
 
+export function buildEdgeProxyBorderGeometry(
+  parentEdge: DndEdge,
+  nodes: DndNode[],
+  edges: DndEdge[],
+  options?: {
+    hideSecrets?: boolean
+    getLabelSize?: (edgeId: string) => { width: number; height: number } | undefined
+    depth?: number
+  }
+): NodeBorderGeometryInput {
+  const box = resolveEdgeLabelBox(parentEdge, nodes, edges, options)
+  return {
+    positionAbsolute: { x: box.x, y: box.y },
+    width: box.width,
+    height: box.height,
+    shape: 'label-pill',
+    scaleFactor: 1
+  }
+}
+
+export function resolveEdgeEndpointWithSide(
+  edge: DndEdge,
+  which: 'source' | 'target',
+  nodes: DndNode[],
+  edges: DndEdge[],
+  depth = 0,
+  getLabelSize?: (edgeId: string) => { width: number; height: number } | undefined,
+  borderOutsetPx = 0
+): { x: number; y: number; side: PerimeterSide } {
+  const endpointId = which === 'source' ? edge.source : edge.target
+  const handleId = which === 'source' ? edge.sourceHandle : edge.targetHandle
+  const explicitAnchor = which === 'source' ? edge.data?.sourceAnchor : edge.data?.targetAnchor
+  const fallbackSide: PerimeterSide = which === 'source' ? 'right' : 'left'
+
+  if (endpointId.startsWith('proxy-') && depth < 5) {
+    const parentEdge = edges.find((e) => e.id === endpointId.slice(6))
+    if (!parentEdge) return { x: 0, y: 0, side: fallbackSide }
+    const geom = buildEdgeProxyBorderGeometry(parentEdge, nodes, edges, {
+      getLabelSize,
+      depth: depth + 1
+    })
+    const { anchor } = resolveEffectiveEdgePerimeterAnchor({
+      handleId,
+      explicitAnchor,
+      edgeLabelData: parentEdge.data,
+      fallbackSide
+    })
+    return resolvePerimeterAnchorPoint(anchor, geom, borderOutsetPx)
+  }
+
+  const node = nodes.find((n) => n.id === endpointId)
+  if (!node) return { x: 0, y: 0, side: fallbackSide }
+
+  const geom = buildNodeBorderGeometry(node, edges)
+  const { anchor } = resolveEffectiveEdgePerimeterAnchor({
+    handleId,
+    explicitAnchor,
+    nodeData: node.data,
+    fallbackSide
+  })
+  return resolvePerimeterAnchorPoint(anchor, geom, borderOutsetPx)
+}
+
 /**
  * Resolves the exact border endpoint coordinate `(x, y)` for either end (`source` or `target`) of an edge
- * so curve waypoint insertion and Sidebar default waypoint placement respect custom ports and anchors.
+ * so curve waypoint insertion and Sidebar default waypoint placement respect custom ports, label ports, and anchors.
  */
 export function resolveEdgeEndpointPoint(
   edge: DndEdge,
@@ -1642,24 +2254,7 @@ export function resolveEdgeEndpointPoint(
   nodes: DndNode[],
   edges: DndEdge[]
 ): { x: number; y: number } {
-  const endpointId = which === 'source' ? edge.source : edge.target
-  if (endpointId.startsWith('proxy-')) {
-    return resolveEdgeEndpointCenter(endpointId, nodes, edges)
-  }
-  const node = nodes.find((n) => n.id === endpointId)
-  if (!node) return { x: 0, y: 0 }
-
-  const geom = buildNodeBorderGeometry(node, edges)
-  const handleId = which === 'source' ? edge.sourceHandle : edge.targetHandle
-  const explicitAnchor = which === 'source' ? edge.data?.sourceAnchor : edge.data?.targetAnchor
-  const fallbackSide: PerimeterSide = which === 'source' ? 'right' : 'left'
-  const { anchor } = resolveEffectiveEdgePerimeterAnchor({
-    handleId,
-    explicitAnchor,
-    nodeData: node.data,
-    fallbackSide
-  })
-  const pt = resolvePerimeterAnchorPoint(anchor, geom, 0)
+  const pt = resolveEdgeEndpointWithSide(edge, which, nodes, edges, 0, undefined, 0)
   return { x: pt.x, y: pt.y }
 }
 
@@ -1731,6 +2326,149 @@ export function findConnectableNodeAtPoint(
   if (options?.currentAttachmentNodeId) {
     const current = candidates.find((n) => n.id === options.currentAttachmentNodeId)
     if (current) return current
+  }
+
+  return null
+}
+
+/**
+ * Collects `edgeId` and any descendant edge IDs whose endpoints transitively attach to `proxy-<edgeId>`
+ * so reconnecting an endpoint can never create a cyclic edge-to-label loop.
+ */
+export function collectDescendantProxyEdgeIds(edgeId: string, edges: DndEdge[]): Set<string> {
+  const blocked = new Set<string>([edgeId])
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const e of edges) {
+      if (blocked.has(e.id)) continue
+      const srcBlocked = e.source.startsWith('proxy-') && blocked.has(e.source.slice(6))
+      const tgtBlocked = e.target.startsWith('proxy-') && blocked.has(e.target.slice(6))
+      if (srcBlocked || tgtBlocked) {
+        blocked.add(e.id)
+        changed = true
+      }
+    }
+  }
+  return blocked
+}
+
+export type ConnectableEndpointTarget =
+  | { kind: 'node'; node: DndNode }
+  | { kind: 'edge-label'; edge: DndEdge; proxyId: string }
+
+/**
+ * Hit-tests `(flowX, flowY)` across Entity cards, Labeled Edge pills (`proxy-<edgeId>`), and Group borders
+ * while preventing cyclic self/descendant label reconnections.
+ */
+export function findConnectableTargetAtPoint(
+  flowX: number,
+  flowY: number,
+  nodes: DndNode[],
+  edges: DndEdge[],
+  options?: {
+    currentAttachmentId?: string
+    disallowId?: string
+    draggingEdgeId?: string
+    hideSecrets?: boolean
+    getLabelSize?: (edgeId: string) => { width: number; height: number } | undefined
+  }
+): ConnectableEndpointTarget | null {
+  const hideSecrets = Boolean(options?.hideSecrets)
+  const blockedEdgeIds = options?.draggingEdgeId
+    ? collectDescendantProxyEdgeIds(options.draggingEdgeId, edges)
+    : new Set<string>()
+  const candidates = nodes.filter((n) => {
+    if ((n.type as string) === 'edgeProxy') return false
+    if (options?.disallowId && n.id === options.disallowId) return false
+    if (hideSecrets && n.data?.isHidden) return false
+    return true
+  })
+
+  // 1. Check non-group entity cards (excluding current host first so sliding onto another card works cleanly)
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const n = candidates[i]
+    if (n.type === 'groupRegion' || n.data?.isGroup) continue
+    if (n.id === options?.currentAttachmentId) continue
+    const geom = buildNodeBorderGeometry(n, edges)
+    const s = geom.scaleFactor || 1
+    const cx = geom.positionAbsolute.x + geom.width / 2
+    const cy = geom.positionAbsolute.y + geom.height / 2
+    const halfW = (geom.width * s) / 2 + 12
+    const halfH = (geom.height * s) / 2 + 12
+    if (Math.abs(flowX - cx) <= halfW && Math.abs(flowY - cy) <= halfH) {
+      return { kind: 'node', node: n }
+    }
+  }
+
+  // 2. Check visible edge label pills (`proxy-<edgeId>`)
+  for (let i = edges.length - 1; i >= 0; i--) {
+    const edge = edges[i]
+    if (!edge.data?.label) continue
+    if (hideSecrets && edge.data?.isHidden) continue
+    if (blockedEdgeIds.has(edge.id)) continue
+    const proxyId = `proxy-${edge.id}`
+    if (options?.disallowId === proxyId || proxyId === options?.currentAttachmentId) continue
+    const box = resolveEdgeLabelBox(edge, nodes, edges, {
+      hideSecrets,
+      getLabelSize: options?.getLabelSize
+    })
+    if (
+      Math.abs(flowX - box.cx) <= box.width / 2 + 10 &&
+      Math.abs(flowY - box.cy) <= box.height / 2 + 10
+    ) {
+      return { kind: 'edge-label', edge, proxyId }
+    }
+  }
+
+  // 3. Check if still reasonably close to current attachment host (entity, group, or label proxy)
+  if (options?.currentAttachmentId) {
+    if (options.currentAttachmentId.startsWith('proxy-')) {
+      const parentEdge = edges.find((e) => e.id === options.currentAttachmentId!.slice(6))
+      if (parentEdge && parentEdge.data?.label && !blockedEdgeIds.has(parentEdge.id)) {
+        const geom = buildEdgeProxyBorderGeometry(parentEdge, nodes, edges, {
+          hideSecrets,
+          getLabelSize: options?.getLabelSize
+        })
+        const proj = projectPointToNodePerimeter(flowX, flowY, geom, { magneticSnap: false })
+        if (Math.hypot(flowX - proj.x, flowY - proj.y) <= 44) {
+          return { kind: 'edge-label', edge: parentEdge, proxyId: options.currentAttachmentId }
+        }
+      }
+    } else {
+      const current = candidates.find((n) => n.id === options.currentAttachmentId)
+      if (current) {
+        const geom = buildNodeBorderGeometry(current, edges)
+        const proj = projectPointToNodePerimeter(flowX, flowY, geom, { magneticSnap: false })
+        if (Math.hypot(flowX - proj.x, flowY - proj.y) <= 48) {
+          return { kind: 'node', node: current }
+        }
+      }
+    }
+  }
+
+  // 4. Check Group Region borders (hollow interior safe)
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const n = candidates[i]
+    if (n.type !== 'groupRegion' && !n.data?.isGroup) continue
+    const geom = buildNodeBorderGeometry(n, edges)
+    const proj = projectPointToNodePerimeter(flowX, flowY, geom, { magneticSnap: false })
+    if (Math.hypot(flowX - proj.x, flowY - proj.y) <= 28) {
+      return { kind: 'node', node: n }
+    }
+  }
+
+  // 5. Fallback to currentAttachmentId so dragging into open space smoothly orbits the current host
+  if (options?.currentAttachmentId) {
+    if (options.currentAttachmentId.startsWith('proxy-')) {
+      const parentEdge = edges.find((e) => e.id === options.currentAttachmentId!.slice(6))
+      if (parentEdge && parentEdge.data?.label && !blockedEdgeIds.has(parentEdge.id)) {
+        return { kind: 'edge-label', edge: parentEdge, proxyId: options.currentAttachmentId }
+      }
+    } else {
+      const current = candidates.find((n) => n.id === options.currentAttachmentId)
+      if (current) return { kind: 'node', node: current }
+    }
   }
 
   return null

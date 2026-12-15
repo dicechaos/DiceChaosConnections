@@ -21,7 +21,7 @@ import {
   sanitizeCustomPortVisibility
 } from '../../utils/graphPipeline'
 
-function sideToFlowPosition(side: PerimeterSide): Position {
+export function sideToFlowPosition(side: PerimeterSide): Position {
   switch (side) {
     case 'top':
       return Position.Top
@@ -34,7 +34,7 @@ function sideToFlowPosition(side: PerimeterSide): Position {
   }
 }
 
-function resolvePortDimensions(
+export function resolvePortDimensions(
   shape: CustomPortShape,
   size: CustomPortSize,
   side: PerimeterSide
@@ -51,7 +51,7 @@ function resolvePortDimensions(
   return { width: px, height: px }
 }
 
-function resolvePortLabelTransform(side: PerimeterSide, size: CustomPortSize): string {
+export function resolvePortLabelTransform(side: PerimeterSide, size: CustomPortSize): string {
   const gap = size === 'lg' ? 11 : size === 'sm' ? 7 : 9
   switch (side) {
     case 'top':
@@ -176,7 +176,7 @@ function CustomPerimeterHandlesComponent({
   if (!ports || ports.length === 0) return null
 
   const handleAltPointerDownCapture = (
-    e: React.PointerEvent<HTMLDivElement>,
+    e: React.PointerEvent<HTMLElement>,
     port: CustomPerimeterPort
   ) => {
     if (!e.altKey || e.button !== 0) return
@@ -185,6 +185,7 @@ function CustomPerimeterHandlesComponent({
 
     if (isReadOnly || isLocked) return
 
+    const isQuickDeleteChord = e.ctrlKey || e.metaKey
     const startClientX = e.clientX
     const startClientY = e.clientY
     let hasMoved = false
@@ -237,6 +238,7 @@ function CustomPerimeterHandlesComponent({
 
       const displayLabel = resolvePortDisplayName(port)
       if (!hasMoved) {
+        if (!isQuickDeleteChord) return
         useStore.getState().removeCustomPort(nodeId, port.id)
         requestAnimationFrame(() => updateNodeInternals(nodeId))
         window.dispatchEvent(
@@ -415,7 +417,7 @@ function CustomPerimeterHandlesComponent({
                   ? port.label || undefined
                   : isLocked
                     ? `Connection point: ${desc} (Drag to connect)`
-                    : `Connection point: ${desc} — Drag to connect • Right-click to style • Alt+Drag to move • Alt+Click to remove`
+                    : `Connection point: ${desc} — Drag to connect • Right-click to style • Alt+Drag to move • Ctrl+Alt+Click to remove`
               }
               className={[
                 'dcc-custom-port transition-opacity z-35',
@@ -431,34 +433,125 @@ function CustomPerimeterHandlesComponent({
                 .filter(Boolean)
                 .join(' ')}
             />
-            {shouldRenderLabelBadge && (
-              <span
-                aria-hidden="true"
-                style={{
-                  left: posStyle.left,
-                  top: posStyle.top,
-                  transform: resolvePortLabelTransform(port.side, size),
-                  borderColor: `color-mix(in oklab, ${resolvedColor} 65%, ${isDarkSurface ? '#475569' : '#cbd5e1'})`,
-                  backgroundColor: isDarkSurface
-                    ? `color-mix(in oklab, ${resolvedColor} 20%, #0f172a)`
-                    : `color-mix(in oklab, ${resolvedColor} 12%, #ffffff)`,
-                  color: isDarkSurface
-                    ? `color-mix(in oklab, ${resolvedColor} 45%, #f8fafc)`
-                    : `color-mix(in oklab, ${resolvedColor} 68%, #0f172a)`
-                }}
-                className={[
-                  'absolute z-35 pointer-events-none select-none whitespace-nowrap px-1.5 py-0.5 rounded text-[9px] font-bold leading-none border shadow-2xs transition-opacity',
-                  !isPublicLabel ? 'no-export' : '',
-                  !isReadOnly && visibility === 'hover' && !selected && !isBeingDragged
-                    ? 'opacity-0 group-hover:opacity-100'
-                    : 'opacity-95'
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-              >
-                {displayName}
-              </span>
-            )}
+            {shouldRenderLabelBadge &&
+              (isReadOnly ? (
+                <span
+                  aria-hidden="true"
+                  style={{
+                    left: posStyle.left,
+                    top: posStyle.top,
+                    transform: resolvePortLabelTransform(port.side, size),
+                    borderColor: `color-mix(in oklab, ${resolvedColor} 65%, ${isDarkSurface ? '#475569' : '#cbd5e1'})`,
+                    backgroundColor: isDarkSurface
+                      ? `color-mix(in oklab, ${resolvedColor} 20%, #0f172a)`
+                      : `color-mix(in oklab, ${resolvedColor} 12%, #ffffff)`,
+                    color: isDarkSurface
+                      ? `color-mix(in oklab, ${resolvedColor} 45%, #f8fafc)`
+                      : `color-mix(in oklab, ${resolvedColor} 68%, #0f172a)`
+                  }}
+                  className={[
+                    'absolute z-35 pointer-events-none select-none whitespace-nowrap px-1.5 py-0.5 rounded text-[9px] font-bold leading-none border shadow-2xs transition-opacity',
+                    !isPublicLabel ? 'no-export' : '',
+                    'opacity-95'
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  {displayName}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  aria-label={`Connection point ${displayName}`}
+                  title={
+                    isLocked
+                      ? `${displayName} (Locked)`
+                      : `${displayName} — Click to edit & rename • Right-click to style • Alt+Drag to move • Ctrl+Alt+Click or Delete to remove`
+                  }
+                  onKeyDown={(e) => {
+                    if (isLocked) return
+                    if (e.key !== 'Delete' && e.key !== 'Backspace') return
+                    e.preventDefault()
+                    e.stopPropagation()
+                    const st = useStore.getState()
+                    const owner = st.nodes.find((n) => n.id === nodeId)
+                    if (st.campaignEdition === 'player' && !owner?.data?.isPlayerCreated) return
+                    st.removeCustomPort(nodeId, port.id)
+                    requestAnimationFrame(() => updateNodeInternals(nodeId))
+                    window.dispatchEvent(
+                      new CustomEvent('dcc:announce', {
+                        detail: { message: `Removed connection point ${displayName}` }
+                      })
+                    )
+                  }}
+                  onPointerDownCapture={(e) => handleAltPointerDownCapture(e, port)}
+                  onMouseDownCapture={(e) => {
+                    e.stopPropagation()
+                    if (e.altKey && e.button === 0) {
+                      e.preventDefault()
+                    }
+                  }}
+                  onClick={(e) => {
+                    if (e.altKey) return
+                    e.stopPropagation()
+                    e.preventDefault()
+                    const rect = e.currentTarget.getBoundingClientRect()
+                    const screenX = e.clientX === 0 && e.clientY === 0 ? rect.left + rect.width / 2 : e.clientX
+                    const screenY = e.clientX === 0 && e.clientY === 0 ? rect.bottom : e.clientY
+                    window.dispatchEvent(
+                      new CustomEvent('dcc:port-context-menu', {
+                        detail: {
+                          nodeId,
+                          portId: port.id,
+                          screenX,
+                          screenY,
+                          focusName: true
+                        }
+                      })
+                    )
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    window.dispatchEvent(
+                      new CustomEvent('dcc:port-context-menu', {
+                        detail: {
+                          nodeId,
+                          portId: port.id,
+                          screenX: e.clientX,
+                          screenY: e.clientY,
+                          focusName: false
+                        }
+                      })
+                    )
+                  }}
+                  style={{
+                    left: posStyle.left,
+                    top: posStyle.top,
+                    transform: resolvePortLabelTransform(port.side, size),
+                    borderColor: `color-mix(in oklab, ${resolvedColor} 65%, ${isDarkSurface ? '#475569' : '#cbd5e1'})`,
+                    backgroundColor: isDarkSurface
+                      ? `color-mix(in oklab, ${resolvedColor} 20%, #0f172a)`
+                      : `color-mix(in oklab, ${resolvedColor} 12%, #ffffff)`,
+                    color: isDarkSurface
+                      ? `color-mix(in oklab, ${resolvedColor} 45%, #f8fafc)`
+                      : `color-mix(in oklab, ${resolvedColor} 68%, #0f172a)`
+                  }}
+                  className={[
+                    'absolute z-35 nodrag nopan pointer-events-auto select-none whitespace-nowrap px-1.5 py-0.5 rounded text-[9px] font-bold leading-none border shadow-2xs transition-opacity cursor-pointer hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
+                    isGroup ? 'dcc-group-interactive' : '',
+                    isBeingDragged ? 'cursor-grabbing ring-2 ring-amber-400/70' : '',
+                    !isPublicLabel ? 'no-export' : '',
+                    visibility === 'hover' && !selected && !isBeingDragged
+                      ? 'opacity-0 group-hover:opacity-100 hover:opacity-100'
+                      : 'opacity-95 hover:opacity-100'
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  {displayName}
+                </button>
+              ))}
           </Fragment>
         )
       })}

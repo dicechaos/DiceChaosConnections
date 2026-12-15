@@ -581,8 +581,8 @@ html.dark .share-tab[aria-selected="true"] {
 /* Full-surface connection routing anchor handle rendered inside <ViewportPortal> */
 .edge-anchor-handle {
   position: absolute;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   min-width: 0;
   min-height: 0;
   padding: 0;
@@ -596,19 +596,20 @@ html.dark .share-tab[aria-selected="true"] {
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
+  will-change: transform;
   transition: box-shadow 120ms ease, background-color 120ms ease;
 }
 
 .edge-anchor-handle::after {
   content: "";
   position: absolute;
-  inset: -6px;
+  inset: -10px;
   border-radius: 9999px;
 }
 
 @media (pointer: coarse) {
   .edge-anchor-handle::after {
-    inset: -15px;
+    inset: -16px;
   }
 }
 
@@ -655,7 +656,7 @@ html.dark .share-tab[aria-selected="true"] {
 .edge-endpoint-handle::after {
   content: "";
   position: absolute;
-  inset: -6px;
+  inset: -10px;
   border-radius: 9999px;
 }
 

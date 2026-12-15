@@ -15,16 +15,16 @@ import {
   migrateLoadedCampaign
 } from './campaignSerializer'
 
+export function isGroupNode(node: Pick<DndNode, 'type' | 'data'>): boolean {
+  return node.type === 'groupRegion' || Boolean(node.data?.isGroup)
+}
+
 /**
- * Core identity fields kept live-synced between a canonical Overmap/ancestor entity
- * and any linked sub-map card referencing it via `linkedEntityId`.
- * Local canvas position, customPorts, groupId, isLocked, isHidden, and `povNotes` stay local per map.
+ * Identity keys synced even across Entity <-> Group canonical links (never overwriting shape/type/frame geometry).
  */
-export const CANONICAL_SYNCED_KEYS: ReadonlyArray<keyof EntityNodeData> = [
+export const CANONICAL_SHARED_IDENTITY_KEYS: ReadonlyArray<keyof EntityNodeData> = [
   'label',
-  'entityType',
   'portrait',
-  'portraitMode',
   'statusIcons',
   'aliases',
   'tags',
@@ -32,10 +32,49 @@ export const CANONICAL_SYNCED_KEYS: ReadonlyArray<keyof EntityNodeData> = [
   'dndFields',
   'publicNotes',
   'dmNotes',
-  'partyNotes',
+  'partyNotes'
+]
+
+/**
+ * Visual card keys synced only between Entity <-> Entity canonical links.
+ */
+export const CANONICAL_ENTITY_ONLY_SYNC_KEYS: ReadonlyArray<keyof EntityNodeData> = [
+  'entityType',
+  'portraitMode',
   'shape',
   'bgColor'
 ]
+
+/**
+ * Group metadata keys synced only between Group <-> Group canonical links (frame size/shape/background stay local).
+ */
+export const CANONICAL_GROUP_ONLY_SYNC_KEYS: ReadonlyArray<keyof EntityNodeData> = [
+  'groupSubtitle',
+  'groupIcon'
+]
+
+/**
+ * Core identity fields kept live-synced between a canonical Overmap/ancestor entity
+ * and any linked sub-map card referencing it via `linkedEntityId`.
+ * Local canvas position, customPorts, groupId, isLocked, isHidden, and `povNotes` stay local per map.
+ */
+export const CANONICAL_SYNCED_KEYS: ReadonlyArray<keyof EntityNodeData> = [
+  ...CANONICAL_SHARED_IDENTITY_KEYS,
+  ...CANONICAL_ENTITY_ONLY_SYNC_KEYS
+]
+
+function getSyncedKeysForPair(
+  sourceIsGroup: boolean,
+  targetIsGroup: boolean
+): ReadonlyArray<keyof EntityNodeData> {
+  if (sourceIsGroup && targetIsGroup) {
+    return [...CANONICAL_SHARED_IDENTITY_KEYS, ...CANONICAL_GROUP_ONLY_SYNC_KEYS]
+  }
+  if (!sourceIsGroup && !targetIsGroup) {
+    return CANONICAL_SYNCED_KEYS
+  }
+  return CANONICAL_SHARED_IDENTITY_KEYS
+}
 
 export interface MaterializedCampaignGraphs {
   rootNodes: DndNode[]
@@ -67,11 +106,19 @@ function normalizeMatchKey(text?: string): string {
 }
 
 export function extractCanonicalPatch(
-  patch: Partial<EntityNodeData>
+  patch: Partial<EntityNodeData>,
+  options?: { sourceIsGroup?: boolean }
 ): Partial<EntityNodeData> | null {
+  const allowedKeys =
+    options?.sourceIsGroup === true
+      ? [...CANONICAL_SHARED_IDENTITY_KEYS, ...CANONICAL_GROUP_ONLY_SYNC_KEYS]
+      : options?.sourceIsGroup === false
+        ? CANONICAL_SYNCED_KEYS
+        : [...CANONICAL_SYNCED_KEYS, ...CANONICAL_GROUP_ONLY_SYNC_KEYS]
+
   const out: Partial<EntityNodeData> = {}
   let hasAny = false
-  for (const key of CANONICAL_SYNCED_KEYS) {
+  for (const key of allowedKeys) {
     if (key in patch) {
       ;(out as any)[key] = (patch as any)[key]
       hasAny = true
@@ -80,9 +127,16 @@ export function extractCanonicalPatch(
   return hasAny ? out : null
 }
 
-export function pickCanonicalFields(data: EntityNodeData): Partial<EntityNodeData> {
+export function pickCanonicalFields(
+  data: EntityNodeData,
+  options?: { sourceIsGroup?: boolean; targetIsGroup?: boolean }
+): Partial<EntityNodeData> {
+  const keys = getSyncedKeysForPair(
+    Boolean(options?.sourceIsGroup),
+    Boolean(options?.targetIsGroup)
+  )
   const out: Partial<EntityNodeData> = {}
-  for (const key of CANONICAL_SYNCED_KEYS) {
+  for (const key of keys) {
     if (data[key] !== undefined) {
       ;(out as any)[key] = data[key]
     }
@@ -169,9 +223,12 @@ export function hydrateMapNodesWithCanonical(
     const canonical = canonicalIndex.get(targetId)
     if (!canonical) return node
 
-    const synced = pickCanonicalFields(canonical.data)
+    const sourceIsGroup = isGroupNode(canonical)
+    const targetIsGroup = isGroupNode(node)
+    const keys = getSyncedKeysForPair(sourceIsGroup, targetIsGroup)
+    const synced = pickCanonicalFields(canonical.data, { sourceIsGroup, targetIsGroup })
     let diff = false
-    for (const key of CANONICAL_SYNCED_KEYS) {
+    for (const key of keys) {
       if ((node.data as any)[key] !== (synced as any)[key]) {
         diff = true
         break
@@ -194,6 +251,32 @@ export function hydrateMapNodesWithCanonical(
 }
 
 /**
+ * Hydrates linked cards across every nested sub-map with their canonical entity's
+ * core fields up-front (e.g. on campaign/showcase load) so entering a sub-map
+ * never mutates persistent campaign state or falsely marks the file dirty.
+ */
+export function hydrateAllSubMapsWithCanonical(
+  graphs: MaterializedCampaignGraphs
+): Record<string, SubMapDocument> {
+  const keys = Object.keys(graphs.subMaps)
+  if (keys.length === 0) return graphs.subMaps
+  const canonicalIndex = buildCanonicalEntityIndex(graphs)
+  let anyChanged = false
+  const nextSubMaps: Record<string, SubMapDocument> = {}
+  for (const id of keys) {
+    const sm = graphs.subMaps[id]
+    const hydratedNodes = hydrateMapNodesWithCanonical(sm.nodes, canonicalIndex)
+    if (hydratedNodes !== sm.nodes) {
+      anyChanged = true
+      nextSubMaps[id] = { ...sm, nodes: hydratedNodes }
+    } else {
+      nextSubMaps[id] = sm
+    }
+  }
+  return anyChanged ? nextSubMaps : graphs.subMaps
+}
+
+/**
  * Propagates a canonical identity field patch across the canonical entity AND every linked card
  * referencing `canonicalNodeId` across the Overmap and all sub-maps.
  */
@@ -202,19 +285,38 @@ export function propagateCanonicalUpdate(
   canonicalNodeId: string,
   patch: Partial<EntityNodeData>
 ): MaterializedCampaignGraphs {
-  const canonicalPatch = extractCanonicalPatch(patch)
+  const canonicalNode =
+    graphs.rootNodes.find((n) => n.id === canonicalNodeId) ||
+    Object.values(graphs.subMaps)
+      .flatMap((sm) => sm.nodes)
+      .find((n) => n.id === canonicalNodeId)
+  const sourceIsGroup = canonicalNode ? isGroupNode(canonicalNode) : undefined
+  const canonicalPatch = extractCanonicalPatch(patch, { sourceIsGroup })
   if (!canonicalPatch) return graphs
 
   const applyToList = (list: DndNode[]): { list: DndNode[]; changed: boolean } => {
     let changed = false
     const next = list.map((n) => {
       if (n.id === canonicalNodeId || n.data?.linkedEntityId === canonicalNodeId) {
+        const targetIsGroup = isGroupNode(n)
+        const allowedKeys = new Set(
+          getSyncedKeysForPair(sourceIsGroup ?? targetIsGroup, targetIsGroup)
+        )
+        const filteredPatch: Partial<EntityNodeData> = {}
+        let hasFiltered = false
+        for (const [k, v] of Object.entries(canonicalPatch)) {
+          if (allowedKeys.has(k as keyof EntityNodeData)) {
+            ;(filteredPatch as any)[k] = v
+            hasFiltered = true
+          }
+        }
+        if (!hasFiltered) return n
         changed = true
         return {
           ...n,
           data: {
             ...n.data,
-            ...canonicalPatch
+            ...filteredPatch
           }
         }
       }
@@ -334,11 +436,13 @@ export function collectAccessibleMaps(
       if (hideSecrets && !isPublic) continue
 
       visited.add(childId)
-      const ownerLabel = owner.data.label || 'Unnamed Entity'
+      const ownerLabel = owner.data.label || (isGroupNode(owner) ? 'Unnamed Group' : 'Unnamed Entity')
       const nextFrame: MapStackFrame = {
         subMapId: childId,
         ownerNodeId: owner.id,
-        ownerLabel
+        ownerLabel,
+        ownerIsGroup: isGroupNode(owner),
+        ...(owner.data.groupIcon ? { ownerGroupIcon: owner.data.groupIcon } : {})
       }
       walk(
         childId,
@@ -629,7 +733,10 @@ export function buildImportedSubMap(params: {
           selected: false,
           data: {
             ...cleaned.data,
-            ...pickCanonicalFields(canonicalNode.data),
+            ...pickCanonicalFields(canonicalNode.data, {
+              sourceIsGroup: isGroupNode(canonicalNode),
+              targetIsGroup: isGroupNode(cleaned)
+            }),
             linkedEntityId: canonicalNode.id,
             ...(importedPov ? { povNotes: importedPov } : {}),
             ...(nextGroupId ? { groupId: nextGroupId } : { groupId: undefined }),
@@ -742,12 +849,17 @@ export function buildImportedSubMap(params: {
           data: {
             ...cur.data,
             ...(incNode.data.linkedEntityId && !cur.data.linkedEntityId
-              ? {
-                  ...pickCanonicalFields(
-                    canonicalIndex.get(incNode.data.linkedEntityId)?.data || incNode.data
-                  ),
-                  linkedEntityId: incNode.data.linkedEntityId
-                }
+              ? (() => {
+                  const canonicalTarget =
+                    canonicalIndex.get(incNode.data.linkedEntityId!) || incNode
+                  return {
+                    ...pickCanonicalFields(canonicalTarget.data, {
+                      sourceIsGroup: isGroupNode(canonicalTarget),
+                      targetIsGroup: isGroupNode(cur)
+                    }),
+                    linkedEntityId: incNode.data.linkedEntityId
+                  }
+                })()
               : {}),
             ...(nextPov ? { povNotes: nextPov } : {}),
             ...(nextPublic !== undefined ? { publicNotes: nextPublic } : {})
@@ -832,20 +944,46 @@ export function promoteSubMapNodeToOvermap(
   const rootOwner = rootOwnerNodeId
     ? graphs.rootNodes.find((n) => n.id === rootOwnerNodeId)
     : undefined
+  const promotingGroup = isGroupNode(sourceNode)
+  const promoW = promotingGroup
+    ? Math.max(220, sourceNode.data.groupWidth || 360)
+    : Math.max(160, sourceNode.data.entityWidth || 200)
+  const promoH = promotingGroup
+    ? Math.max(150, sourceNode.data.groupHeight || 240)
+    : Math.max(72, sourceNode.data.entityHeight || 96)
+  const rootOwnerRight = rootOwner
+    ? rootOwner.position.x +
+      (isGroupNode(rootOwner)
+        ? Math.max(220, rootOwner.data.groupWidth || 360)
+        : Math.max(160, rootOwner.data.entityWidth || 200))
+    : 80
 
-  // Choose an open position near the root owner card on the Overmap
-  const baseX = rootOwner ? rootOwner.position.x + 280 : 120
-  const baseY = rootOwner ? rootOwner.position.y + 40 : 120
+  // Choose an open position near the root owner card/group on the Overmap
+  const baseX = rootOwner ? rootOwnerRight + 80 : 120
+  const baseY = rootOwner ? rootOwner.position.y + 20 : 120
   let x = baseX
   let y = baseY
+  const colStep = promoW + 64
+  const rowStep = promoH + 40
   for (let attempt = 0; attempt < 24; attempt++) {
-    const collides = graphs.rootNodes.some(
-      (n) => Math.abs(n.position.x - x) < 160 && Math.abs(n.position.y - y) < 84
-    )
+    const collides = graphs.rootNodes.some((n) => {
+      const nw = isGroupNode(n)
+        ? Math.max(220, n.data.groupWidth || 360)
+        : Math.max(160, n.data.entityWidth || 200)
+      const nh = isGroupNode(n)
+        ? Math.max(150, n.data.groupHeight || 240)
+        : Math.max(72, n.data.entityHeight || 96)
+      return !(
+        x + promoW + 24 <= n.position.x ||
+        x >= n.position.x + nw + 24 ||
+        y + promoH + 24 <= n.position.y ||
+        y >= n.position.y + nh + 24
+      )
+    })
     if (!collides) break
-    y += 108
-    if (attempt % 6 === 5) {
-      x += 240
+    y += rowStep
+    if (attempt % 4 === 3) {
+      x += colStep
       y = baseY
     }
   }
@@ -1147,5 +1285,626 @@ export function removeNodesAcrossAllMaps(
     rootNodes: unlinked.rootNodes,
     rootEdges: unlinked.rootEdges,
     subMaps: pruned
+  }
+}
+
+export interface OwnedSubMapsSummary {
+  subMapCount: number
+  totalEntityCount: number
+  titles: string[]
+}
+
+/**
+ * Recursively summarizes all nested sub-maps owned by `nodeIds` on `activeMapId`
+ * so delete & ungroup confirmations can warn accurately before removing them.
+ */
+export function collectOwnedSubMapsSummary(
+  nodeIds: ReadonlyArray<string>,
+  graphs: MaterializedCampaignGraphs,
+  activeMapId: string | null,
+  options?: { hideSecrets?: boolean }
+): OwnedSubMapsSummary {
+  if (nodeIds.length === 0 || Object.keys(graphs.subMaps).length === 0) {
+    return { subMapCount: 0, totalEntityCount: 0, titles: [] }
+  }
+  const activeNodes = getNodesForMapId(graphs, activeMapId)
+  const idSet = new Set(nodeIds)
+  const queue: DndNode[] = activeNodes.filter((n) => idSet.has(n.id))
+  const visited = new Set<string>()
+  const titles: string[] = []
+  let totalEntityCount = 0
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!
+    const smId = cur.data?.subMapId
+    if (!smId || visited.has(smId)) continue
+    const sm = graphs.subMaps[smId]
+    if (!sm) continue
+    if (options?.hideSecrets && !sm.playerVisible) continue
+    visited.add(smId)
+    titles.push(sm.title?.trim() || `${cur.data.label || 'Unnamed'}'s Map`)
+    const subNodes = options?.hideSecrets
+      ? (sm.nodes || []).filter((n) => !n.data?.isHidden)
+      : sm.nodes || []
+    totalEntityCount += subNodes.length
+    for (const sn of subNodes) {
+      if (sn.data?.subMapId) queue.push(sn)
+    }
+  }
+
+  return {
+    subMapCount: visited.size,
+    totalEntityCount,
+    titles
+  }
+}
+
+export type GroupSubMapPackMode = 'pack-move' | 'seed-linked' | 'seed-copy'
+export type GroupPackExternalEdgeBehavior = 'rewire-to-group' | 'keep-linked-on-parent'
+
+export interface GroupPackPreviewStats {
+  memberCount: number
+  internalEdgeCount: number
+  externalEdgeCount: number
+  externallyConnectedMemberCount: number
+}
+
+export interface BuildGroupSubMapResult {
+  subMap: SubMapDocument
+  nextActiveNodes: DndNode[]
+  nextActiveEdges: DndEdge[]
+  memberCount: number
+  rewiredEdgeCount: number
+  keptLinkedCount: number
+}
+
+function analyzeGroupMembersAndEdges(params: {
+  groupNode: DndNode
+  activeNodes: DndNode[]
+  activeEdges: DndEdge[]
+  hideSecrets?: boolean
+}) {
+  const { groupNode, activeNodes, activeEdges, hideSecrets } = params
+  const members = activeNodes.filter(
+    (n) =>
+      n.data?.groupId === groupNode.id &&
+      !isGroupNode(n) &&
+      (!hideSecrets || !n.data?.isHidden)
+  )
+  const memberIds = new Set(members.map((m) => m.id))
+
+  // Fixed-point discovery of edges internal to the member set (including proxy chains)
+  const movedEndpoints = new Set<string>(memberIds)
+  const internalEdgeIds = new Set<string>()
+  let foundNew = true
+  while (foundNew) {
+    foundNew = false
+    for (const e of activeEdges) {
+      if (internalEdgeIds.has(e.id)) continue
+      if (movedEndpoints.has(e.source) && movedEndpoints.has(e.target)) {
+        internalEdgeIds.add(e.id)
+        movedEndpoints.add(`proxy-${e.id}`)
+        foundNew = true
+      }
+    }
+  }
+
+  let externalEdgeCount = 0
+  const externallyConnectedMemberIds = new Set<string>()
+  for (const e of activeEdges) {
+    if (internalEdgeIds.has(e.id)) continue
+    const srcInside = movedEndpoints.has(e.source)
+    const tgtInside = movedEndpoints.has(e.target)
+    if (srcInside === tgtInside) continue
+    const outsideEp = srcInside ? e.target : e.source
+    if (outsideEp === groupNode.id) continue
+    externalEdgeCount++
+    if (srcInside && memberIds.has(e.source)) externallyConnectedMemberIds.add(e.source)
+    if (tgtInside && memberIds.has(e.target)) externallyConnectedMemberIds.add(e.target)
+  }
+
+  return {
+    members,
+    memberIds,
+    movedEndpoints,
+    internalEdgeIds,
+    externalEdgeCount,
+    externallyConnectedMemberIds
+  }
+}
+
+/**
+ * Inspects a group's current members, internal connections, and external connections
+ * before opening the Pack Group Members modal.
+ */
+export function inspectGroupPackPreview(params: {
+  groupNode: DndNode
+  activeNodes: DndNode[]
+  activeEdges: DndEdge[]
+  hideSecrets?: boolean
+}): GroupPackPreviewStats {
+  const info = analyzeGroupMembersAndEdges(params)
+  return {
+    memberCount: info.members.length,
+    internalEdgeCount: info.internalEdgeIds.size,
+    externalEdgeCount: info.externalEdgeCount,
+    externallyConnectedMemberCount: info.externallyConnectedMemberIds.size
+  }
+}
+
+/**
+ * Creates a nested `SubMapDocument` directly from a Group's current member entities & internal edges:
+ * - `'seed-linked'`: keeps members on the parent canvas and populates the sub-map with live-linked cards.
+ * - `'seed-copy'`: keeps members on the parent canvas and populates the sub-map with independent unlinked copies.
+ * - `'pack-move'`: moves members & internal edges into the nested map, either re-wiring external Overmap
+ *   edges onto the Group frame (`'rewire-to-group'`) or keeping externally-connected members on the parent
+ *   canvas with live-linked copies inside (`'keep-linked-on-parent'`).
+ */
+export function buildGroupSubMapFromMembers(params: {
+  groupNode: DndNode
+  activeNodes: DndNode[]
+  activeEdges: DndEdge[]
+  subMapId: string
+  mode: GroupSubMapPackMode
+  externalEdgesBehavior?: GroupPackExternalEdgeBehavior
+  title?: string
+  playerVisible?: boolean
+  hideSecrets?: boolean
+}): BuildGroupSubMapResult {
+  const { groupNode, activeNodes, activeEdges, subMapId, mode } = params
+  const hideSecrets = Boolean(params.hideSecrets)
+  const externalBehavior: GroupPackExternalEdgeBehavior =
+    params.externalEdgesBehavior || 'rewire-to-group'
+  const groupLabel = groupNode.data.label || 'Group'
+  const resolvedTitle = params.title?.trim() || `${groupLabel}'s Map`
+
+  const {
+    members,
+    memberIds,
+    movedEndpoints,
+    internalEdgeIds,
+    externallyConnectedMemberIds
+  } = analyzeGroupMembersAndEdges({ groupNode, activeNodes, activeEdges, hideSecrets })
+
+  let dx = 80
+  let dy = 80
+  if (members.length > 0) {
+    const minX = Math.min(...members.map((m) => m.position.x))
+    const minY = Math.min(...members.map((m) => m.position.y))
+    dx = Math.round(80 - minX)
+    dy = Math.round(80 - minY)
+  }
+
+  const internalEdges = activeEdges.filter((e) => internalEdgeIds.has(e.id))
+
+  if (mode === 'seed-linked' || mode === 'seed-copy') {
+    const isLinked = mode === 'seed-linked'
+    const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+    const memberIdRemap = new Map<string, string>()
+    const subNodes: DndNode[] = members.map((m, idx) => {
+      const cleaned = cleanNodeForPersistence(m)
+      const subNodeId = `smn-${suffix}-${idx + 1}-${Math.random().toString(36).slice(2, 5)}`
+      memberIdRemap.set(m.id, subNodeId)
+      const canonicalId = cleaned.data.linkedEntityId || m.id
+      const { groupId: _g, subMapId: _s, customPorts: _cp, linkedEntityId: _l, ...restData } =
+        cleaned.data
+      return {
+        ...cleaned,
+        id: subNodeId,
+        selected: false,
+        position: {
+          x: Math.round(m.position.x + dx),
+          y: Math.round(m.position.y + dy)
+        },
+        data: isLinked
+          ? {
+              ...restData,
+              ...pickCanonicalFields(cleaned.data, { sourceIsGroup: false, targetIsGroup: false }),
+              linkedEntityId: canonicalId
+            }
+          : {
+              ...restData
+            }
+      }
+    })
+
+    const edgeIdRemap = new Map<string, string>()
+    internalEdges.forEach((e, idx) => {
+      edgeIdRemap.set(e.id, `sme-${suffix}-${idx + 1}-${Math.random().toString(36).slice(2, 5)}`)
+    })
+    const remapSeedEndpoint = (ep: string): string => {
+      if (ep.startsWith('proxy-')) {
+        const nextEid = edgeIdRemap.get(ep.slice(6))
+        return nextEid ? `proxy-${nextEid}` : ep
+      }
+      return memberIdRemap.get(ep) || ep
+    }
+
+    const subEdges: DndEdge[] = internalEdges.map((e) => {
+      const cleaned = cleanEdgeForPersistence(e)
+      const { sourceAnchor: _sa, targetAnchor: _ta, ...restEdgeData } = cleaned.data || {}
+      return {
+        ...cleaned,
+        id: edgeIdRemap.get(e.id)!,
+        selected: false,
+        source: remapSeedEndpoint(cleaned.source),
+        target: remapSeedEndpoint(cleaned.target),
+        sourceHandle: null,
+        targetHandle: null,
+        data: {
+          ...restEdgeData,
+          ...(cleaned.data?.waypoints
+            ? {
+                waypoints: cleaned.data.waypoints.map((w) => ({
+                  ...w,
+                  x: Math.round(w.x + dx),
+                  y: Math.round(w.y + dy)
+                }))
+              }
+            : {})
+        }
+      }
+    })
+
+    const nextActiveNodes = activeNodes.map((n) =>
+      n.id === groupNode.id ? { ...n, data: { ...n.data, subMapId } } : n
+    )
+    return {
+      subMap: {
+        id: subMapId,
+        title: resolvedTitle,
+        playerVisible: Boolean(params.playerVisible),
+        nodes: subNodes,
+        edges: subEdges
+      },
+      nextActiveNodes,
+      nextActiveEdges: activeEdges,
+      memberCount: members.length,
+      rewiredEdgeCount: 0,
+      keptLinkedCount: 0
+    }
+  }
+
+  // mode === 'pack-move'
+  const keepOnParentIds =
+    externalBehavior === 'keep-linked-on-parent'
+      ? externallyConnectedMemberIds
+      : new Set<string>()
+  const movedOutIds = new Set(Array.from(memberIds).filter((id) => !keepOnParentIds.has(id)))
+
+  const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+  const keptLinkedIdMap = new Map<string, string>()
+  const subNodes: DndNode[] = members.map((m, idx) => {
+    if (keepOnParentIds.has(m.id)) {
+      const cleaned = cleanNodeForPersistence(m)
+      const subNodeId = `smn-${suffix}-${idx + 1}-${Math.random().toString(36).slice(2, 5)}`
+      keptLinkedIdMap.set(m.id, subNodeId)
+      const canonicalId = cleaned.data.linkedEntityId || m.id
+      const { groupId: _g, subMapId: _s, customPorts: _cp, linkedEntityId: _l, ...restData } =
+        cleaned.data
+      return {
+        ...cleaned,
+        id: subNodeId,
+        selected: false,
+        position: {
+          x: Math.round(m.position.x + dx),
+          y: Math.round(m.position.y + dy)
+        },
+        data: {
+          ...restData,
+          ...pickCanonicalFields(cleaned.data, { sourceIsGroup: false, targetIsGroup: false }),
+          linkedEntityId: canonicalId
+        }
+      }
+    }
+
+    const { groupId: _g, ...restData } = m.data
+    return {
+      ...m,
+      selected: false,
+      position: {
+        x: Math.round(m.position.x + dx),
+        y: Math.round(m.position.y + dy)
+      },
+      data: restData
+    }
+  })
+
+  const subEdgeIdRemap = new Map<string, string>()
+  if (keepOnParentIds.size > 0) {
+    internalEdges.forEach((e, idx) => {
+      subEdgeIdRemap.set(
+        e.id,
+        `sme-${suffix}-${idx + 1}-${Math.random().toString(36).slice(2, 5)}`
+      )
+    })
+  }
+  const remapPackedSubEndpoint = (ep: string): string => {
+    if (ep.startsWith('proxy-')) {
+      const remapped = subEdgeIdRemap.get(ep.slice(6))
+      return remapped ? `proxy-${remapped}` : ep
+    }
+    return keptLinkedIdMap.get(ep) || ep
+  }
+
+  const subEdges: DndEdge[] = internalEdges.map((e) => {
+    const srcRemapped = keptLinkedIdMap.has(e.source)
+    const tgtRemapped = keptLinkedIdMap.has(e.target)
+    const nextData = e.data ? { ...e.data } : undefined
+    if (nextData && srcRemapped) delete nextData.sourceAnchor
+    if (nextData && tgtRemapped) delete nextData.targetAnchor
+    if (nextData?.waypoints) {
+      nextData.waypoints = nextData.waypoints.map((w) => ({
+        ...w,
+        x: Math.round(w.x + dx),
+        y: Math.round(w.y + dy)
+      }))
+    }
+    return {
+      ...e,
+      id: subEdgeIdRemap.get(e.id) || e.id,
+      selected: false,
+      source: remapPackedSubEndpoint(e.source),
+      target: remapPackedSubEndpoint(e.target),
+      sourceHandle: srcRemapped ? null : e.sourceHandle ?? null,
+      targetHandle: tgtRemapped ? null : e.targetHandle ?? null,
+      ...(nextData ? { data: nextData } : {})
+    }
+  })
+
+  let rewiredEdgeCount = 0
+  const remainingEdges: DndEdge[] = []
+  const droppedParentEndpoints = new Set<string>()
+  const edgeSignature = (e: DndEdge): string =>
+    `${e.source}->${e.target}::${normalizeMatchKey(e.data?.label)}::${e.data?.direction || 'none'}::${e.data?.preset || ''}`
+  const hasUniqueEdgeLore = (e: DndEdge): boolean =>
+    Boolean(e.data?.publicNotes?.trim() || e.data?.dmNotes?.trim() || e.data?.partyNotes?.trim())
+
+  const candidateEdges: DndEdge[] = []
+  for (const e of activeEdges) {
+    if (internalEdgeIds.has(e.id)) {
+      // Keep parent edges connecting two externally-kept members intact on the parent canvas
+      if (keepOnParentIds.has(e.source) && keepOnParentIds.has(e.target)) {
+        candidateEdges.push(e)
+      } else {
+        droppedParentEndpoints.add(`proxy-${e.id}`)
+      }
+      continue
+    }
+
+    const srcIsMovedMember = movedOutIds.has(e.source) || droppedParentEndpoints.has(e.source)
+    const tgtIsMovedMember = movedOutIds.has(e.target) || droppedParentEndpoints.has(e.target)
+    const srcIsKeptMember = keepOnParentIds.has(e.source)
+    const tgtIsKeptMember = keepOnParentIds.has(e.target)
+    const srcInside = movedEndpoints.has(e.source)
+    const tgtInside = movedEndpoints.has(e.target)
+
+    if (!srcInside && !tgtInside) {
+      candidateEdges.push(e)
+      continue
+    }
+
+    // In keep-linked-on-parent mode, edges anchored to kept members stay directly attached to them
+    if (keepOnParentIds.size > 0 && (srcIsKeptMember || tgtIsKeptMember)) {
+      if (!srcIsMovedMember && !tgtIsMovedMember) {
+        // Drop member <-> group frame self-reference edge? Wait: only if moving; kept member <-> group frame can stay if already valid
+        candidateEdges.push(e)
+        continue
+      }
+    }
+
+    const srcRewire = srcInside && !srcIsKeptMember
+    const tgtRewire = tgtInside && !tgtIsKeptMember
+    const nextSource = srcRewire ? groupNode.id : e.source
+    const nextTarget = tgtRewire ? groupNode.id : e.target
+    if (nextSource === nextTarget) {
+      droppedParentEndpoints.add(`proxy-${e.id}`)
+      continue
+    }
+    if (srcRewire || tgtRewire) rewiredEdgeCount++
+    const nextData = e.data ? { ...e.data } : undefined
+    if (nextData && srcRewire) delete nextData.sourceAnchor
+    if (nextData && tgtRewire) delete nextData.targetAnchor
+    candidateEdges.push({
+      ...e,
+      source: nextSource,
+      target: nextTarget,
+      sourceHandle: srcRewire ? null : e.sourceHandle ?? null,
+      targetHandle: tgtRewire ? null : e.targetHandle ?? null,
+      ...(nextData ? { data: nextData } : {})
+    })
+  }
+
+  // Cascade drop/rewire any leftover parent edges pointing to removed internal proxies
+  const movedOrDroppedSet = new Set<string>([...droppedParentEndpoints])
+  let filteredCandidates = candidateEdges
+  let cascadeChanged = true
+  while (cascadeChanged) {
+    cascadeChanged = false
+    filteredCandidates = filteredCandidates.flatMap((e) => {
+      if (movedOrDroppedSet.has(e.source) && movedOrDroppedSet.has(e.target)) {
+        movedOrDroppedSet.add(`proxy-${e.id}`)
+        cascadeChanged = true
+        return []
+      }
+      if (movedOrDroppedSet.has(e.source) || movedOrDroppedSet.has(e.target)) {
+        const srcRewire = movedOrDroppedSet.has(e.source)
+        const tgtRewire = movedOrDroppedSet.has(e.target)
+        const nextSource = srcRewire ? groupNode.id : e.source
+        const nextTarget = tgtRewire ? groupNode.id : e.target
+        if (nextSource === nextTarget) {
+          movedOrDroppedSet.add(`proxy-${e.id}`)
+          cascadeChanged = true
+          return []
+        }
+        rewiredEdgeCount++
+        const nextData = e.data ? { ...e.data } : undefined
+        if (nextData && srcRewire) delete nextData.sourceAnchor
+        if (nextData && tgtRewire) delete nextData.targetAnchor
+        cascadeChanged = true
+        return [
+          {
+            ...e,
+            source: nextSource,
+            target: nextTarget,
+            sourceHandle: srcRewire ? null : e.sourceHandle ?? null,
+            targetHandle: tgtRewire ? null : e.targetHandle ?? null,
+            ...(nextData ? { data: nextData } : {})
+          }
+        ]
+      }
+      return [e]
+    })
+  }
+
+  const seenExactNoLore = new Set<string>()
+  for (const e of filteredCandidates) {
+    const sig = edgeSignature(e)
+    const wasRewired = e.source === groupNode.id || e.target === groupNode.id
+    if (wasRewired && !hasUniqueEdgeLore(e) && seenExactNoLore.has(sig)) {
+      continue
+    }
+    if (!hasUniqueEdgeLore(e)) {
+      seenExactNoLore.add(sig)
+    }
+    remainingEdges.push(e)
+  }
+
+  const nextActiveNodes = activeNodes
+    .filter((n) => !movedOutIds.has(n.id))
+    .map((n) => (n.id === groupNode.id ? { ...n, data: { ...n.data, subMapId } } : n))
+
+  return {
+    subMap: {
+      id: subMapId,
+      title: resolvedTitle,
+      playerVisible: Boolean(params.playerVisible),
+      nodes: subNodes,
+      edges: subEdges
+    },
+    nextActiveNodes,
+    nextActiveEdges: remainingEdges,
+    memberCount: members.length,
+    rewiredEdgeCount,
+    keptLinkedCount: keepOnParentIds.size
+  }
+}
+
+/**
+ * Appends any newly added Group members on the parent canvas into an existing Group Sub-Map
+ * as linked cards (without duplicating members already represented in the sub-map).
+ */
+export function syncMissingGroupMembersIntoSubMap(params: {
+  groupNode: DndNode
+  activeNodes: DndNode[]
+  activeEdges: DndEdge[]
+  existingSubMap: SubMapDocument
+  hideSecrets?: boolean
+}): { subMap: SubMapDocument; addedCount: number } {
+  const { groupNode, activeNodes, activeEdges, existingSubMap } = params
+  const hideSecrets = Boolean(params.hideSecrets)
+
+  const members = activeNodes.filter(
+    (n) =>
+      n.data?.groupId === groupNode.id &&
+      !isGroupNode(n) &&
+      (!hideSecrets || !n.data?.isHidden)
+  )
+  if (members.length === 0) {
+    return { subMap: existingSubMap, addedCount: 0 }
+  }
+
+  const existingByCanonicalId = new Map<string, DndNode>()
+  for (const sn of existingSubMap.nodes || []) {
+    existingByCanonicalId.set(sn.id, sn)
+    if (sn.data?.linkedEntityId) {
+      existingByCanonicalId.set(sn.data.linkedEntityId, sn)
+    }
+  }
+
+  const missingMembers = members.filter((m) => {
+    const cid = m.data?.linkedEntityId || m.id
+    return !existingByCanonicalId.has(m.id) && !existingByCanonicalId.has(cid)
+  })
+  if (missingMembers.length === 0) {
+    return { subMap: existingSubMap, addedCount: 0 }
+  }
+
+  const existingNodes = existingSubMap.nodes || []
+  const startX =
+    existingNodes.length > 0
+      ? Math.round(Math.max(...existingNodes.map((n) => n.position.x)) + 260)
+      : 80
+  const startY =
+    existingNodes.length > 0
+      ? Math.round(Math.min(...existingNodes.map((n) => n.position.y)))
+      : 80
+
+  const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+  const addedNodes: DndNode[] = missingMembers.map((m, idx) => {
+    const cleaned = cleanNodeForPersistence(m)
+    const canonicalId = cleaned.data.linkedEntityId || m.id
+    const newId = `smn-${suffix}-${idx + 1}-${Math.random().toString(36).slice(2, 5)}`
+    const col = Math.floor(idx / 4)
+    const row = idx % 4
+    const { groupId: _g, subMapId: _s, customPorts: _cp, ...restData } = cleaned.data
+    const newNode: DndNode = {
+      ...cleaned,
+      id: newId,
+      selected: false,
+      position: {
+        x: startX + col * 240,
+        y: startY + row * 124
+      },
+      data: {
+        ...restData,
+        ...pickCanonicalFields(cleaned.data, { sourceIsGroup: false, targetIsGroup: false }),
+        linkedEntityId: canonicalId
+      }
+    }
+    existingByCanonicalId.set(m.id, newNode)
+    existingByCanonicalId.set(canonicalId, newNode)
+    return newNode
+  })
+
+  const missingMemberIdSet = new Set(missingMembers.map((m) => m.id))
+  const existingEdgeKeys = new Set(
+    (existingSubMap.edges || []).map(
+      (e) => `${e.source}->${e.target}::${normalizeMatchKey(e.data?.label)}`
+    )
+  )
+  const addedEdges: DndEdge[] = []
+  let edgeIdx = 0
+  for (const e of activeEdges) {
+    if (!missingMemberIdSet.has(e.source) && !missingMemberIdSet.has(e.target)) continue
+    const mappedSource = existingByCanonicalId.get(e.source)
+    const mappedTarget = existingByCanonicalId.get(e.target)
+    if (!mappedSource || !mappedTarget || mappedSource.id === mappedTarget.id) continue
+    const ek = `${mappedSource.id}->${mappedTarget.id}::${normalizeMatchKey(e.data?.label)}`
+    if (existingEdgeKeys.has(ek)) continue
+    existingEdgeKeys.add(ek)
+    edgeIdx++
+    const cleaned = cleanEdgeForPersistence(e)
+    const { sourceAnchor: _sa, targetAnchor: _ta, waypoints: _wp, ...restEdgeData } =
+      cleaned.data || {}
+    addedEdges.push({
+      ...cleaned,
+      id: `sme-${suffix}-${edgeIdx}-${Math.random().toString(36).slice(2, 5)}`,
+      selected: false,
+      source: mappedSource.id,
+      target: mappedTarget.id,
+      sourceHandle: null,
+      targetHandle: null,
+      data: restEdgeData
+    })
+  }
+
+  return {
+    subMap: {
+      ...existingSubMap,
+      nodes: [...existingNodes, ...addedNodes],
+      edges: [...(existingSubMap.edges || []), ...addedEdges]
+    },
+    addedCount: addedNodes.length
   }
 }
