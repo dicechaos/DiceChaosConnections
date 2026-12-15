@@ -28,8 +28,8 @@
 
 ## Download & Install
 
-1. Grab the latest installer (`dice-chaos-connections-1.1.0-setup.exe` or self-contained portable `dice-chaos-connections-1.1.0-win-x64-portable.zip`, plus macOS `.dmg` and Linux `.AppImage` / `.deb`) from **[GitHub Releases](https://github.com/dicechaos/DiceChaosConnections/releases/latest)**.
-2. Launch **`DiceChaosConnections.exe`**—it opens out of the box with an interactive 36-node ***The Hobbit: Eve of Five Armies*** showcase campaign and an opt-in **5-Step Feature Tour** (`Tour` button in the top bar).
+1. Grab the latest installer (`dice-chaos-connections-1.2.0-setup.exe` or self-contained portable `dice-chaos-connections-1.2.0-win-x64-portable.zip`, plus macOS `.dmg` and Linux `.AppImage` / `.deb`) from **[GitHub Releases](https://github.com/dicechaos/DiceChaosConnections/releases/latest)**.
+2. Launch **`DiceChaosConnections.exe`**—it opens out of the box with an interactive ***The Hobbit: Eve of Five Armies*** showcase campaign (43 Overmap nodes across 7 group shapes + 8 nested maps, alongside a built-in ***Dune: Imperium of Arrakis*** multi-map showcase in `File ▾ → Load Showcase Map…`) and an opt-in **5-Step Feature Tour** (`Tour` button in the top bar).
 
 > **Windows SmartScreen / macOS Gatekeeper Note:** Because builds are not yet signed with a commercial EV certificate:
 > - **Windows:** If *"Windows protected your PC"* appears on first launch, click **More info** -> **Run anyway**.
@@ -41,19 +41,19 @@
 
 ### Tactile Mind-Map & Conspiracy Canvas
 - **1-Step Creation:** Double-click empty canvas to spawn an entity, or drag any connection point into empty space to create and link a new card in one motion.
-- **Customizable & Movable Connection Points:** Edit, slide (`Alt+Drag`), rename, restyle, or hide any of the **8 pre-populated connection points** (`Top`, `Right`, `Bottom`, `Left`, `TL`, `TR`, `BL`, `BR`)—or right-click any card or group border to add unlimited named connection points (*East Gate*, *Secret Postern*, etc.) with attached lines following automatically.
-- **360° Endpoint Dragging & Point Visuals:** Drag either end of any selected connection line around any border (`5%–95%` with magnetic detents) or across to reconnect onto another entity/group; customize per-point **Shape** (*Diamond*, *Circle*, *Ring*, *Square*, *Edge Pill*, *Hidden*), **Size** (`S` / `M` / `L`), **Color** (*Match Border* auto-accent + swatches + custom hex), **Visibility** (*Hover*, *DM Studio*, or *Public Map* on the Player TV & exports), **Border Label Badges**, and **Apply Style to All Points**.
+- **Customizable & Movable Connection Points (Entities, Groups & Labels):** Left-click any connection point badge to edit or rename it inline (`Alt+Drag` directly around borders, `Ctrl+Alt+Click` safe quick-delete guard), restyle any of the **8 pre-populated entity points**, **8 label border points**, or unlimited custom points (*East Gate*, *Secret Postern*, *Parley Point*, etc.) with attached lines following automatically.
+- **Curve Anchor Ergonomics & 360° Endpoint Dragging:** Double-click any connection line to drop a snapped curve anchor cleanly above labels and cards, drag zoom-compensated handles comfortably even when zoomed far out, right-click anchors or endpoints (`Insert Before/After`, `Align`, `Snap to Line`, `Straight`/`Smooth`, `Create Custom Port Here`, `Swap`), or customize per-point **Shape**, **Size**, **Color**, **Visibility**, and **Apply Style to All Points**.
 - **Configurable Drag Jump Distance & Grid Snap (`G`):** Choose `Free (1px)` or `4px`–`48px` drag snap steps from the top bar or canvas right-click menu, hold `Alt` mid-drag to invert snapping on the fly, and keep background grids automatically harmonized per theme.
 - **Manual Card Resizing & Layer Stacking (`[` / `]`):** Drag corners/edges (`140×52 px` to `640×520 px`), batch-match dimensions across selected cards, and step overlapping cards *Forward*, *Backward*, *To Front* (`Ctrl+]`), or *To Back* (`Ctrl+[`) across a strict 5-band z-index pipeline so connection lines never sink behind group backgrounds.
 - **7 Shapes, Custom Colors & 40 Status Icons:** Customize shapes (*Rounded*, *Box*, *Sticky*, *Pill*, *Leaf*, *Arch*, *Oval*), background colors with automatic WCAG light/dark text contrast, and 40 TTRPG status markers (`Skull`, `Crown`, `Flame`, `Swords`, `Lock`, etc.).
-- **Edge-to-Edge ("Conspiracy") Links:** Connect entities *directly to another relationship pill* (e.g., linking an informant to a secret alliance line), with directional/bidirectional arrowheads (`→`, `←`, `↔`), draggable spline waypoints, and movable labels.
+- **Edge-to-Edge ("Conspiracy") Links:** Connect entities *directly to another relationship pill* (`Alt+Drag` around label pill borders with entity-parity connection points), with directional/bidirectional arrowheads (`→`, `←`, `↔`), draggable spline waypoints, and movable labels.
 
 ### Connectable Group Regions & Factions
-- **True Connectable Containers (`Ctrl+G`):** Group cities, factions, dungeon wards, or army hosts with their own editable perimeter connection points, synchronized member + waypoint dragging, and position locking.
-- **Rich Region Styling:** 7 tabletop region tints + custom hex colors & opacity (`8%–50%`), crest badges or top banners, status markers, and 1-click **Tidy Grid** / **Fit Bounds** / **Select All**.
+- **True Connectable Containers (`Ctrl+G`) & 7 Group Shapes:** Group cities, factions, dungeon wards, or army hosts in **7 geometric frame shapes** (`Rounded`, `Sharp Box`, `Beveled Banner`, `Arch`, `Circle / Oval`, `Hexagon`, `Octagon`) with editable perimeter connection points, synchronized member + waypoint dragging, and position locking.
+- **Rich Region Styling & 2D Crest / Banner Framing:** 7 tabletop region tints + custom hex colors & opacity (`8%–50%`), crest badges or frame banners with **Size (`10%–100%`)**, **Fit** (`Fill` vs. `Fit Crest`), **Vertical** (`Top` / `Center` / `Bottom`), and **Horizontal** (`Left` / `Center` / `Right` + `0%–100%` slider) positioning, status markers, and 1-click **Tidy Grid** / **Fit Bounds** / **Select All**.
 
-### Stacked / Nested ("Inception") Entity Mind Maps
-- **Drill Into Any Entity or Group:** Right-click any character, faction, or region to **Create Blank Sub-Map** or **Attach / Import Sub-Map (`.json`)**—perfect for keeping a player character's personal POV web, faction interior, or hidden backstory nested inside a single card without cluttering the Overmap.
+### Stacked / Nested ("Inception") Entity & Group Mind Maps
+- **Drill Into Any Entity or Group:** Right-click any character, faction, or region group to **Create Blank Sub-Map**, **Attach / Import Sub-Map (`.json`)**, or **Pack Members into Sub-Map…** (*Move Inside* with external link re-attachment onto the group frame, *Linked Copies*, or *Independent Copies*), with an empty-group portal button and Anchor group badge in the breadcrumb bar.
 - **Live Overmap Entity Sync & Local POV Notes:** Auto-matches shared entities by **Name** and **Alias** on import (`Merge` or `Replace` modes), keeps core identity & lore live-synced with the Overmap (`↗ Overmap` quick-jump pill), preserves local sub-map layout plus private **`POV Notes (This Sub-Map Only)`**, lets you **Promote to Overmap** in 1 click, and prompts cleanly (**This Map Only** vs. **Delete From All Maps**) whenever deleting a linked entity.
 - **Global Search, `[[Wiki-Links]]` & Zero-Spoiler Privacy:** `Ctrl+K` search, `[[` autocomplete, backlinks, and rename refactoring span the Overmap and all accessible sub-maps; Private sub-maps are strictly stripped before reaching Player View, the 2nd-Screen Player TV, Player Handout `.json`s, or Player Dossiers, while Public sub-maps remain browsable and export neatly into Markdown, Obsidian (`Sub-Maps/<Owner>/`), and PDF dossiers.
 
@@ -91,7 +91,8 @@
 | :--- | :--- |
 | **Double-Click Empty Canvas** | Create new entity at cursor |
 | **Drag Connection Point to Empty Space** | Quick-create & auto-connect new entity |
-| **Right-Click Point · `Alt+Drag` Point** | Style, rename, reset, or slide any connection point (attached lines follow) |
+| **Left-Click Badge · `Ctrl+Alt+Click` · `Alt+Drag`** | Edit/rename port badge inline · Safe quick-delete · Slide point around border (entities, groups & labels) |
+| **Double-Click Line · Right-Click Anchor/Endpoint** | Drop snapped curve anchor · Open curve alignment, port creation & routing menu |
 | **Drag Selected Line Endpoint** | Slide endpoint 360° around any border or reconnect to another card/group |
 | **`G` (or Hold `Alt` while dragging)** | Toggle Drag Grid Snap (`Free`–`48px`) / Temporarily invert snap |
 | **Drag Card Corner / Edge** | Resize selected unlocked entity card (`W × H`) |

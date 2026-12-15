@@ -1,22 +1,22 @@
-## Dice Chaos Connections — `v1.1.0` Stacked Mind Maps, 60fps Engine & GitHub Auto-Updater
+## Dice Chaos Connections — `v1.2.0` Group Nested Maps, Geometric Frames, 2D Crest Framing & Label Ports
 
-Welcome to **`v1.1.0`** of **Dice Chaos Connections** by **[Dice Chaos](https://dicechaos.com)**!
+Welcome to **`v1.2.0`** of **Dice Chaos Connections** by **[Dice Chaos](https://dicechaos.com)**!
 
 **Dice Chaos Connections** is a free, open-source (**GPL-3.0**), offline-first TTRPG campaign mind-map, detective conspiracy board, and spoiler-safe **2nd-Screen Live Player Display** built for Dungeon Masters, Game Masters, worldbuilders, and tabletop groups rolling real **[Dice Chaos](https://dicechaos.com)** polyhedral dice around the table.
 
-> **Part of the Dice Chaos Tabletop Suite:** Pair **Dice Chaos Connections** with **[Dice Chaos Display](https://github.com/dicechaos/DiceChaosDisplay)** (offline 4K/8K battlemap studio, looping video scene player, feathered Fog of War & true 1-inch physical miniature TV calibrator), **[Dice Chaos Maps](https://github.com/dicechaos/DiceChaosMaps)** (free offline TTRPG battlemap & World Atlas cartography studio with multi-story raycast lighting, 3,857 bundled CC0 assets & true 1-inch TV export), and **[Dice Chaos Masters](https://github.com/dicechaos/DiceChaosMasters)** (free offline parametric 3D polyhedral dice master, matched insert blank & MSLA resin support CAD studio)!
+> **Part of the Dice Chaos Tabletop Suite:** Pair **Dice Chaos Connections** with **[Dice Chaos Display](https://github.com/dicechaos/DiceChaosDisplay)** (offline 4K/8K battlemap studio, looping video scene player, feathered Fog of War & true 1-inch physical miniature TV calibrator), **[Dice Chaos Maps](https://github.com/dicechaos/DiceChaosMaps)** (free offline TTRPG battlemap & World Atlas cartography studio with multi-story raycast lighting, 3,857 bundled CC0 assets & true 1-inch tabletop TV export), and **[Dice Chaos Masters](https://github.com/dicechaos/DiceChaosMasters)** (free offline parametric 3D polyhedral dice master, matched insert blank & MSLA resin support CAD studio)!
 
 ---
 
 ### Downloads
 - **Windows (x64):**
-  - **[dice-chaos-connections-1.1.0-setup.exe](https://github.com/dicechaos/DiceChaosConnections/releases/download/v1.1.0/dice-chaos-connections-1.1.0-setup.exe)** *(One-click installer with built-in auto-updates — Recommended)*
-  - **[dice-chaos-connections-1.1.0-win-x64-portable.zip](https://github.com/dicechaos/DiceChaosConnections/releases/download/v1.1.0/dice-chaos-connections-1.1.0-win-x64-portable.zip)** *(Self-contained portable `.zip` — extract anywhere and run `DiceChaosConnections.exe`)*
+  - **[dice-chaos-connections-1.2.0-setup.exe](https://github.com/dicechaos/DiceChaosConnections/releases/download/v1.2.0/dice-chaos-connections-1.2.0-setup.exe)** *(One-click installer with built-in auto-updates — Recommended)*
+  - **[dice-chaos-connections-1.2.0-win-x64-portable.zip](https://github.com/dicechaos/DiceChaosConnections/releases/download/v1.2.0/dice-chaos-connections-1.2.0-win-x64-portable.zip)** *(Self-contained portable `.zip` — extract anywhere and run `DiceChaosConnections.exe`)*
 - **macOS:**
-  - **[dice-chaos-connections-1.1.0.dmg](https://github.com/dicechaos/DiceChaosConnections/releases/download/v1.1.0/dice-chaos-connections-1.1.0.dmg)** *(Disk image installer)*
+  - **[dice-chaos-connections-1.2.0.dmg](https://github.com/dicechaos/DiceChaosConnections/releases/download/v1.2.0/dice-chaos-connections-1.2.0.dmg)** *(Disk image installer)*
 - **Linux (x64):**
-  - **[dice-chaos-connections-1.1.0.AppImage](https://github.com/dicechaos/DiceChaosConnections/releases/download/v1.1.0/dice-chaos-connections-1.1.0.AppImage)** *(Portable AppImage with built-in auto-updates)* or **[dice-chaos-connections_1.1.0_amd64.deb](https://github.com/dicechaos/DiceChaosConnections/releases/download/v1.1.0/dice-chaos-connections_1.1.0_amd64.deb)**
-- **Integrity Verification:** **[SHA256SUMS.txt](https://github.com/dicechaos/DiceChaosConnections/releases/download/v1.1.0/SHA256SUMS.txt)**
+  - **[dice-chaos-connections-1.2.0.AppImage](https://github.com/dicechaos/DiceChaosConnections/releases/download/v1.2.0/dice-chaos-connections-1.2.0.AppImage)** *(Portable AppImage with built-in auto-updates)* or **[dice-chaos-connections_1.2.0_amd64.deb](https://github.com/dicechaos/DiceChaosConnections/releases/download/v1.2.0/dice-chaos-connections_1.2.0_amd64.deb)**
+- **Integrity Verification:** **[SHA256SUMS.txt](https://github.com/dicechaos/DiceChaosConnections/releases/download/v1.2.0/SHA256SUMS.txt)**
 
 > **OS Gatekeeper / SmartScreen Note:** Because builds are not yet signed with commercial code-signing certificates:
 > - **Windows:** If *"Windows protected your PC"* appears on first launch, click **More info** -> **Run anyway**.
@@ -24,32 +24,32 @@ Welcome to **`v1.1.0`** of **Dice Chaos Connections** by **[Dice Chaos](https://
 
 ---
 
-### What's New in `v1.1.0`
+### What's New in `v1.2.0`
 
-#### Stacked / Nested ("Inception") Entity Mind Maps
-- **Nest Whole Maps Inside Any Entity or Group:** Right-click any character, faction, or region to **Create Blank Sub-Map** or **Attach / Import Sub-Map (`.json`)**—letting players build personal POV webs and keeping deep backstory tucked neatly inside one card without cluttering the Overmap.
-- **Smart Shared-Entity Linking & Local POV Notes:** Importing a player's `.json` map automatically suggests shared-entity matches by **Name** and **Alias** (`Merge` or `Replace` modes). Linked cards stay live-synced with the Overmap, display a clickable **`↗ Overmap`** pill, preserve their own local canvas layout plus **`POV Notes (This Sub-Map Only)`**, and support 1-click **Promote to Overmap**.
-- **Global Search, Cross-Map `[[Wiki-Links]]` & Breadcrumbs:** Navigate nested depths cleanly via the docked `34px` Breadcrumb Bar (`Alt+←`), search & `[[Wiki-Link]]` across Overmap and accessible sub-maps with map-location badges, and safely delete linked cards with a dedicated **This Map Only** vs. **Delete From All Maps** prompt (atomic `Ctrl+Z` undo).
-- **Zero-Spoiler Sub-Map Privacy & Dossiers:** Private sub-maps stay strictly hidden from Player View, the 2nd-Screen Player TV, Player Handout `.json`s, and Player Dossiers, while Player-Visible sub-maps remain browsable and export neatly into Markdown, Obsidian Vaults (`Sub-Maps/<Owner>/`), and PDF lorebooks.
-- **Clearer DM Secret Iconography:** Replaced the ambiguous padlock on DM Secret badges with an optically sized **amber Venetian Mask**, reserving the padlock strictly for Position Lock.
+#### First-Class Group Nested Maps & Pack Members Workflow
+- **Nest Sub-Maps Directly Inside Any Group:** Create, attach, or import sub-maps straight onto territorial, faction, or encounter groups—complete with an **Anchor Group Badge** in the breadcrumb bar, empty-group portal callout button, automatic `Player-Visible` spoiler shielding when a parent group is hidden, and structured group sections in Markdown, Obsidian, and PDF dossier exports.
+- **Pack Group Members into Nested Map (`Move Inside`, `Linked Copies`, or `Independent Copies`):** Convert cluttered on-canvas groups cleanly with three guided workflows—automatically re-attaching external edges onto the group frame on **Move Inside** (with full single-step `Ctrl+Z` undo) or keeping synced canonical links across both levels.
 
-#### 60fps Pan & Zoom Engine for Weak Systems
-- **Built for Smooth 60fps Even on Older Hardware:** Replaced per-frame SVG `<Background />` redraws with a zero-React-render 60fps CSS grid (`FastCanvasGrid`), deduplicated SVG arrowhead `<marker>` pools (`-85%` markers), mounted `EdgeProxyNode`s lazily (`-98%` idle proxy nodes), eliminated over-canvas `backdrop-blur` passes, and switched nodes, edges, and overlays to memoized granular selectors.
-- **`File ▾ → Canvas Performance` (`Auto` | `Low-Spec` | `Quality`):** Choose **Auto (60fps Balanced)** (default — flattens heavy blur shadows strictly while actively panning/zooming and snaps back crisp at rest), **Low-Spec (Max FPS)** for older laptops/integrated GPUs, or **High Quality**, with adaptive viewport virtualization (`onlyRenderVisibleElements`, automatically disabled during full-map PNG poster export).
+#### Geometric Group Frames & 2D Crest / Banner Framing
+- **Circle, Hexagon & Octagon Group Shapes:** Expanded territorial containers to all **7 shapes** (`Rounded`, `Sharp Box`, `Beveled Banner`, `Arch`, `Circle / Oval`, `Hexagon`, `Octagon`) with chamfer-aware header pills, aligned selection halos, and ellipse/polygon border connection geometry.
+- **Full 2D Crest & Frame Banner Controls:** Fine-tune group artwork with **Size (`10%–100%`)**, **Fit** (`Fill` vs. `Fit Crest`), **Vertical** (`Top` | `Center` | `Bottom`), and **Horizontal** (`Left` | `Center` | `Right` buttons + fine `0%–100%` shift slider), with clean undo/reset and Player View sync.
 
-#### Built-In GitHub Auto-Update & Release Checker
-- **Effortless In-App Updates (`File ▾ → Check for Updates…` & `? → Check Updates`):** Optional read-only check on startup (toggleable off for air-gapped tables, fails silently when offline, zero telemetry) with an in-app **What's New** Release Notes viewer and non-blocking update notification.
-- **1-Click Self-Updating & Unsaved-Campaign Safety Guard:** Full in-app download (with SHA-512 verification + `.blockmap` differential updates) and **Restart & Install** on **Windows (NSIS)** and **Linux (AppImage)**—complete with a **`Save Campaign & Restart`** guard whenever unsaved map edits exist—plus clean 1-click **Download from GitHub** prompts on unsigned macOS, Windows Portable ZIP, and Linux `.deb` builds.
-- **Open-Source License:** Switched project licensing to **GNU GPL-3.0-only**.
+#### Curve Anchor Ergonomics, Label Connection Points & Safe Delete Guard
+- **Effortless Curve Anchors & Right-Click Menus:** Rendered curve anchors cleanly above lines and cards (`z-index`), added zoom-compensated grab targets with generous hit halos, added **Double-Click Line** to spawn curve anchors in 1 step, and introduced full **Curve Anchor** & **Endpoint** right-click menus (`Insert Before/After`, `Align`, `Snap to Line`, `Straight`/`Smooth`, `Create Custom Port Here`, `Swap`).
+- **Entity-Parity Label Connection Points:** Connection pills on lines now support **exact border geometry**, `Alt+Drag` point sliding around all 4 pill sides (`Top`, `Right`, `Bottom`, `Left`), child-edge 360° endpoint sliding, inline port renaming in click popovers, and right-click styling matching entities and groups.
+- **Accidental-Delete Guard:** Plain `Alt+Click` on a port badge is now a safe no-op while moving points around edges; canvas quick-delete now requires **`Ctrl+Alt+Click`** (or **`Cmd+Alt+Click`**), `Delete`/`Backspace` on focus, or the popover button.
+
+#### Built-In Showcase Campaigns: *Dune* & Beautified *The Hobbit*
+- **New Showcase Map — *Dune: Imperium of Arrakis*:** Added a full multi-map *Dune* Book 1 showcase in `File ▾ → Load Showcase Map…` (33+ Overmap nodes, 5 faction frames, 3 edge-to-edge conspiracy meta-links, 4 Book I–III timeline checkpoints, custom heraldry SVG art, and 7 nested POV sub-maps spanning all 4 canvas themes including Level-2 inception).
+- **Beautified Default Map — *The Hobbit: Eve of Five Armies*:** Tightened into a widescreen showcase featuring all **7 group shapes** with `100%` full-bleed SVG backdrops, 12 character/item tokens, distinct Erebor Gate card art, 8 nested maps (7 Character POVs + the `Long Lake & Dale` Group Nested Map), and zero-collision spacing across every view and timeline snapshot.
 
 ---
 
 ### Core Feature Highlights
 - **Tactile Infinite Conspiracy & Campaign Canvas:** 1-step node & relationship creation, unified editable & customizable perimeter connection points, 360° freeform endpoint dragging, configurable drag grid snap (`Free`–`48px`), manual card resizing (`W × H`), overlap-smart layer stacking, 7 card shapes, custom WCAG-contrasted background colors, 40 status markers, and edge-to-edge ("meta") connections.
-- **Connectable Group Regions & Factions (`Ctrl+G`):** Wrap wards, factions, or army hosts with editable perimeter connection points, synchronized member dragging, position locking, custom region tints, crest/banner art, and 1-click **Tidy Grid**.
-- **Rich TTRPG Sheets & `[[Wiki-Links]]`:** Built-in + custom categories with structured sheet fields, embedded single-file WebP portraits, separate **Public Lore / DM Secrets / Party Notes / POV Notes**, `[[Aliases]]` & `[[Target|Display]]` autocomplete, automatic rename refactoring, and backlinks.
-- **Zero-Spoiler 2nd-Screen Player Window & Home Conspiracy Edition:** Project a sanitized live view to a TV, second monitor, or VTT screen-share with **Spotlight** & **`???` Mystery Portrait** reveals—or export a spoiler-free `.json` handout for players to add **Party Notes & Theory Pins** and merge them non-destructively back into your master map.
-- **Session Time Machine & Compendium Exports:** Save session checkpoints with field-level before/after diffs, and export **Obsidian Vaults**, **Markdown (`.md`)**, **PDF Lorebooks (`.pdf`)**, and **High-DPI Map Posters (`1×`–`3×` `.png`)** ready for printing or loading straight into **[Dice Chaos Display](https://github.com/dicechaos/DiceChaosDisplay)**.
+- **Connectable Group Regions & Nested Maps (`Ctrl+G`):** Wrap wards, factions, or army hosts with 7 frame shapes, 2D crest/banner positioning, editable perimeter connection points, nested sub-maps (with `Pack Members into Sub-Map…`), synchronized member dragging, position locking, and 1-click **Tidy Grid**.
+- **60fps Weak-GPU Engine & Built-In GitHub Auto-Updates:** GPU-friendly `FastCanvasGrid`, lazy `EdgeProxyNode` mounting, `File ▾ → Canvas Performance` (`Auto` | `Low-Spec` | `Quality`), and optional read-only GitHub Releases update checking + 1-click `.blockmap` auto-updating.
+- **Zero-Spoiler 2nd-Screen Player Window & Dossier Exports:** Live sanitized **2nd-Screen Player TV**, Spoiler-Free **Player Handouts** (with non-destructive party note merges), Session Time Machine diffs, and **Obsidian Vault / Markdown / PDF / High-DPI PNG** exports.
 
 ---
 
