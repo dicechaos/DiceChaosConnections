@@ -26,11 +26,72 @@ import {
   EntityNodeData,
   GroupTintKey,
   LabelBuiltinPortId,
+  LoreBoxBuiltinPortId,
+  LoreCalloutConfig,
+  LoreSectionKey,
+  LoreTetherWaypoint,
   MapStackFrame,
   PerimeterAnchor,
   PerimeterSide,
   SubMapDocument
 } from '../types'
+import {
+  clampPerimeterOffset,
+  collectDescendantProxyEdgeIds,
+  computeAdjacentWaypointPosition,
+  computeAlignedWaypointPosition,
+  computeGroupBoundsForMembers,
+  DEFAULT_DRAG_SNAP_SIZE,
+  DRAG_SNAP_ENABLED_STORAGE_KEY,
+  DRAG_SNAP_SIZE_STORAGE_KEY,
+  getBuiltinPortSpec,
+  getDefaultLabelPortStyleForId,
+  getDefaultLoreBoxPortStyleForId,
+  getDefaultPortStyleForId,
+  getLabelBuiltinPortSpec,
+  getLoreBoxBuiltinPortSpec,
+  hasModifiedBuiltinPorts,
+  hasModifiedLabelBuiltinPorts,
+  hasModifiedLoreBoxBuiltinPorts,
+  insertWaypointInNearestSegment,
+  isBuiltinPerimeterPortId,
+  isLabelBuiltinPortId,
+  isLoreBoxBuiltinPortId,
+  isNodeEffectivelyLocked,
+  LayerReorderDirection,
+  reorderNodesByTier,
+  resolveActiveEdgeLabelPorts,
+  resolveActiveLoreBoxPorts,
+  resolveActivePerimeterPorts,
+  resolveEdgeEndpointPoint,
+  resolveEdgeLabelBox,
+  resolveEdgeLabelPerimeterPorts,
+  resolveEntityExplicitSize,
+  resolveLoreBoxPerimeterPorts,
+  resolveLoreTetherGeometry,
+  resolveNodePerimeterPorts,
+  resolveNodeSize,
+  sanitizeCustomPortShape,
+  sanitizeCustomPortSize,
+  sanitizeCustomPortVisibility,
+  sanitizeDragSnapSize,
+  sanitizeLoreBoxPorts,
+  sanitizePerimeterSide,
+  STANDARD_SIDE_HANDLE_ID,
+  tidySelectedNodesGrid,
+  WaypointAlignMode
+} from '../utils/graphPipeline'
+import {
+  getDefaultEdgeLoreCalloutOffset,
+  getDefaultLoreCalloutOffset,
+  getEdgeIdFromProxyParentId,
+  isEdgeProxyParentId,
+  makeLoreNodeId,
+  makeLoreTetherId,
+  parseLoreNodeId,
+  parseLoreTetherId,
+  sanitizeLoreCallouts
+} from '../utils/loreCalloutUtils'
 import {
   cleanEdgeForPersistence,
   cleanNodeForPersistence,
@@ -43,6 +104,7 @@ import {
   buildGroupSubMapFromMembers,
   buildImportedSubMap,
   extractCanonicalPatch,
+  getNodeSubMapIds,
   GroupPackExternalEdgeBehavior,
   GroupSubMapPackMode,
   hydrateAllSubMapsWithCanonical,
@@ -55,48 +117,13 @@ import {
   propagateCanonicalUpdate,
   pruneOrphanedSubMaps,
   removeNodesAcrossAllMaps,
+  resolveDefaultSubMapTitle,
   syncMissingGroupMembersIntoSubMap,
-  unlinkReferencesToDeletedNodes
+  unlinkReferencesToDeletedNodes,
+  withNodeSubMapIds
 } from '../utils/subMapPipeline'
 import { mergePartyNotesIntoCampaign, PartyNotesMergeResult } from '../utils/playerSanitizer'
 import { OTHER_EDGE_FILTER_KEY } from '../utils/edgeFilters'
-import {
-  clampPerimeterOffset,
-  collectDescendantProxyEdgeIds,
-  computeAdjacentWaypointPosition,
-  computeAlignedWaypointPosition,
-  computeGroupBoundsForMembers,
-  DEFAULT_DRAG_SNAP_SIZE,
-  DRAG_SNAP_ENABLED_STORAGE_KEY,
-  DRAG_SNAP_SIZE_STORAGE_KEY,
-  getBuiltinPortSpec,
-  getDefaultLabelPortStyleForId,
-  getDefaultPortStyleForId,
-  getLabelBuiltinPortSpec,
-  hasModifiedBuiltinPorts,
-  hasModifiedLabelBuiltinPorts,
-  insertWaypointInNearestSegment,
-  isBuiltinPerimeterPortId,
-  isLabelBuiltinPortId,
-  isNodeEffectivelyLocked,
-  LayerReorderDirection,
-  reorderNodesByTier,
-  resolveActiveEdgeLabelPorts,
-  resolveActivePerimeterPorts,
-  resolveEdgeEndpointPoint,
-  resolveEdgeLabelPerimeterPorts,
-  resolveEntityExplicitSize,
-  resolveNodePerimeterPorts,
-  resolveNodeSize,
-  sanitizeCustomPortShape,
-  sanitizeCustomPortSize,
-  sanitizeCustomPortVisibility,
-  sanitizeDragSnapSize,
-  sanitizePerimeterSide,
-  STANDARD_SIDE_HANDLE_ID,
-  tidySelectedNodesGrid,
-  WaypointAlignMode
-} from '../utils/graphPipeline'
 import { refactorAllMapsWikiLinks, refactorGraphWikiLinks } from '../utils/wikiLinks'
 import { normalizeHexColor } from '../utils/colorUtils'
 import {
@@ -122,10 +149,16 @@ export type { ConnectionPreset }
 
 let lastHistoryPushAt = 0
 const activeEntityResizeIds = new Set<string>()
+const activeLoreResizeIds = new Set<string>()
 
 export function setEntityResizing(nodeId: string, active: boolean): void {
   if (active) activeEntityResizeIds.add(nodeId)
   else activeEntityResizeIds.delete(nodeId)
+}
+
+export function setLoreBoxResizing(loreId: string, active: boolean): void {
+  if (active) activeLoreResizeIds.add(loreId)
+  else activeLoreResizeIds.delete(loreId)
 }
 
 interface HistoryEntry {
@@ -223,13 +256,84 @@ interface AppState {
   // Graph State (Active Map Working Buffer)
   nodes: DndNode[]
   edges: DndEdge[]
+  selectedLoreBoxId: string | null
+  selectedLoreTetherId: string | null
+  setSelectedLoreBoxId: (id: string | null) => void
+  setSelectedLoreTetherId: (id: string | null) => void
+  toggleLoreCallout: (parentId: string, section: LoreSectionKey, visible?: boolean) => void
+  updateLoreCalloutConfig: (
+    parentId: string,
+    section: LoreSectionKey,
+    patch: Partial<LoreCalloutConfig>,
+    recordHistory?: boolean
+  ) => void
+  resetLoreCalloutPlacement: (parentId: string, section: LoreSectionKey) => void
+  addLoreBoxPort: (
+    parentId: string,
+    section: LoreSectionKey,
+    anchor?: Partial<Omit<CustomPerimeterPort, 'id'>>
+  ) => CustomPerimeterPort | null
+  updateLoreBoxPort: (
+    parentId: string,
+    section: LoreSectionKey,
+    portId: string,
+    patch: Partial<Omit<CustomPerimeterPort, 'id'>>,
+    recordHistory?: boolean
+  ) => void
+  removeLoreBoxPort: (parentId: string, section: LoreSectionKey, portId: string) => void
+  resetLoreBoxBuiltinPorts: (
+    parentId: string,
+    section: LoreSectionKey,
+    portId?: LoreBoxBuiltinPortId
+  ) => void
+  applyLoreBoxPortStyleToAll: (
+    parentId: string,
+    section: LoreSectionKey,
+    sourcePortId: string
+  ) => void
+  setLoreTetherEndpoint: (
+    parentId: string,
+    section: LoreSectionKey,
+    which: 'parent' | 'box',
+    placement: { anchor: PerimeterAnchor | null; portId?: string | null },
+    recordHistory?: boolean
+  ) => void
+  addLoreTetherWaypoint: (
+    parentId: string,
+    section: LoreSectionKey,
+    absX: number,
+    absY: number
+  ) => void
+  insertLoreTetherWaypointAdjacent: (
+    parentId: string,
+    section: LoreSectionKey,
+    waypointId: string,
+    direction: 'before' | 'after'
+  ) => void
+  alignLoreTetherWaypoint: (
+    parentId: string,
+    section: LoreSectionKey,
+    waypointId: string,
+    mode: WaypointAlignMode
+  ) => void
+  updateLoreTetherWaypoint: (
+    parentId: string,
+    section: LoreSectionKey,
+    waypointId: string,
+    absX: number,
+    absY: number
+  ) => void
+  removeLoreTetherWaypoint: (parentId: string, section: LoreSectionKey, waypointId: string) => void
+  resetLoreTetherRouting: (parentId: string, section: LoreSectionKey) => void
 
   // Stacked / Nested ("Inception") Sub-Maps State
   rootNodes: DndNode[]
   rootEdges: DndEdge[]
   subMaps: Record<string, SubMapDocument>
   activeMapStack: MapStackFrame[]
-  enterSubMap: (ownerNodeId: string) => boolean
+  enterSubMap: (ownerNodeId: string, subMapId?: string) => boolean
+  switchSiblingSubMap: (targetSubMapId: string) => boolean
+  createSiblingSubMap: (options?: { title?: string; playerVisible?: boolean }) => string | null
   navigateMapStackTo: (depth: number) => void
   navigateToMapPath: (path: MapStackFrame[], selectNodeId?: string) => void
   createBlankSubMap: (
@@ -251,19 +355,21 @@ interface AppState {
     rewiredEdgeCount: number
     keptLinkedCount: number
   } | null
-  syncGroupMembersToSubMap: (groupId: string) => number
+  syncGroupMembersToSubMap: (groupId: string, subMapId?: string) => number
   importSubMapForOwner: (
     ownerNodeId: string,
     rawCampaign: any,
     options: {
-      mode: 'replace' | 'merge'
+      mode: 'attach-new' | 'replace' | 'merge'
+      targetSubMapId?: string
       playerVisible: boolean
       linkMap: Record<string, string>
       title?: string
       autoEnter?: boolean
     }
   ) => { subMapId: string; importedNodes: number; linkedCount: number } | null
-  detachSubMap: (ownerNodeId: string) => void
+  detachSubMap: (ownerNodeId: string, subMapId?: string) => void
+  reorderSubMaps: (ownerNodeId: string, orderedSubMapIds: string[]) => void
   updateSubMapMeta: (
     subMapId: string,
     patch: { title?: string; playerVisible?: boolean; canvasTheme?: CanvasTheme },
@@ -440,6 +546,15 @@ interface AppState {
   loadStarterDemo: (demoId?: 'hobbit' | 'dune') => void
   loadCampaignState: (raw: any) => void
   importPartyNotes: (raw: any) => PartyNotesMergeResult['stats']
+  applyImportedGraph: (
+    payload: {
+      nodes: DndNode[]
+      edges: DndEdge[]
+      customEntityTypes: CustomEntityType[]
+      campaignTitle?: string
+    },
+    mode: 'merge' | 'replace'
+  ) => void
 }
 
 function resolveStackCanvasTheme(
@@ -585,28 +700,832 @@ export const useStore = create<AppState>((set, get) => ({
 
   nodes: STARTER_NODES,
   edges: STARTER_EDGES,
+  selectedLoreBoxId: null,
+  selectedLoreTetherId: null,
+  setSelectedLoreBoxId: (id) =>
+    set({ selectedLoreBoxId: id, ...(id ? { selectedLoreTetherId: null } : {}) }),
+  setSelectedLoreTetherId: (id) =>
+    set({ selectedLoreTetherId: id, ...(id ? { selectedLoreBoxId: null } : {}) }),
+  toggleLoreCallout: (parentId, section, visible) => {
+    if (get().activeSnapshotId !== null) return
+    const st = get()
+    const isPlayerEdition = st.campaignEdition === 'player'
+    const isEdgeParent = isEdgeProxyParentId(parentId)
+    if (isEdgeParent && section === 'pov') return
+
+    const edgeId = isEdgeParent ? getEdgeIdFromProxyParentId(parentId) : ''
+    const targetNode = !isEdgeParent ? st.nodes.find((n) => n.id === parentId) : undefined
+    const targetEdge = isEdgeParent ? st.edges.find((e) => e.id === edgeId) : undefined
+    if (!targetNode && !targetEdge) return
+
+    const isPlayerCreated = isEdgeParent
+      ? Boolean(targetEdge?.data?.isPlayerCreated)
+      : Boolean(targetNode?.data?.isPlayerCreated)
+    if (isPlayerEdition && section !== 'party' && !isPlayerCreated) return
+
+    const existing = isEdgeParent
+      ? targetEdge?.data?.loreCallouts?.[section]
+      : targetNode?.data?.loreCallouts?.[section]
+    const nextVisible = visible !== undefined ? visible : !existing?.visible
+    if (Boolean(existing?.visible) === nextVisible) return
+
+    get().pushHistory(true)
+    const defaults = existing
+      ? null
+      : isEdgeParent
+        ? (() => {
+            const labelBox = resolveEdgeLabelBox(targetEdge!, st.nodes, st.edges, {
+              hideSecrets: isPlayerEdition || st.isPlayerView
+            })
+            return getDefaultEdgeLoreCalloutOffset(labelBox.width, labelBox.height, section)
+          })()
+        : getDefaultLoreCalloutOffset(targetNode!, section)
+    const nextCfg: LoreCalloutConfig = existing
+      ? { ...existing, visible: nextVisible }
+      : {
+          visible: nextVisible,
+          offsetX: defaults!.offsetX,
+          offsetY: defaults!.offsetY
+        }
+    const loreId = makeLoreNodeId(parentId, section)
+    const tetherId = makeLoreTetherId(parentId, section)
+
+    set((prev) => ({
+      ...(isEdgeParent
+        ? {
+            edges: prev.edges.map((e) =>
+              e.id === edgeId
+                ? {
+                    ...e,
+                    data: {
+                      ...e.data,
+                      loreCallouts: {
+                        ...(e.data?.loreCallouts || {}),
+                        [section]: nextCfg
+                      }
+                    }
+                  }
+                : e
+            )
+          }
+        : {
+            nodes: prev.nodes.map((n) =>
+              n.id === parentId
+                ? {
+                    ...n,
+                    data: {
+                      ...n.data,
+                      loreCallouts: {
+                        ...(n.data?.loreCallouts || {}),
+                        [section]: nextCfg
+                      }
+                    }
+                  }
+                : n
+            )
+          }),
+      selectedLoreBoxId:
+        !nextVisible && prev.selectedLoreBoxId === loreId ? null : prev.selectedLoreBoxId,
+      selectedLoreTetherId:
+        !nextVisible && prev.selectedLoreTetherId === tetherId ? null : prev.selectedLoreTetherId
+    }))
+  },
+  updateLoreCalloutConfig: (parentId, section, patch, recordHistory = true) => {
+    if (get().activeSnapshotId !== null) return
+    const st = get()
+    const isPlayerEdition = st.campaignEdition === 'player'
+    const isEdgeParent = isEdgeProxyParentId(parentId)
+    if (isEdgeParent && section === 'pov') return
+
+    const edgeId = isEdgeParent ? getEdgeIdFromProxyParentId(parentId) : ''
+    const targetNode = !isEdgeParent ? st.nodes.find((n) => n.id === parentId) : undefined
+    const targetEdge = isEdgeParent ? st.edges.find((e) => e.id === edgeId) : undefined
+    if (!targetNode && !targetEdge) return
+
+    const isPlayerCreated = isEdgeParent
+      ? Boolean(targetEdge?.data?.isPlayerCreated)
+      : Boolean(targetNode?.data?.isPlayerCreated)
+    if (isPlayerEdition && section !== 'party' && !isPlayerCreated) return
+
+    if (recordHistory) get().pushHistory(true)
+
+    const existing = isEdgeParent
+      ? targetEdge?.data?.loreCallouts?.[section]
+      : targetNode?.data?.loreCallouts?.[section]
+    const defaults = existing
+      ? null
+      : isEdgeParent
+        ? (() => {
+            const labelBox = resolveEdgeLabelBox(targetEdge!, st.nodes, st.edges, {
+              hideSecrets: isPlayerEdition || st.isPlayerView
+            })
+            return getDefaultEdgeLoreCalloutOffset(labelBox.width, labelBox.height, section)
+          })()
+        : getDefaultLoreCalloutOffset(targetNode!, section)
+    const rawMerged: LoreCalloutConfig = {
+      visible: existing?.visible ?? true,
+      offsetX: existing?.offsetX ?? defaults!.offsetX,
+      offsetY: existing?.offsetY ?? defaults!.offsetY,
+      ...(existing?.width !== undefined ? { width: existing.width } : {}),
+      ...(existing?.height !== undefined ? { height: existing.height } : {}),
+      ...(existing?.showTether === false ? { showTether: false } : {}),
+      ...(existing?.customPorts ? { customPorts: existing.customPorts } : {}),
+      ...(existing?.tetherParentAnchor ? { tetherParentAnchor: existing.tetherParentAnchor } : {}),
+      ...(existing?.tetherParentPortId ? { tetherParentPortId: existing.tetherParentPortId } : {}),
+      ...(existing?.tetherBoxAnchor ? { tetherBoxAnchor: existing.tetherBoxAnchor } : {}),
+      ...(existing?.tetherBoxPortId ? { tetherBoxPortId: existing.tetherBoxPortId } : {}),
+      ...(existing?.tetherPathStyle ? { tetherPathStyle: existing.tetherPathStyle } : {}),
+      ...(existing?.tetherLineStyle ? { tetherLineStyle: existing.tetherLineStyle } : {}),
+      ...(existing?.tetherWaypoints ? { tetherWaypoints: existing.tetherWaypoints } : {}),
+      ...patch
+    }
+    const sanitizedMap = sanitizeLoreCallouts({ [section]: rawMerged }, false)
+    const merged: LoreCalloutConfig = sanitizedMap?.[section] || {
+      visible: rawMerged.visible,
+      offsetX: Math.round(rawMerged.offsetX),
+      offsetY: Math.round(rawMerged.offsetY)
+    }
+
+    const loreId = makeLoreNodeId(parentId, section)
+    const tetherId = makeLoreTetherId(parentId, section)
+    set((prev) => ({
+      ...(isEdgeParent
+        ? {
+            edges: prev.edges.map((e) =>
+              e.id === edgeId
+                ? {
+                    ...e,
+                    data: {
+                      ...e.data,
+                      loreCallouts: {
+                        ...(e.data?.loreCallouts || {}),
+                        [section]: merged
+                      }
+                    }
+                  }
+                : e
+            )
+          }
+        : {
+            nodes: prev.nodes.map((n) =>
+              n.id === parentId
+                ? {
+                    ...n,
+                    data: {
+                      ...n.data,
+                      loreCallouts: {
+                        ...(n.data?.loreCallouts || {}),
+                        [section]: merged
+                      }
+                    }
+                  }
+                : n
+            )
+          }),
+      selectedLoreBoxId:
+        !merged.visible && prev.selectedLoreBoxId === loreId ? null : prev.selectedLoreBoxId,
+      selectedLoreTetherId:
+        (!merged.visible || merged.showTether === false) &&
+        prev.selectedLoreTetherId === tetherId
+          ? null
+          : prev.selectedLoreTetherId
+    }))
+  },
+  resetLoreCalloutPlacement: (parentId, section) => {
+    if (get().activeSnapshotId !== null) return
+    const st = get()
+    const isPlayerEdition = st.campaignEdition === 'player'
+    const isEdgeParent = isEdgeProxyParentId(parentId)
+    if (isEdgeParent && section === 'pov') return
+
+    const edgeId = isEdgeParent ? getEdgeIdFromProxyParentId(parentId) : ''
+    const targetNode = !isEdgeParent ? st.nodes.find((n) => n.id === parentId) : undefined
+    const targetEdge = isEdgeParent ? st.edges.find((e) => e.id === edgeId) : undefined
+    if (!targetNode && !targetEdge) return
+
+    const isPlayerCreated = isEdgeParent
+      ? Boolean(targetEdge?.data?.isPlayerCreated)
+      : Boolean(targetNode?.data?.isPlayerCreated)
+    if (isPlayerEdition && section !== 'party' && !isPlayerCreated) return
+
+    get().pushHistory(true)
+    const defaults = isEdgeParent
+      ? (() => {
+          const labelBox = resolveEdgeLabelBox(targetEdge!, st.nodes, st.edges, {
+            hideSecrets: isPlayerEdition || st.isPlayerView
+          })
+          return getDefaultEdgeLoreCalloutOffset(labelBox.width, labelBox.height, section)
+        })()
+      : getDefaultLoreCalloutOffset(targetNode!, section)
+    const existing = isEdgeParent
+      ? targetEdge?.data?.loreCallouts?.[section]
+      : targetNode?.data?.loreCallouts?.[section]
+    const nextCfg: LoreCalloutConfig = {
+      ...(existing || {}),
+      visible: existing?.visible ?? true,
+      offsetX: defaults.offsetX,
+      offsetY: defaults.offsetY
+    }
+    delete nextCfg.width
+    delete nextCfg.height
+
+    set((prev) => ({
+      ...(isEdgeParent
+        ? {
+            edges: prev.edges.map((e) =>
+              e.id === edgeId
+                ? {
+                    ...e,
+                    data: {
+                      ...e.data,
+                      loreCallouts: {
+                        ...(e.data?.loreCallouts || {}),
+                        [section]: nextCfg
+                      }
+                    }
+                  }
+                : e
+            )
+          }
+        : {
+            nodes: prev.nodes.map((n) =>
+              n.id === parentId
+                ? {
+                    ...n,
+                    data: {
+                      ...n.data,
+                      loreCallouts: {
+                        ...(n.data?.loreCallouts || {}),
+                        [section]: nextCfg
+                      }
+                    }
+                  }
+                : n
+            )
+          })
+    }))
+  },
+  addLoreBoxPort: (parentId, section, anchor) => {
+    if (get().activeSnapshotId !== null) return null
+    const st = get()
+    const isPlayerEdition = st.campaignEdition === 'player'
+    const isEdgeParent = isEdgeProxyParentId(parentId)
+    if (isEdgeParent && section === 'pov') return null
+
+    const edgeId = isEdgeParent ? getEdgeIdFromProxyParentId(parentId) : ''
+    const targetNode = !isEdgeParent ? st.nodes.find((n) => n.id === parentId) : undefined
+    const targetEdge = isEdgeParent ? st.edges.find((e) => e.id === edgeId) : undefined
+    if (!targetNode && !targetEdge) return null
+    if (targetNode && isNodeEffectivelyLocked(targetNode, st.nodes)) return null
+
+    const isPlayerCreated = isEdgeParent
+      ? Boolean(targetEdge?.data?.isPlayerCreated)
+      : Boolean(targetNode?.data?.isPlayerCreated)
+    if (isPlayerEdition && section !== 'party' && !isPlayerCreated) return null
+
+    const existingCfg = isEdgeParent
+      ? targetEdge?.data?.loreCallouts?.[section]
+      : targetNode?.data?.loreCallouts?.[section]
+    if (!existingCfg) return null
+
+    const activeExisting = resolveActiveLoreBoxPorts(existingCfg)
+    let side: PerimeterSide = 'right'
+    let offset = 0.5
+    if (anchor?.side !== undefined && anchor?.offset !== undefined) {
+      side = sanitizePerimeterSide(anchor.side, 'right')
+      offset = clampPerimeterOffset(anchor.offset)
+    } else {
+      const slots: PerimeterAnchor[] = [
+        { side: 'top', offset: 0.25 },
+        { side: 'top', offset: 0.75 },
+        { side: 'bottom', offset: 0.25 },
+        { side: 'bottom', offset: 0.75 },
+        { side: 'left', offset: 0.25 },
+        { side: 'right', offset: 0.25 },
+        { side: 'left', offset: 0.75 },
+        { side: 'right', offset: 0.75 }
+      ]
+      const chosen =
+        slots.find(
+          (slot) =>
+            !activeExisting.some(
+              (p) => p.side === slot.side && Math.abs(p.offset - slot.offset) < 0.05
+            )
+        ) || {
+          side: sanitizePerimeterSide(anchor?.side, 'right'),
+          offset: clampPerimeterOffset(0.2 + ((activeExisting.length * 0.17) % 0.6))
+        }
+      side = chosen.side
+      offset = chosen.offset
+    }
+
+    const shape = anchor?.shape ? sanitizeCustomPortShape(anchor.shape) : 'diamond'
+    const color = normalizeHexColor(anchor?.color)
+    const size = anchor?.size ? sanitizeCustomPortSize(anchor.size) : 'md'
+    const visibility = anchor?.visibility ? sanitizeCustomPortVisibility(anchor.visibility) : 'dm'
+    const showLabel = Boolean(anchor?.showLabel)
+
+    const newPort: CustomPerimeterPort = {
+      id: `cp-${crypto.randomUUID().slice(0, 8)}`,
+      side,
+      offset,
+      ...(anchor?.label?.trim() ? { label: anchor.label.trim() } : {}),
+      ...(shape !== 'diamond' ? { shape } : {}),
+      ...(color ? { color } : {}),
+      ...(size !== 'md' ? { size } : {}),
+      ...(visibility !== 'dm' ? { visibility } : {}),
+      ...(showLabel ? { showLabel: true } : {})
+    }
+
+    const nextPorts = sanitizeLoreBoxPorts([...(existingCfg.customPorts || []), newPort], false)
+    st.updateLoreCalloutConfig(parentId, section, { customPorts: nextPorts }, true)
+    return newPort
+  },
+  updateLoreBoxPort: (parentId, section, portId, patch, recordHistory = false) => {
+    if (get().activeSnapshotId !== null) return
+    const st = get()
+    const isPlayerEdition = st.campaignEdition === 'player'
+    const isEdgeParent = isEdgeProxyParentId(parentId)
+    if (isEdgeParent && section === 'pov') return
+
+    const edgeId = isEdgeParent ? getEdgeIdFromProxyParentId(parentId) : ''
+    const targetNode = !isEdgeParent ? st.nodes.find((n) => n.id === parentId) : undefined
+    const targetEdge = isEdgeParent ? st.edges.find((e) => e.id === edgeId) : undefined
+    if (!targetNode && !targetEdge) return
+    if (targetNode && isNodeEffectivelyLocked(targetNode, st.nodes)) return
+
+    const isPlayerCreated = isEdgeParent
+      ? Boolean(targetEdge?.data?.isPlayerCreated)
+      : Boolean(targetNode?.data?.isPlayerCreated)
+    if (isPlayerEdition && section !== 'party' && !isPlayerCreated) return
+
+    const existingCfg = isEdgeParent
+      ? targetEdge?.data?.loreCallouts?.[section]
+      : targetNode?.data?.loreCallouts?.[section]
+    if (!existingCfg) return
+
+    const currentPort = resolveLoreBoxPerimeterPorts(existingCfg).find((p) => p.id === portId)
+    if (!currentPort || currentPort.disabled) return
+
+    const defaults = getDefaultLoreBoxPortStyleForId(portId)
+    const nextSide =
+      patch.side !== undefined
+        ? sanitizePerimeterSide(patch.side, currentPort.side)
+        : currentPort.side
+    const nextOffset =
+      patch.offset !== undefined ? clampPerimeterOffset(patch.offset) : currentPort.offset
+    const nextLabel =
+      patch.label !== undefined ? patch.label.trim() || undefined : currentPort.label
+    const nextShape =
+      patch.shape !== undefined
+        ? sanitizeCustomPortShape(patch.shape, defaults.shape)
+        : sanitizeCustomPortShape(currentPort.shape, defaults.shape)
+    const nextColor = Object.prototype.hasOwnProperty.call(patch, 'color')
+      ? normalizeHexColor(patch.color)
+      : normalizeHexColor(currentPort.color)
+    const nextSize =
+      patch.size !== undefined
+        ? sanitizeCustomPortSize(patch.size, defaults.size)
+        : sanitizeCustomPortSize(currentPort.size, defaults.size)
+    const nextVisibility =
+      patch.visibility !== undefined
+        ? sanitizeCustomPortVisibility(patch.visibility, defaults.visibility)
+        : sanitizeCustomPortVisibility(currentPort.visibility, defaults.visibility)
+    const nextShowLabel =
+      patch.showLabel !== undefined ? Boolean(patch.showLabel) : Boolean(currentPort.showLabel)
+
+    const updated: CustomPerimeterPort = {
+      id: portId,
+      side: nextSide,
+      offset: nextOffset,
+      ...(nextLabel ? { label: nextLabel } : {}),
+      shape: nextShape,
+      ...(nextColor ? { color: nextColor } : {}),
+      size: nextSize,
+      visibility: nextVisibility,
+      ...(nextShowLabel ? { showLabel: true } : {})
+    }
+    const existingRaw = existingCfg.customPorts || []
+    const mergedRaw = existingRaw.some((p) => p.id === portId)
+      ? existingRaw.map((p) => (p.id === portId ? updated : p))
+      : [...existingRaw, updated]
+    const nextPorts = sanitizeLoreBoxPorts(mergedRaw, false)
+    st.updateLoreCalloutConfig(parentId, section, { customPorts: nextPorts }, recordHistory)
+  },
+  removeLoreBoxPort: (parentId, section, portId) => {
+    if (get().activeSnapshotId !== null) return
+    const st = get()
+    const isPlayerEdition = st.campaignEdition === 'player'
+    const isEdgeParent = isEdgeProxyParentId(parentId)
+    if (isEdgeParent && section === 'pov') return
+
+    const edgeId = isEdgeParent ? getEdgeIdFromProxyParentId(parentId) : ''
+    const targetNode = !isEdgeParent ? st.nodes.find((n) => n.id === parentId) : undefined
+    const targetEdge = isEdgeParent ? st.edges.find((e) => e.id === edgeId) : undefined
+    if (!targetNode && !targetEdge) return
+    if (targetNode && isNodeEffectivelyLocked(targetNode, st.nodes)) return
+
+    const isPlayerCreated = isEdgeParent
+      ? Boolean(targetEdge?.data?.isPlayerCreated)
+      : Boolean(targetNode?.data?.isPlayerCreated)
+    if (isPlayerEdition && section !== 'party' && !isPlayerCreated) return
+
+    const existingCfg = isEdgeParent
+      ? targetEdge?.data?.loreCallouts?.[section]
+      : targetNode?.data?.loreCallouts?.[section]
+    if (!existingCfg) return
+
+    const removedPort = resolveActiveLoreBoxPorts(existingCfg).find((p) => p.id === portId)
+    if (!removedPort) return
+
+    const fallbackAnchor: PerimeterAnchor = {
+      side: sanitizePerimeterSide(removedPort.side, 'right'),
+      offset: clampPerimeterOffset(removedPort.offset)
+    }
+    const fallbackHandle = STANDARD_SIDE_HANDLE_ID[fallbackAnchor.side]
+    const builtinSpec = getLoreBoxBuiltinPortSpec(portId)
+
+    get().pushHistory(true)
+    const existingRaw = existingCfg.customPorts || []
+    let nextRaw: CustomPerimeterPort[]
+    if (builtinSpec) {
+      const disabledEntry: CustomPerimeterPort = {
+        id: builtinSpec.id,
+        side: builtinSpec.side,
+        offset: builtinSpec.offset,
+        disabled: true
+      }
+      nextRaw = existingRaw.some((p) => p.id === builtinSpec.id)
+        ? existingRaw.map((p) => (p.id === builtinSpec.id ? disabledEntry : p))
+        : [...existingRaw, disabledEntry]
+    } else {
+      nextRaw = existingRaw.filter((p) => p.id !== portId)
+    }
+    const nextCfg: LoreCalloutConfig = {
+      ...existingCfg,
+      customPorts: sanitizeLoreBoxPorts(nextRaw, false),
+      ...(existingCfg.tetherBoxPortId === portId
+        ? { tetherBoxPortId: undefined, tetherBoxAnchor: { ...fallbackAnchor } }
+        : {})
+    }
+    if (!nextCfg.customPorts) delete nextCfg.customPorts
+    if (existingCfg.tetherBoxPortId === portId) delete nextCfg.tetherBoxPortId
+
+    set((prev) => ({
+      ...(targetNode
+        ? {
+            nodes: prev.nodes.map((n) =>
+              n.id === parentId
+                ? {
+                    ...n,
+                    data: {
+                      ...n.data,
+                      loreCallouts: {
+                        ...(n.data?.loreCallouts || {}),
+                        [section]: nextCfg
+                      }
+                    }
+                  }
+                : n
+            )
+          }
+        : {}),
+      edges: prev.edges.map((e) => {
+        let nextEdge = e
+        if (isEdgeParent && e.id === edgeId) {
+          nextEdge = {
+            ...nextEdge,
+            data: {
+              ...nextEdge.data,
+              loreCallouts: {
+                ...(nextEdge.data?.loreCallouts || {}),
+                [section]: nextCfg
+              }
+            }
+          }
+        }
+        const matchSource =
+          nextEdge.source === parentId &&
+          nextEdge.data?.sourceLoreSection === section &&
+          nextEdge.sourceHandle === portId &&
+          !nextEdge.data?.sourceAnchor
+        const matchTarget =
+          nextEdge.target === parentId &&
+          nextEdge.data?.targetLoreSection === section &&
+          nextEdge.targetHandle === portId &&
+          !nextEdge.data?.targetAnchor
+        if (!matchSource && !matchTarget) return nextEdge
+        return {
+          ...nextEdge,
+          sourceHandle: matchSource ? fallbackHandle : nextEdge.sourceHandle,
+          targetHandle: matchTarget ? fallbackHandle : nextEdge.targetHandle,
+          data: {
+            ...nextEdge.data,
+            ...(matchSource ? { sourceAnchor: { ...fallbackAnchor } } : {}),
+            ...(matchTarget ? { targetAnchor: { ...fallbackAnchor } } : {})
+          }
+        }
+      })
+    }))
+  },
+  resetLoreBoxBuiltinPorts: (parentId, section, portId) => {
+    if (get().activeSnapshotId !== null) return
+    const st = get()
+    const isEdgeParent = isEdgeProxyParentId(parentId)
+    const edgeId = isEdgeParent ? getEdgeIdFromProxyParentId(parentId) : ''
+    const targetNode = !isEdgeParent ? st.nodes.find((n) => n.id === parentId) : undefined
+    const targetEdge = isEdgeParent ? st.edges.find((e) => e.id === edgeId) : undefined
+    const existingCfg = isEdgeParent
+      ? targetEdge?.data?.loreCallouts?.[section]
+      : targetNode?.data?.loreCallouts?.[section]
+    if (!existingCfg || !hasModifiedLoreBoxBuiltinPorts(existingCfg)) return
+    const filtered = (existingCfg.customPorts || []).filter((p) =>
+      portId ? p.id !== portId : !isLoreBoxBuiltinPortId(p.id)
+    )
+    st.updateLoreCalloutConfig(
+      parentId,
+      section,
+      { customPorts: sanitizeLoreBoxPorts(filtered, false) },
+      true
+    )
+  },
+  applyLoreBoxPortStyleToAll: (parentId, section, sourcePortId) => {
+    if (get().activeSnapshotId !== null) return
+    const st = get()
+    const isEdgeParent = isEdgeProxyParentId(parentId)
+    const edgeId = isEdgeParent ? getEdgeIdFromProxyParentId(parentId) : ''
+    const targetNode = !isEdgeParent ? st.nodes.find((n) => n.id === parentId) : undefined
+    const targetEdge = isEdgeParent ? st.edges.find((e) => e.id === edgeId) : undefined
+    const existingCfg = isEdgeParent
+      ? targetEdge?.data?.loreCallouts?.[section]
+      : targetNode?.data?.loreCallouts?.[section]
+    if (!existingCfg) return
+
+    const activePorts = resolveActiveLoreBoxPorts(existingCfg)
+    const sourcePort = activePorts.find((p) => p.id === sourcePortId)
+    if (!sourcePort || activePorts.length < 2) return
+
+    const srcDefaults = getDefaultLoreBoxPortStyleForId(sourcePort.id)
+    const targetShape = sanitizeCustomPortShape(sourcePort.shape, srcDefaults.shape)
+    const targetColor = normalizeHexColor(sourcePort.color)
+    const targetSize = sanitizeCustomPortSize(sourcePort.size, srcDefaults.size)
+    const targetVis = sanitizeCustomPortVisibility(sourcePort.visibility, srcDefaults.visibility)
+    const targetShowLabel = Boolean(sourcePort.showLabel)
+
+    const updated = resolveLoreBoxPerimeterPorts(existingCfg).map((p) =>
+      p.disabled
+        ? p
+        : {
+            ...p,
+            shape: targetShape,
+            color: targetColor,
+            size: targetSize,
+            visibility: targetVis,
+            showLabel: targetShowLabel
+          }
+    )
+    st.updateLoreCalloutConfig(
+      parentId,
+      section,
+      { customPorts: sanitizeLoreBoxPorts(updated, false) },
+      true
+    )
+  },
+  setLoreTetherEndpoint: (parentId, section, which, placement, recordHistory = false) => {
+    if (get().activeSnapshotId !== null) return
+    const st = get()
+    if (which === 'parent') {
+      const patch: Partial<LoreCalloutConfig> = placement.portId
+        ? { tetherParentPortId: placement.portId, tetherParentAnchor: null }
+        : placement.anchor
+          ? {
+              tetherParentPortId: null,
+              tetherParentAnchor: {
+                side: sanitizePerimeterSide(placement.anchor.side, 'right'),
+                offset: clampPerimeterOffset(placement.anchor.offset)
+              }
+            }
+          : { tetherParentPortId: null, tetherParentAnchor: null }
+      st.updateLoreCalloutConfig(parentId, section, patch, recordHistory)
+    } else {
+      const patch: Partial<LoreCalloutConfig> = placement.portId
+        ? { tetherBoxPortId: placement.portId, tetherBoxAnchor: null }
+        : placement.anchor
+          ? {
+              tetherBoxPortId: null,
+              tetherBoxAnchor: {
+                side: sanitizePerimeterSide(placement.anchor.side, 'left'),
+                offset: clampPerimeterOffset(placement.anchor.offset)
+              }
+            }
+          : { tetherBoxPortId: null, tetherBoxAnchor: null }
+      st.updateLoreCalloutConfig(parentId, section, patch, recordHistory)
+    }
+  },
+  addLoreTetherWaypoint: (parentId, section, absX, absY) => {
+    if (get().activeSnapshotId !== null) return
+    const st = get()
+    const isEdgeParent = isEdgeProxyParentId(parentId)
+    const edgeId = isEdgeParent ? getEdgeIdFromProxyParentId(parentId) : ''
+    const parentNode = !isEdgeParent ? st.nodes.find((n) => n.id === parentId) : undefined
+    const parentEdge = isEdgeParent ? st.edges.find((e) => e.id === edgeId) : undefined
+    const geom = resolveLoreTetherGeometry({
+      parentNode,
+      parentEdge,
+      section,
+      nodes: st.nodes,
+      edges: st.edges,
+      hideSecrets: st.campaignEdition === 'player' || st.isPlayerView
+    })
+    if (!geom) return
+
+    const nextAbs = insertWaypointInNearestSegment(
+      geom.absWaypoints,
+      { x: geom.startPt.x, y: geom.startPt.y },
+      { x: geom.endPt.x, y: geom.endPt.y },
+      absX,
+      absY
+    )
+    const nextRel: LoreTetherWaypoint[] = nextAbs.map((w) => ({
+      id: w.id,
+      dx: Math.round((w.x - geom.originX) * 10) / 10,
+      dy: Math.round((w.y - geom.originY) * 10) / 10
+    }))
+    st.updateLoreCalloutConfig(parentId, section, { tetherWaypoints: nextRel }, true)
+    set({ selectedLoreTetherId: makeLoreTetherId(parentId, section), selectedLoreBoxId: null })
+  },
+  insertLoreTetherWaypointAdjacent: (parentId, section, waypointId, direction) => {
+    if (get().activeSnapshotId !== null) return
+    const st = get()
+    const isEdgeParent = isEdgeProxyParentId(parentId)
+    const edgeId = isEdgeParent ? getEdgeIdFromProxyParentId(parentId) : ''
+    const parentNode = !isEdgeParent ? st.nodes.find((n) => n.id === parentId) : undefined
+    const parentEdge = isEdgeParent ? st.edges.find((e) => e.id === edgeId) : undefined
+    const geom = resolveLoreTetherGeometry({
+      parentNode,
+      parentEdge,
+      section,
+      nodes: st.nodes,
+      edges: st.edges,
+      hideSecrets: st.campaignEdition === 'player' || st.isPlayerView
+    })
+    if (!geom || geom.absWaypoints.length === 0) return
+
+    const wpIndex = geom.absWaypoints.findIndex((w) => w.id === waypointId)
+    if (wpIndex < 0) return
+    const pos = computeAdjacentWaypointPosition(
+      geom.absWaypoints,
+      wpIndex,
+      direction,
+      { x: geom.startPt.x, y: geom.startPt.y },
+      { x: geom.endPt.x, y: geom.endPt.y }
+    )
+    const existing = geom.cfg.tetherWaypoints || []
+    const copy = [...existing]
+    const insertIdx = direction === 'before' ? wpIndex : wpIndex + 1
+    copy.splice(Math.min(copy.length, Math.max(0, insertIdx)), 0, {
+      id: crypto.randomUUID(),
+      dx: Math.round((pos.x - geom.originX) * 10) / 10,
+      dy: Math.round((pos.y - geom.originY) * 10) / 10
+    })
+    st.updateLoreCalloutConfig(parentId, section, { tetherWaypoints: copy }, true)
+  },
+  alignLoreTetherWaypoint: (parentId, section, waypointId, mode) => {
+    if (get().activeSnapshotId !== null) return
+    const st = get()
+    const isEdgeParent = isEdgeProxyParentId(parentId)
+    const edgeId = isEdgeParent ? getEdgeIdFromProxyParentId(parentId) : ''
+    const parentNode = !isEdgeParent ? st.nodes.find((n) => n.id === parentId) : undefined
+    const parentEdge = isEdgeParent ? st.edges.find((e) => e.id === edgeId) : undefined
+    const geom = resolveLoreTetherGeometry({
+      parentNode,
+      parentEdge,
+      section,
+      nodes: st.nodes,
+      edges: st.edges,
+      hideSecrets: st.campaignEdition === 'player' || st.isPlayerView
+    })
+    if (!geom || geom.absWaypoints.length === 0) return
+
+    const wpIndex = geom.absWaypoints.findIndex((w) => w.id === waypointId)
+    if (wpIndex < 0) return
+    const aligned = computeAlignedWaypointPosition(
+      geom.absWaypoints,
+      wpIndex,
+      mode,
+      { x: geom.startPt.x, y: geom.startPt.y },
+      { x: geom.endPt.x, y: geom.endPt.y }
+    )
+    if (!aligned) return
+    const nextDx = Math.round((aligned.x - geom.originX) * 10) / 10
+    const nextDy = Math.round((aligned.y - geom.originY) * 10) / 10
+    const nextRel = (geom.cfg.tetherWaypoints || []).map((w) =>
+      w.id === waypointId ? { ...w, dx: nextDx, dy: nextDy } : w
+    )
+    st.updateLoreCalloutConfig(parentId, section, { tetherWaypoints: nextRel }, true)
+  },
+  updateLoreTetherWaypoint: (parentId, section, waypointId, absX, absY) => {
+    if (get().activeSnapshotId !== null) return
+    const st = get()
+    const isEdgeParent = isEdgeProxyParentId(parentId)
+    const edgeId = isEdgeParent ? getEdgeIdFromProxyParentId(parentId) : ''
+    const parentNode = !isEdgeParent ? st.nodes.find((n) => n.id === parentId) : undefined
+    const parentEdge = isEdgeParent ? st.edges.find((e) => e.id === edgeId) : undefined
+    const cfg = isEdgeParent
+      ? parentEdge?.data?.loreCallouts?.[section]
+      : parentNode?.data?.loreCallouts?.[section]
+    if (!cfg?.tetherWaypoints) return
+
+    let originX = 0
+    let originY = 0
+    if (parentNode) {
+      originX = parentNode.position.x
+      originY = parentNode.position.y
+    } else if (parentEdge) {
+      const box = resolveEdgeLabelBox(parentEdge, st.nodes, st.edges, {
+        hideSecrets: st.campaignEdition === 'player' || st.isPlayerView
+      })
+      originX = box.x
+      originY = box.y
+    }
+    const nextDx = Math.round((absX - originX) * 10) / 10
+    const nextDy = Math.round((absY - originY) * 10) / 10
+    const nextRel = cfg.tetherWaypoints.map((w) =>
+      w.id === waypointId ? { ...w, dx: nextDx, dy: nextDy } : w
+    )
+    st.updateLoreCalloutConfig(parentId, section, { tetherWaypoints: nextRel }, false)
+  },
+  removeLoreTetherWaypoint: (parentId, section, waypointId) => {
+    if (get().activeSnapshotId !== null) return
+    const st = get()
+    const isEdgeParent = isEdgeProxyParentId(parentId)
+    const edgeId = isEdgeParent ? getEdgeIdFromProxyParentId(parentId) : ''
+    const parentNode = !isEdgeParent ? st.nodes.find((n) => n.id === parentId) : undefined
+    const parentEdge = isEdgeParent ? st.edges.find((e) => e.id === edgeId) : undefined
+    const cfg = isEdgeParent
+      ? parentEdge?.data?.loreCallouts?.[section]
+      : parentNode?.data?.loreCallouts?.[section]
+    if (!cfg?.tetherWaypoints) return
+
+    const nextRel = cfg.tetherWaypoints.filter((w) => w.id !== waypointId)
+    st.updateLoreCalloutConfig(
+      parentId,
+      section,
+      { tetherWaypoints: nextRel.length > 0 ? nextRel : undefined },
+      true
+    )
+  },
+  resetLoreTetherRouting: (parentId, section) => {
+    get().updateLoreCalloutConfig(
+      parentId,
+      section,
+      {
+        showTether: true,
+        tetherParentAnchor: null,
+        tetherParentPortId: null,
+        tetherBoxAnchor: null,
+        tetherBoxPortId: null,
+        tetherPathStyle: undefined,
+        tetherLineStyle: undefined,
+        tetherWaypoints: undefined
+      },
+      true
+    )
+  },
   rootNodes: STARTER_NODES,
   rootEdges: STARTER_EDGES,
   subMaps: INITIAL_HOBBIT_SUB_MAPS,
   activeMapStack: [],
 
-  enterSubMap: (ownerNodeId: string) => {
+  enterSubMap: (ownerNodeId: string, subMapId?: string) => {
     const state = get()
     if (state.activeSnapshotId !== null) return false
     const owner = state.nodes.find((n) => n.id === ownerNodeId)
-    const subMapId = owner?.data?.subMapId
-    if (!owner || !subMapId || !state.subMaps[subMapId]) return false
+    if (!owner) return false
+    const attachedIds = getNodeSubMapIds(owner.data)
+    if (attachedIds.length === 0) return false
     const hideSecrets = state.isPlayerView || state.campaignEdition === 'player'
-    if (hideSecrets && (owner.data?.isHidden || !state.subMaps[subMapId].playerVisible)) return false
+    if (hideSecrets && owner.data?.isHidden) return false
+
+    const targetId = subMapId
+      ? attachedIds.includes(subMapId)
+        ? subMapId
+        : undefined
+      : attachedIds.find((id) => {
+          const sm = state.subMaps[id]
+          return Boolean(sm && (!hideSecrets || sm.playerVisible))
+        })
+    if (!targetId || !state.subMaps[targetId]) return false
+    if (hideSecrets && !state.subMaps[targetId].playerVisible) return false
     // Prevent accidental recursion cycles
-    if (state.activeMapStack.some((f) => f.subMapId === subMapId)) return false
+    if (state.activeMapStack.some((f) => f.subMapId === targetId)) return false
 
     const graphs = materializeCampaignGraphs(state)
     const ownerIsGroup = isGroupNode(owner)
     const nextStack: MapStackFrame[] = [
       ...state.activeMapStack,
       {
-        subMapId,
+        subMapId: targetId,
         ownerNodeId: owner.id,
         ownerLabel: owner.data.label || (ownerIsGroup ? 'Unnamed Group' : 'Unnamed Entity'),
         ownerIsGroup,
@@ -616,11 +1535,130 @@ export const useStore = create<AppState>((set, get) => ({
     const hydrated = hydrateBufferFromGraphs(graphs, nextStack)
     set({
       ...hydrated,
+      selectedLoreBoxId: null,
+      selectedLoreTetherId: null,
       canvasTheme: resolveStackCanvasTheme(hydrated.subMaps, nextStack, state.rootCanvasTheme),
       nodes: hydrated.nodes.map((n) => ({ ...n, selected: false })),
       edges: hydrated.edges.map((e) => ({ ...e, selected: false }))
     })
     return true
+  },
+
+  switchSiblingSubMap: (targetSubMapId: string) => {
+    const state = get()
+    if (state.activeSnapshotId !== null || state.activeMapStack.length === 0) return false
+    const topFrame = state.activeMapStack[state.activeMapStack.length - 1]
+    if (topFrame.subMapId === targetSubMapId) return true
+    if (state.activeMapStack.slice(0, -1).some((f) => f.subMapId === targetSubMapId)) return false
+
+    const graphs = materializeCampaignGraphs(state)
+    const parentFrame =
+      state.activeMapStack.length > 1
+        ? state.activeMapStack[state.activeMapStack.length - 2]
+        : null
+    const parentNodes = parentFrame
+      ? graphs.subMaps[parentFrame.subMapId]?.nodes || []
+      : graphs.rootNodes
+    const owner = parentNodes.find((n) => n.id === topFrame.ownerNodeId)
+    const targetSm = graphs.subMaps[targetSubMapId]
+    if (!owner || !targetSm) return false
+    if (!getNodeSubMapIds(owner.data).includes(targetSubMapId)) return false
+
+    const hideSecrets = state.isPlayerView || state.campaignEdition === 'player'
+    if (hideSecrets && (owner.data?.isHidden || !targetSm.playerVisible)) return false
+
+    const nextStack: MapStackFrame[] = [
+      ...state.activeMapStack.slice(0, -1),
+      {
+        ...topFrame,
+        subMapId: targetSubMapId
+      }
+    ]
+    const hydrated = hydrateBufferFromGraphs(graphs, nextStack)
+    set({
+      ...hydrated,
+      selectedLoreBoxId: null,
+      selectedLoreTetherId: null,
+      canvasTheme: resolveStackCanvasTheme(hydrated.subMaps, nextStack, state.rootCanvasTheme),
+      nodes: hydrated.nodes.map((n) => ({ ...n, selected: false })),
+      edges: hydrated.edges.map((e) => ({ ...e, selected: false }))
+    })
+    return true
+  },
+
+  createSiblingSubMap: (options) => {
+    const state = get()
+    if (state.activeSnapshotId !== null || state.activeMapStack.length === 0) return null
+    const topFrame = state.activeMapStack[state.activeMapStack.length - 1]
+    const parentFrame =
+      state.activeMapStack.length > 1
+        ? state.activeMapStack[state.activeMapStack.length - 2]
+        : null
+    const graphs = materializeCampaignGraphs(state)
+    const parentNodes = parentFrame
+      ? graphs.subMaps[parentFrame.subMapId]?.nodes || []
+      : graphs.rootNodes
+    const owner = parentNodes.find((n) => n.id === topFrame.ownerNodeId)
+    if (!owner) return null
+    if (state.campaignEdition === 'player' && !owner.data?.isPlayerCreated) return null
+
+    get().pushHistory(true)
+    const subMapId = `submap-${crypto.randomUUID()}`
+    const ownerIsGroup = isGroupNode(owner)
+    const ownerLabel = owner.data.label || (ownerIsGroup ? 'Group' : 'Entity')
+    const existingSiblingMaps = getNodeSubMapIds(owner.data)
+      .map((id) => graphs.subMaps[id])
+      .filter((sm): sm is SubMapDocument => Boolean(sm))
+    const newSubMap: SubMapDocument = {
+      id: subMapId,
+      title: options?.title?.trim() || resolveDefaultSubMapTitle(ownerLabel, existingSiblingMaps),
+      playerVisible: options?.playerVisible ?? false,
+      nodes: [],
+      edges: []
+    }
+    const patchParentList = (list: DndNode[]) =>
+      list.map((n) =>
+        n.id === owner.id
+          ? { ...n, data: withNodeSubMapIds(n.data, [...getNodeSubMapIds(n.data), subMapId]) }
+          : n
+      )
+
+    const nextGraphs: MaterializedCampaignGraphs = parentFrame
+      ? {
+          rootNodes: graphs.rootNodes,
+          rootEdges: graphs.rootEdges,
+          subMaps: {
+            ...graphs.subMaps,
+            [parentFrame.subMapId]: {
+              ...graphs.subMaps[parentFrame.subMapId],
+              nodes: patchParentList(graphs.subMaps[parentFrame.subMapId]?.nodes || [])
+            },
+            [subMapId]: newSubMap
+          }
+        }
+      : {
+          rootNodes: patchParentList(graphs.rootNodes),
+          rootEdges: graphs.rootEdges,
+          subMaps: {
+            ...graphs.subMaps,
+            [subMapId]: newSubMap
+          }
+        }
+
+    const nextStack: MapStackFrame[] = [
+      ...state.activeMapStack.slice(0, -1),
+      { ...topFrame, subMapId }
+    ]
+    const hydrated = hydrateBufferFromGraphs(nextGraphs, nextStack)
+    set({
+      ...hydrated,
+      selectedLoreBoxId: null,
+      selectedLoreTetherId: null,
+      canvasTheme: resolveStackCanvasTheme(hydrated.subMaps, nextStack, state.rootCanvasTheme),
+      nodes: hydrated.nodes.map((n) => ({ ...n, selected: false })),
+      edges: hydrated.edges.map((e) => ({ ...e, selected: false }))
+    })
+    return subMapId
   },
 
   navigateMapStackTo: (depth: number) => {
@@ -632,6 +1670,8 @@ export const useStore = create<AppState>((set, get) => ({
     const hydrated = hydrateBufferFromGraphs(graphs, nextStack)
     set({
       ...hydrated,
+      selectedLoreBoxId: null,
+      selectedLoreTetherId: null,
       canvasTheme: resolveStackCanvasTheme(hydrated.subMaps, nextStack, state.rootCanvasTheme),
       nodes: hydrated.nodes.map((n) => ({ ...n, selected: false })),
       edges: hydrated.edges.map((e) => ({ ...e, selected: false }))
@@ -662,6 +1702,8 @@ export const useStore = create<AppState>((set, get) => ({
     const hydrated = hydrateBufferFromGraphs(graphs, validPath, selectNodeId)
     set({
       ...hydrated,
+      selectedLoreBoxId: null,
+      selectedLoreTetherId: null,
       canvasTheme: resolveStackCanvasTheme(hydrated.subMaps, validPath, state.rootCanvasTheme)
     })
   },
@@ -673,27 +1715,26 @@ export const useStore = create<AppState>((set, get) => ({
     if (!owner) return null
     if (state.campaignEdition === 'player' && !owner.data?.isPlayerCreated) return null
 
-    if (owner.data.subMapId && state.subMaps[owner.data.subMapId]) {
-      if (options?.autoEnter !== false) {
-        get().enterSubMap(ownerNodeId)
-      }
-      return owner.data.subMapId
-    }
-
     get().pushHistory(true)
     const subMapId = `submap-${crypto.randomUUID()}`
     const ownerIsGroup = isGroupNode(owner)
     const ownerLabel = owner.data.label || (ownerIsGroup ? 'Group' : 'Entity')
+    const existingIds = getNodeSubMapIds(owner.data)
+    const existingMaps = existingIds
+      .map((id) => state.subMaps[id])
+      .filter((sm): sm is SubMapDocument => Boolean(sm))
     const newSubMap: SubMapDocument = {
       id: subMapId,
-      title: options?.title?.trim() || `${ownerLabel}'s Map`,
+      title: options?.title?.trim() || resolveDefaultSubMapTitle(ownerLabel, existingMaps),
       playerVisible: options?.playerVisible ?? false,
       nodes: [],
       edges: []
     }
 
     const updatedCurrentNodes = state.nodes.map((n) =>
-      n.id === ownerNodeId ? { ...n, data: { ...n.data, subMapId } } : n
+      n.id === ownerNodeId
+        ? { ...n, data: withNodeSubMapIds(n.data, [...existingIds, subMapId]) }
+        : n
     )
     const graphs = materializeCampaignGraphs({
       ...state,
@@ -712,7 +1753,13 @@ export const useStore = create<AppState>((set, get) => ({
           ...(owner.data.groupIcon ? { ownerGroupIcon: owner.data.groupIcon } : {})
         }
       ]
-      set(hydrateBufferFromGraphs(graphs, nextStack))
+      const hydrated = hydrateBufferFromGraphs(graphs, nextStack)
+      set({
+        ...hydrated,
+        canvasTheme: resolveStackCanvasTheme(hydrated.subMaps, nextStack, state.rootCanvasTheme),
+        nodes: hydrated.nodes.map((n) => ({ ...n, selected: false })),
+        edges: hydrated.edges.map((e) => ({ ...e, selected: false }))
+      })
     } else {
       set(hydrateBufferFromGraphs(graphs, state.activeMapStack))
     }
@@ -726,16 +1773,16 @@ export const useStore = create<AppState>((set, get) => ({
     if (!groupNode) return null
     const isPlayerEdition = state.campaignEdition === 'player'
     if (isPlayerEdition && !groupNode.data?.isPlayerCreated) return null
-    if (groupNode.data.subMapId && state.subMaps[groupNode.data.subMapId]) {
-      if (options.autoEnter !== false) {
-        get().enterSubMap(groupId)
-      }
-      return null
-    }
 
     get().pushHistory(true)
     const subMapId = `submap-${crypto.randomUUID()}`
     const hideSecrets = state.isPlayerView || isPlayerEdition
+    const existingGroupMaps = getNodeSubMapIds(groupNode.data)
+      .map((id) => state.subMaps[id])
+      .filter((sm): sm is SubMapDocument => Boolean(sm))
+    const resolvedTitle =
+      options.title?.trim() ||
+      resolveDefaultSubMapTitle(groupNode.data.label || 'Unnamed Group', existingGroupMaps)
     const built = buildGroupSubMapFromMembers({
       groupNode,
       activeNodes: state.nodes,
@@ -743,7 +1790,7 @@ export const useStore = create<AppState>((set, get) => ({
       subMapId,
       mode: options.mode,
       externalEdgesBehavior: options.externalEdgesBehavior,
-      title: options.title,
+      title: resolvedTitle,
       playerVisible: options.playerVisible ?? false,
       hideSecrets
     })
@@ -788,13 +1835,18 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
-  syncGroupMembersToSubMap: (groupId) => {
+  syncGroupMembersToSubMap: (groupId, subMapId) => {
     const state = get()
     if (state.activeSnapshotId !== null) return 0
     const groupNode = state.nodes.find((n) => n.id === groupId && isGroupNode(n))
-    const subMapId = groupNode?.data?.subMapId
-    if (!groupNode || !subMapId) return 0
-    const existingSubMap = state.subMaps[subMapId]
+    const attachedIds = getNodeSubMapIds(groupNode?.data)
+    const targetSubMapId = subMapId
+      ? attachedIds.includes(subMapId)
+        ? subMapId
+        : undefined
+      : attachedIds[0]
+    if (!groupNode || !targetSubMapId) return 0
+    const existingSubMap = state.subMaps[targetSubMapId]
     if (!existingSubMap) return 0
     const isPlayerEdition = state.campaignEdition === 'player'
     if (isPlayerEdition && !groupNode.data?.isPlayerCreated) return 0
@@ -813,7 +1865,7 @@ export const useStore = create<AppState>((set, get) => ({
       ...state,
       subMaps: {
         ...state.subMaps,
-        [subMapId]: res.subMap
+        [targetSubMapId]: res.subMap
       }
     })
     set(hydrateBufferFromGraphs(graphs, state.activeMapStack))
@@ -827,15 +1879,16 @@ export const useStore = create<AppState>((set, get) => ({
       state.activeMapStack.length > 0
         ? state.activeMapStack[state.activeMapStack.length - 1]
         : null
-    const isUpdatingActiveSubMap = Boolean(activeFrame && activeFrame.ownerNodeId === ownerNodeId)
+    const isUpdatingActiveOwner = Boolean(activeFrame && activeFrame.ownerNodeId === ownerNodeId)
     const currentGraphs = materializeCampaignGraphs(state)
 
+    const parentMapId =
+      isUpdatingActiveOwner && state.activeMapStack.length > 1
+        ? state.activeMapStack[state.activeMapStack.length - 2].subMapId
+        : null
+
     let owner: DndNode | undefined
-    if (isUpdatingActiveSubMap && activeFrame) {
-      const parentMapId =
-        state.activeMapStack.length > 1
-          ? state.activeMapStack[state.activeMapStack.length - 2].subMapId
-          : null
+    if (isUpdatingActiveOwner && activeFrame) {
       const parentNodes = parentMapId
         ? currentGraphs.subMaps[parentMapId]?.nodes || []
         : currentGraphs.rootNodes
@@ -846,10 +1899,17 @@ export const useStore = create<AppState>((set, get) => ({
     if (!owner) return null
 
     get().pushHistory(true)
-    const existingSubMapId = isUpdatingActiveSubMap
-      ? activeFrame!.subMapId
-      : owner.data.subMapId
-    const existingSubMap = existingSubMapId ? currentGraphs.subMaps[existingSubMapId] : undefined
+    const attachedIds = getNodeSubMapIds(owner.data)
+    const isAttachNew = options.mode === 'attach-new'
+    const resolvedExistingId = !isAttachNew
+      ? options.targetSubMapId && attachedIds.includes(options.targetSubMapId)
+        ? options.targetSubMapId
+        : isUpdatingActiveOwner
+          ? activeFrame!.subMapId
+          : attachedIds[0]
+      : undefined
+    const existingSubMap =
+      resolvedExistingId && !isAttachNew ? currentGraphs.subMaps[resolvedExistingId] : undefined
     const targetSubMapId = existingSubMap ? existingSubMap.id : `submap-${crypto.randomUUID()}`
     const ownerLabel = owner.data.label || 'Entity'
 
@@ -858,7 +1918,7 @@ export const useStore = create<AppState>((set, get) => ({
       targetSubMapId,
       ownerLabel,
       existingSubMap,
-      mode: existingSubMap ? options.mode : 'replace',
+      mode: existingSubMap && options.mode === 'merge' ? 'merge' : 'replace',
       playerVisible: options.playerVisible,
       linkMap: options.linkMap,
       graphs: currentGraphs,
@@ -873,27 +1933,60 @@ export const useStore = create<AppState>((set, get) => ({
       [targetSubMapId]: built.subMap
     }
 
-    const nextGraphs = isUpdatingActiveSubMap
-      ? {
+    const updatedOwnerIds = attachedIds.includes(targetSubMapId)
+      ? attachedIds
+      : [...attachedIds, targetSubMapId]
+
+    let nextGraphs: MaterializedCampaignGraphs
+    if (isUpdatingActiveOwner) {
+      if (parentMapId) {
+        nextGraphs = {
           rootNodes: currentGraphs.rootNodes,
+          rootEdges: currentGraphs.rootEdges,
+          subMaps: {
+            ...mergedSubMaps,
+            [parentMapId]: {
+              ...mergedSubMaps[parentMapId],
+              nodes: (mergedSubMaps[parentMapId]?.nodes || []).map((n) =>
+                n.id === ownerNodeId ? { ...n, data: withNodeSubMapIds(n.data, updatedOwnerIds) } : n
+              )
+            }
+          }
+        }
+      } else {
+        nextGraphs = {
+          rootNodes: currentGraphs.rootNodes.map((n) =>
+            n.id === ownerNodeId ? { ...n, data: withNodeSubMapIds(n.data, updatedOwnerIds) } : n
+          ),
           rootEdges: currentGraphs.rootEdges,
           subMaps: mergedSubMaps
         }
-      : materializeCampaignGraphs({
-          ...state,
-          nodes: state.nodes.map((n) =>
-            n.id === ownerNodeId ? { ...n, data: { ...n.data, subMapId: targetSubMapId } } : n
-          ),
-          subMaps: mergedSubMaps
-        })
+      }
+    } else {
+      nextGraphs = materializeCampaignGraphs({
+        ...state,
+        nodes: state.nodes.map((n) =>
+          n.id === ownerNodeId ? { ...n, data: withNodeSubMapIds(n.data, updatedOwnerIds) } : n
+        ),
+        subMaps: mergedSubMaps
+      })
+    }
 
     const nextVisibleTypes = { ...state.visibleTypes }
     for (const ct of built.addedCustomTypes) {
       nextVisibleTypes[ct.label] = true
     }
 
-    const nextStack = isUpdatingActiveSubMap
-      ? state.activeMapStack
+    const nextStack = isUpdatingActiveOwner
+      ? options.autoEnter !== false
+        ? [
+            ...state.activeMapStack.slice(0, -1),
+            {
+              ...activeFrame!,
+              subMapId: targetSubMapId
+            }
+          ]
+        : state.activeMapStack
       : options.autoEnter !== false
         ? [
             ...state.activeMapStack,
@@ -910,6 +2003,7 @@ export const useStore = create<AppState>((set, get) => ({
     const hydrated = hydrateBufferFromGraphs(nextGraphs, nextStack)
     set({
       ...hydrated,
+      canvasTheme: resolveStackCanvasTheme(hydrated.subMaps, nextStack, state.rootCanvasTheme),
       nodes:
         options.autoEnter !== false
           ? hydrated.nodes.map((n) => ({ ...n, selected: false }))
@@ -936,18 +2030,20 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
-  detachSubMap: (ownerNodeId: string) => {
+  detachSubMap: (ownerNodeId: string, subMapId?: string) => {
     const state = get()
     if (state.activeSnapshotId !== null) return
     const owner = state.nodes.find((n) => n.id === ownerNodeId)
-    if (!owner?.data?.subMapId) return
+    const currentIds = getNodeSubMapIds(owner?.data)
+    if (!owner || currentIds.length === 0) return
+
+    const nextIds = subMapId ? currentIds.filter((id) => id !== subMapId) : []
+    if (subMapId && nextIds.length === currentIds.length) return
 
     get().pushHistory(true)
-    const updatedCurrentNodes = state.nodes.map((n) => {
-      if (n.id !== ownerNodeId) return n
-      const { subMapId: _removed, ...rest } = n.data
-      return { ...n, data: rest }
-    })
+    const updatedCurrentNodes = state.nodes.map((n) =>
+      n.id === ownerNodeId ? { ...n, data: withNodeSubMapIds(n.data, nextIds) } : n
+    )
     const materialized = materializeCampaignGraphs({
       ...state,
       nodes: updatedCurrentNodes
@@ -959,6 +2055,35 @@ export const useStore = create<AppState>((set, get) => ({
         state.activeMapStack
       )
     )
+  },
+
+  reorderSubMaps: (ownerNodeId: string, orderedSubMapIds: string[]) => {
+    const state = get()
+    if (state.activeSnapshotId !== null) return
+    const owner = state.nodes.find((n) => n.id === ownerNodeId)
+    const currentIds = getNodeSubMapIds(owner?.data)
+    if (!owner || currentIds.length < 2) return
+    const currentSet = new Set(currentIds)
+    const orderedSet = new Set(orderedSubMapIds)
+    if (
+      orderedSubMapIds.length !== currentIds.length ||
+      orderedSet.size !== currentSet.size ||
+      orderedSubMapIds.some((id) => !currentSet.has(id))
+    ) {
+      return
+    }
+    const unchanged = currentIds.every((id, i) => id === orderedSubMapIds[i])
+    if (unchanged) return
+
+    get().pushHistory(true)
+    const updatedCurrentNodes = state.nodes.map((n) =>
+      n.id === ownerNodeId ? { ...n, data: withNodeSubMapIds(n.data, orderedSubMapIds) } : n
+    )
+    const materialized = materializeCampaignGraphs({
+      ...state,
+      nodes: updatedCurrentNodes
+    })
+    set(hydrateBufferFromGraphs(materialized, state.activeMapStack))
   },
 
   updateSubMapMeta: (subMapId, patch, recordHistory = true) => {
@@ -1069,7 +2194,30 @@ export const useStore = create<AppState>((set, get) => ({
     const currentNodes = get().nodes
     const nodeById = new Map(currentNodes.map((n) => [n.id, n]))
 
-    const safeChanges = changes.filter((c) => {
+    const realRawChanges: NodeChange<DndNode>[] = []
+    const loreChanges: Array<{
+      change: NodeChange<DndNode>
+      loreId: string
+      parentId: string
+      section: LoreSectionKey
+    }> = []
+
+    for (const c of changes) {
+      const changeId = 'id' in c && typeof c.id === 'string' ? c.id : null
+      const parsedLore = changeId ? parseLoreNodeId(changeId) : null
+      if (parsedLore && changeId) {
+        loreChanges.push({
+          change: c,
+          loreId: changeId,
+          parentId: parsedLore.parentId,
+          section: parsedLore.section
+        })
+      } else {
+        realRawChanges.push(c)
+      }
+    }
+
+    const safeChanges = realRawChanges.filter((c) => {
       if (c.type === 'remove') {
         const target = nodeById.get(c.id)
         if (!target) return false
@@ -1095,8 +2243,15 @@ export const useStore = create<AppState>((set, get) => ({
       return true
     })
 
-    if (safeChanges.length === 0) return
-    if (safeChanges.some((c) => c.type === 'remove')) get().pushHistory()
+    const hasLoreRemove = loreChanges.some((item) => {
+      if (item.change.type !== 'remove') return false
+      if (isPlayerEdition && item.section !== 'party') return false
+      const parent = nodeById.get(item.parentId)
+      return Boolean(parent && parent.data?.loreCallouts?.[item.section]?.visible)
+    })
+
+    if (safeChanges.length === 0 && loreChanges.length === 0) return
+    if (safeChanges.some((c) => c.type === 'remove') || hasLoreRemove) get().pushHistory(true)
 
     // Detect moved Group Region containers so member entities and internal waypoints move in lockstep
     const explicitPosIds = new Set<string>()
@@ -1122,11 +2277,13 @@ export const useStore = create<AppState>((set, get) => ({
       }
     }
 
-    let nextNodes = applyNodeChanges(safeChanges, currentNodes)
+    let nextNodes = safeChanges.length > 0 ? applyNodeChanges(safeChanges, currentNodes) : currentNodes
+    let nodesChanged = safeChanges.length > 0
     let nextEdges = get().edges
     let edgesChanged = false
 
     if (groupDeltas.size > 0) {
+      nodesChanged = true
       nextNodes = nextNodes.map((n) => {
         if (!n.data?.groupId || explicitPosIds.has(n.id)) return n
         const delta = groupDeltas.get(n.data.groupId)
@@ -1174,11 +2331,158 @@ export const useStore = create<AppState>((set, get) => ({
     }
 
     if (removedGroupIds.size > 0) {
+      nodesChanged = true
       nextNodes = nextNodes.map((n) =>
         n.data?.groupId && removedGroupIds.has(n.data.groupId)
           ? { ...n, data: { ...n.data, groupId: undefined } }
           : n
       )
+    }
+
+    // Apply Lore Box selection, hiding on Delete, and parent-relative drag offsets without double-drift
+    let nextSelectedLoreBoxId = get().selectedLoreBoxId
+    let nextSelectedLoreTetherId = get().selectedLoreTetherId
+    if (safeChanges.some((c) => c.type === 'select' && c.selected)) {
+      nextSelectedLoreBoxId = null
+      nextSelectedLoreTetherId = null
+    }
+
+    if (loreChanges.length > 0) {
+      const nextNodeById = new Map(nextNodes.map((n) => [n.id, n]))
+      const loreUpdatesByNodeParent = new Map<
+        string,
+        Partial<Record<LoreSectionKey, LoreCalloutConfig>>
+      >()
+      const loreUpdatesByEdgeParent = new Map<
+        string,
+        Partial<Record<LoreSectionKey, LoreCalloutConfig>>
+      >()
+      let anyLoreSelectTrue = false
+
+      for (const item of loreChanges) {
+        const c = item.change
+        if (c.type === 'select') {
+          if (c.selected) {
+            nextSelectedLoreBoxId = item.loreId
+            nextSelectedLoreTetherId = null
+            anyLoreSelectTrue = true
+          } else if (nextSelectedLoreBoxId === item.loreId && !anyLoreSelectTrue) {
+            nextSelectedLoreBoxId = null
+          }
+          continue
+        }
+
+        const isEdgeParent = isEdgeProxyParentId(item.parentId)
+        const edgeId = isEdgeParent ? getEdgeIdFromProxyParentId(item.parentId) : ''
+        const nextParentNode = !isEdgeParent ? nextNodeById.get(item.parentId) : undefined
+        const nextParentEdge = isEdgeParent
+          ? nextEdges.find((e) => e.id === edgeId)
+          : undefined
+        if (!nextParentNode && !nextParentEdge) continue
+
+        const existingCfg = isEdgeParent
+          ? nextParentEdge?.data?.loreCallouts?.[item.section]
+          : nextParentNode?.data?.loreCallouts?.[item.section]
+        if (!existingCfg) continue
+
+        const isPlayerCreated = isEdgeParent
+          ? Boolean(nextParentEdge?.data?.isPlayerCreated)
+          : Boolean(nextParentNode?.data?.isPlayerCreated)
+        if (isPlayerEdition && item.section !== 'party' && !isPlayerCreated) continue
+
+        if (c.type === 'remove') {
+          const nextCfg = { ...existingCfg, visible: false }
+          if (isEdgeParent) {
+            const patchMap = loreUpdatesByEdgeParent.get(edgeId) || {}
+            patchMap[item.section] = nextCfg
+            loreUpdatesByEdgeParent.set(edgeId, patchMap)
+          } else {
+            const patchMap = loreUpdatesByNodeParent.get(item.parentId) || {}
+            patchMap[item.section] = nextCfg
+            loreUpdatesByNodeParent.set(item.parentId, patchMap)
+          }
+          if (nextSelectedLoreBoxId === item.loreId) {
+            nextSelectedLoreBoxId = null
+          }
+        } else if (c.type === 'position' && c.position && !activeLoreResizeIds.has(item.loreId)) {
+          if (nextParentNode && isNodeEffectivelyLocked(nextParentNode, nextNodeById)) continue
+          let originX = 0
+          let originY = 0
+          if (nextParentNode) {
+            originX = nextParentNode.position.x
+            originY = nextParentNode.position.y
+          } else if (nextParentEdge) {
+            const box = resolveEdgeLabelBox(nextParentEdge, nextNodes, nextEdges, {
+              hideSecrets: isPlayerEdition || get().isPlayerView
+            })
+            originX = box.x
+            originY = box.y
+          }
+          const nextOffsetX = Math.round(c.position.x - originX)
+          const nextOffsetY = Math.round(c.position.y - originY)
+          if (nextOffsetX !== existingCfg.offsetX || nextOffsetY !== existingCfg.offsetY) {
+            const nextCfg = {
+              ...existingCfg,
+              offsetX: nextOffsetX,
+              offsetY: nextOffsetY
+            }
+            if (isEdgeParent) {
+              const patchMap = loreUpdatesByEdgeParent.get(edgeId) || {}
+              patchMap[item.section] = nextCfg
+              loreUpdatesByEdgeParent.set(edgeId, patchMap)
+            } else {
+              const patchMap = loreUpdatesByNodeParent.get(item.parentId) || {}
+              patchMap[item.section] = nextCfg
+              loreUpdatesByNodeParent.set(item.parentId, patchMap)
+            }
+          }
+        }
+      }
+
+      if (anyLoreSelectTrue && nextNodes.some((n) => n.selected)) {
+        nodesChanged = true
+        nextNodes = nextNodes.map((n) => (n.selected ? { ...n, selected: false } : n))
+      }
+      if (anyLoreSelectTrue && nextEdges.some((e) => e.selected)) {
+        edgesChanged = true
+        nextEdges = nextEdges.map((e) => (e.selected ? { ...e, selected: false } : e))
+      }
+
+      if (loreUpdatesByNodeParent.size > 0) {
+        nodesChanged = true
+        nextNodes = nextNodes.map((n) => {
+          const patch = loreUpdatesByNodeParent.get(n.id)
+          if (!patch) return n
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              loreCallouts: {
+                ...(n.data?.loreCallouts || {}),
+                ...patch
+              }
+            }
+          }
+        })
+      }
+
+      if (loreUpdatesByEdgeParent.size > 0) {
+        edgesChanged = true
+        nextEdges = nextEdges.map((e) => {
+          const patch = loreUpdatesByEdgeParent.get(e.id)
+          if (!patch) return e
+          return {
+            ...e,
+            data: {
+              ...e.data,
+              loreCallouts: {
+                ...(e.data?.loreCallouts || {}),
+                ...patch
+              }
+            }
+          }
+        })
+      }
     }
 
     const removedNodeIds = new Set(
@@ -1193,73 +2497,207 @@ export const useStore = create<AppState>((set, get) => ({
         })
         const unlinked = unlinkReferencesToDeletedNodes(materialized, removedNodeIds)
         const pruned = pruneOrphanedSubMaps(unlinked.rootNodes, unlinked.subMaps)
-        return hydrateBufferFromGraphs({ ...unlinked, subMaps: pruned }, state.activeMapStack)
+        return {
+          ...hydrateBufferFromGraphs({ ...unlinked, subMaps: pruned }, state.activeMapStack),
+          selectedLoreBoxId: null,
+          selectedLoreTetherId: null
+        }
       })
       return
     }
 
-    set(edgesChanged ? { nodes: nextNodes, edges: nextEdges } : { nodes: nextNodes })
+    const storePatch: Record<string, any> = {}
+    if (nodesChanged) storePatch.nodes = nextNodes
+    if (edgesChanged) storePatch.edges = nextEdges
+    if (nextSelectedLoreBoxId !== get().selectedLoreBoxId) {
+      storePatch.selectedLoreBoxId = nextSelectedLoreBoxId
+    }
+    if (nextSelectedLoreTetherId !== get().selectedLoreTetherId) {
+      storePatch.selectedLoreTetherId = nextSelectedLoreTetherId
+    }
+    if (Object.keys(storePatch).length > 0) set(storePatch)
   },
   onEdgesChange: (changes: EdgeChange<DndEdge>[]) => {
     if (get().activeSnapshotId !== null) return
     const isPlayerEdition = get().campaignEdition === 'player'
+    const realRawChanges: EdgeChange<DndEdge>[] = []
+    const tetherChanges: Array<{
+      change: EdgeChange<DndEdge>
+      tetherId: string
+      parentId: string
+      section: LoreSectionKey
+    }> = []
+
+    for (const c of changes) {
+      const changeId = 'id' in c && typeof c.id === 'string' ? c.id : null
+      const parsedTether = changeId ? parseLoreTetherId(changeId) : null
+      if (parsedTether && changeId) {
+        tetherChanges.push({
+          change: c,
+          tetherId: changeId,
+          parentId: parsedTether.parentId,
+          section: parsedTether.section
+        })
+      } else {
+        realRawChanges.push(c)
+      }
+    }
+
+    let nextSelectedTetherId = get().selectedLoreTetherId
+    let anyTetherSelectTrue = false
+    for (const tc of tetherChanges) {
+      if (tc.change.type === 'select') {
+        if (tc.change.selected) {
+          nextSelectedTetherId = tc.tetherId
+          anyTetherSelectTrue = true
+        } else if (nextSelectedTetherId === tc.tetherId && !anyTetherSelectTrue) {
+          nextSelectedTetherId = null
+        }
+      } else if (tc.change.type === 'remove') {
+        get().updateLoreCalloutConfig(tc.parentId, tc.section, { showTether: false }, true)
+      }
+    }
+
     const currentEdges = get().edges
     const safeChanges = isPlayerEdition
-      ? changes.filter((c) => {
+      ? realRawChanges.filter((c) => {
           if (c.type !== 'remove') return true
           const target = currentEdges.find((e) => e.id === c.id)
           return !!target?.data?.isPlayerCreated
         })
-      : changes
-    if (safeChanges.length === 0) return
-    if (safeChanges.some((c) => c.type === 'remove')) get().pushHistory()
-    set({
-      edges: applyEdgeChanges(safeChanges, currentEdges)
-    })
+      : realRawChanges
+
+    const selectsRealEdge = safeChanges.some((c) => c.type === 'select' && c.selected)
+    if (selectsRealEdge) {
+      nextSelectedTetherId = null
+    }
+
+    const patch: Record<string, any> = {}
+    if (safeChanges.length > 0) {
+      if (safeChanges.some((c) => c.type === 'remove')) get().pushHistory()
+      patch.edges = applyEdgeChanges(safeChanges, currentEdges)
+      if (selectsRealEdge) {
+        patch.selectedLoreBoxId = null
+      }
+    } else if (anyTetherSelectTrue && currentEdges.some((e) => e.selected)) {
+      patch.edges = currentEdges.map((e) => (e.selected ? { ...e, selected: false } : e))
+    }
+
+    if (anyTetherSelectTrue) {
+      patch.selectedLoreBoxId = null
+      if (get().nodes.some((n) => n.selected)) {
+        patch.nodes = get().nodes.map((n) => (n.selected ? { ...n, selected: false } : n))
+      }
+    }
+
+    if (nextSelectedTetherId !== get().selectedLoreTetherId) {
+      patch.selectedLoreTetherId = nextSelectedTetherId
+    }
+
+    if (Object.keys(patch).length > 0) {
+      set(patch)
+    }
   },
   onConnect: (connection: Connection) => {
     if (get().activeSnapshotId !== null) return
+    const sourceLore = parseLoreNodeId(connection.source)
+    const targetLore = parseLoreNodeId(connection.target)
+    const canonicalSource = sourceLore ? sourceLore.parentId : connection.source
+    const canonicalTarget = targetLore ? targetLore.parentId : connection.target
+    if (!canonicalSource || !canonicalTarget || canonicalSource === canonicalTarget) return
+
+    const st = get()
+    const isPlayerEdition = st.campaignEdition === 'player'
+    const isLoreAllowedInPlayerEdition = (lore: { parentId: string; section: LoreSectionKey }) => {
+      if (lore.section === 'party') return true
+      if (isEdgeProxyParentId(lore.parentId)) {
+        const pe = st.edges.find((e) => e.id === getEdgeIdFromProxyParentId(lore.parentId))
+        return Boolean(pe?.data?.isPlayerCreated)
+      }
+      const pn = st.nodes.find((n) => n.id === lore.parentId)
+      return Boolean(pn?.data?.isPlayerCreated)
+    }
+    if (
+      isPlayerEdition &&
+      ((sourceLore && !isLoreAllowedInPlayerEdition(sourceLore)) ||
+        (targetLore && !isLoreAllowedInPlayerEdition(targetLore)))
+    ) {
+      return
+    }
+
     get().pushHistory(true)
     set((state) => {
-      const isPlayerEdition = state.campaignEdition === 'player'
+      const touchesDmLore = sourceLore?.section === 'dm' || targetLore?.section === 'dm'
       const newEdge: DndEdge = {
         id: `edge-${crypto.randomUUID()}`,
         type: 'dndEdge',
-        source: connection.source,
-        target: connection.target,
+        source: canonicalSource,
+        target: canonicalTarget,
         sourceHandle: connection.sourceHandle ?? null,
         targetHandle: connection.targetHandle ?? null,
         selected: true,
         data: {
-          color: '#94a3b8',
-          lineStyle: isPlayerEdition ? 'dashed' : 'solid',
+          color: touchesDmLore ? '#8b5cf6' : '#94a3b8',
+          lineStyle: isPlayerEdition || touchesDmLore ? 'dashed' : 'solid',
           thickness: 2,
           direction: 'forward',
+          ...(touchesDmLore ? { isHidden: true, preset: 'Secret' } : {}),
+          ...(sourceLore ? { sourceLoreSection: sourceLore.section } : {}),
+          ...(targetLore ? { targetLoreSection: targetLore.section } : {}),
           ...(isPlayerEdition ? { isPlayerCreated: true, label: 'Theory' } : {})
         }
       }
       const newEdges = addEdge(newEdge, state.edges.map((e) => ({ ...e, selected: false })))
       return {
         nodes: state.nodes.map((n) => ({ ...n, selected: false })),
-        edges: newEdges as DndEdge[]
+        edges: newEdges as DndEdge[],
+        selectedLoreBoxId: null,
+        selectedLoreTetherId: null
       }
     })
   },
   onReconnect: (oldEdge: Edge, newConnection: Connection) => {
     if (get().activeSnapshotId !== null) return
-    if (get().campaignEdition === 'player' && !(oldEdge as DndEdge).data?.isPlayerCreated) return
+    const sourceLore = parseLoreNodeId(newConnection.source)
+    const targetLore = parseLoreNodeId(newConnection.target)
+    const canonicalSource = sourceLore ? sourceLore.parentId : newConnection.source
+    const canonicalTarget = targetLore ? targetLore.parentId : newConnection.target
+    if (!canonicalSource || !canonicalTarget || canonicalSource === canonicalTarget) return
+
+    const storedOldEdge = get().edges.find((e) => e.id === oldEdge.id) || (oldEdge as DndEdge)
+    if (get().campaignEdition === 'player' && !storedOldEdge.data?.isPlayerCreated) return
+
+    const blocked = collectDescendantProxyEdgeIds(oldEdge.id, get().edges)
+    if (
+      (isEdgeProxyParentId(canonicalSource) &&
+        blocked.has(getEdgeIdFromProxyParentId(canonicalSource))) ||
+      (isEdgeProxyParentId(canonicalTarget) &&
+        blocked.has(getEdgeIdFromProxyParentId(canonicalTarget)))
+    ) {
+      return
+    }
+
     get().pushHistory(true)
     set((state) => {
-      const newEdges = reconnectEdge(oldEdge, newConnection, state.edges) as DndEdge[]
+      const canonicalConn: Connection = {
+        ...newConnection,
+        source: canonicalSource,
+        target: canonicalTarget
+      }
+      const newEdges = reconnectEdge(storedOldEdge, canonicalConn, state.edges) as DndEdge[]
       return {
         nodes: state.nodes.map((n) => ({ ...n, selected: false })),
+        selectedLoreBoxId: null,
+        selectedLoreTetherId: null,
         edges: newEdges.map((e) => {
-          const isJustReconnected =
-            e.source === newConnection.source &&
-            e.target === newConnection.target &&
-            e.sourceHandle === newConnection.sourceHandle &&
-            e.targetHandle === newConnection.targetHandle
-          return { ...e, selected: isJustReconnected }
+          const isJustReconnected = e.id === oldEdge.id
+          if (!isJustReconnected) return { ...e, selected: false }
+          const nextData: DndEdgeData = { ...(e.data || {}) }
+          if (sourceLore) nextData.sourceLoreSection = sourceLore.section
+          else delete nextData.sourceLoreSection
+          if (targetLore) nextData.targetLoreSection = targetLore.section
+          else delete nextData.targetLoreSection
+          return { ...e, selected: true, data: nextData }
         })
       }
     })
@@ -1274,12 +2712,16 @@ export const useStore = create<AppState>((set, get) => ({
         : node
       return {
         nodes: [...state.nodes.map((n) => ({ ...n, selected: false })), { ...taggedNode, selected: true }],
-        edges: state.edges.map((e) => ({ ...e, selected: false }))
+        edges: state.edges.map((e) => ({ ...e, selected: false })),
+        selectedLoreBoxId: null,
+        selectedLoreTetherId: null
       }
     })
   },
   addConnectedNode: (node, conn) => {
     if (get().activeSnapshotId !== null) return
+    const originLore = parseLoreNodeId(conn.source)
+    const canonicalOriginId = originLore ? originLore.parentId : conn.source
     get().pushHistory(true)
     set((state) => {
       const isPlayerEdition = state.campaignEdition === 'player'
@@ -1287,11 +2729,18 @@ export const useStore = create<AppState>((set, get) => ({
         ? { ...node, data: { ...node.data, isPlayerCreated: true, isHidden: false } }
         : node
       const edgeId = `edge-${crypto.randomUUID()}`
+      const touchesDmLore = originLore?.section === 'dm'
       const edgeBaseData: DndEdgeData = {
-        color: '#94a3b8',
-        lineStyle: isPlayerEdition ? 'dashed' : 'solid',
+        color: touchesDmLore ? '#8b5cf6' : '#94a3b8',
+        lineStyle: isPlayerEdition || touchesDmLore ? 'dashed' : 'solid',
         thickness: 2,
         direction: 'forward',
+        ...(touchesDmLore ? { isHidden: true, preset: 'Secret' } : {}),
+        ...(originLore
+          ? conn.isFromTargetHandle
+            ? { targetLoreSection: originLore.section }
+            : { sourceLoreSection: originLore.section }
+          : {}),
         ...(isPlayerEdition ? { isPlayerCreated: true, label: 'Theory' } : {})
       }
       const newEdge: DndEdge = conn.isFromTargetHandle
@@ -1299,7 +2748,7 @@ export const useStore = create<AppState>((set, get) => ({
             id: edgeId,
             type: 'dndEdge',
             source: taggedNode.id,
-            target: conn.source,
+            target: canonicalOriginId,
             sourceHandle: null,
             targetHandle: conn.sourceHandle ?? null,
             selected: false,
@@ -1308,7 +2757,7 @@ export const useStore = create<AppState>((set, get) => ({
         : {
             id: edgeId,
             type: 'dndEdge',
-            source: conn.source,
+            source: canonicalOriginId,
             target: taggedNode.id,
             sourceHandle: conn.sourceHandle ?? null,
             targetHandle: null,
@@ -1317,7 +2766,9 @@ export const useStore = create<AppState>((set, get) => ({
           }
       return {
         nodes: [...state.nodes.map((n) => ({ ...n, selected: false })), { ...taggedNode, selected: true }],
-        edges: [...state.edges.map((e) => ({ ...e, selected: false })), newEdge]
+        edges: [...state.edges.map((e) => ({ ...e, selected: false })), newEdge],
+        selectedLoreBoxId: null,
+        selectedLoreTetherId: null
       }
     })
   },
@@ -2201,11 +3652,32 @@ export const useStore = create<AppState>((set, get) => ({
         } else {
           nextRaw = existingRaw.filter((p) => p.id !== portId)
         }
+        let nextLoreCallouts = n.data?.loreCallouts
+        if (nextLoreCallouts) {
+          let lcChanged = false
+          const updatedLc = { ...nextLoreCallouts }
+          for (const key of ['public', 'party', 'dm', 'pov'] as const) {
+            const cfg = updatedLc[key]
+            if (cfg && cfg.tetherParentPortId === portId) {
+              lcChanged = true
+              const nextEntry: LoreCalloutConfig = {
+                ...cfg,
+                tetherParentAnchor: { ...fallbackAnchor }
+              }
+              delete nextEntry.tetherParentPortId
+              updatedLc[key] = nextEntry
+            }
+          }
+          if (lcChanged) nextLoreCallouts = updatedLc
+        }
         return {
           ...n,
           data: {
             ...n.data,
-            customPorts: sanitizeCustomPorts(nextRaw, nIsGroup, false)
+            customPorts: sanitizeCustomPorts(nextRaw, nIsGroup, false),
+            ...(nextLoreCallouts !== n.data?.loreCallouts
+              ? { loreCallouts: nextLoreCallouts }
+              : {})
           }
         }
       }),
@@ -2493,6 +3965,23 @@ export const useStore = create<AppState>((set, get) => ({
           const nextData: DndEdgeData = { ...e.data }
           if (nextLabelPorts) nextData.labelPorts = nextLabelPorts
           else delete nextData.labelPorts
+          if (nextData.loreCallouts) {
+            const updatedLc = { ...nextData.loreCallouts }
+            let lcChanged = false
+            for (const key of ['public', 'party', 'dm'] as const) {
+              const cfg = updatedLc[key]
+              if (cfg && cfg.tetherParentPortId === portId) {
+                lcChanged = true
+                const nextEntry: LoreCalloutConfig = {
+                  ...cfg,
+                  tetherParentAnchor: { ...fallbackAnchor }
+                }
+                delete nextEntry.tetherParentPortId
+                updatedLc[key] = nextEntry
+              }
+            }
+            if (lcChanged) nextData.loreCallouts = updatedLc
+          }
           return { ...e, data: nextData }
         }
 
@@ -2608,7 +4097,7 @@ export const useStore = create<AppState>((set, get) => ({
 
         if (placement.anchor === null) {
           if (which === 'source') {
-            const isProxyHost = e.source.startsWith('proxy-')
+            const isProxyHost = e.source.startsWith('proxy-') && !e.data?.sourceLoreSection
             const prevAnchor = e.data?.sourceAnchor
             delete nextData.sourceAnchor
             const curH = e.sourceHandle
@@ -2627,7 +4116,7 @@ export const useStore = create<AppState>((set, get) => ({
                 : curH
             return { ...e, sourceHandle: nextH ?? null, data: nextData }
           } else {
-            const isProxyHost = e.target.startsWith('proxy-')
+            const isProxyHost = e.target.startsWith('proxy-') && !e.data?.targetLoreSection
             const prevAnchor = e.data?.targetAnchor
             delete nextData.targetAnchor
             const curH = e.targetHandle
@@ -2676,12 +4165,14 @@ export const useStore = create<AppState>((set, get) => ({
     if (!edge) return
     if (state.campaignEdition === 'player' && !edge.data?.isPlayerCreated) return
 
-    const nextSource = which === 'source' ? nextNodeId : edge.source
-    const nextTarget = which === 'target' ? nextNodeId : edge.target
+    const loreTarget = parseLoreNodeId(nextNodeId)
+    const canonicalNextId = loreTarget ? loreTarget.parentId : nextNodeId
+    const nextSource = which === 'source' ? canonicalNextId : edge.source
+    const nextTarget = which === 'target' ? canonicalNextId : edge.target
     if (nextSource === nextTarget) return
-    if (nextNodeId.startsWith('proxy-')) {
+    if (canonicalNextId.startsWith('proxy-')) {
       const blocked = collectDescendantProxyEdgeIds(edgeId, state.edges)
-      if (blocked.has(nextNodeId.slice(6))) return
+      if (blocked.has(canonicalNextId.slice(6))) return
     }
 
     const sanitizedAnchor: PerimeterAnchor = {
@@ -2690,7 +4181,7 @@ export const useStore = create<AppState>((set, get) => ({
     }
     const handleId =
       placement.customPortId ||
-      (nextNodeId.startsWith('proxy-')
+      (canonicalNextId.startsWith('proxy-') && !loreTarget
         ? which === 'source'
           ? 'source'
           : 'target'
@@ -2699,25 +4190,41 @@ export const useStore = create<AppState>((set, get) => ({
     if (recordHistory) get().pushHistory(true)
     set((prev) => ({
       nodes: prev.nodes.map((n) => ({ ...n, selected: false })),
+      selectedLoreBoxId: null,
+      selectedLoreTetherId: null,
       edges: prev.edges.map((e) => {
         if (e.id !== edgeId) return { ...e, selected: false }
         const nextData: DndEdgeData = { ...e.data }
         if (which === 'source') {
-          if (placement.customPortId) delete nextData.sourceAnchor
-          else nextData.sourceAnchor = sanitizedAnchor
+          if (loreTarget) {
+            nextData.sourceLoreSection = loreTarget.section
+            if (placement.customPortId) delete nextData.sourceAnchor
+            else nextData.sourceAnchor = sanitizedAnchor
+          } else {
+            delete nextData.sourceLoreSection
+            if (placement.customPortId) delete nextData.sourceAnchor
+            else nextData.sourceAnchor = sanitizedAnchor
+          }
           return {
             ...e,
-            source: nextNodeId,
+            source: canonicalNextId,
             sourceHandle: handleId,
             selected: true,
             data: nextData
           }
         } else {
-          if (placement.customPortId) delete nextData.targetAnchor
-          else nextData.targetAnchor = sanitizedAnchor
+          if (loreTarget) {
+            nextData.targetLoreSection = loreTarget.section
+            if (placement.customPortId) delete nextData.targetAnchor
+            else nextData.targetAnchor = sanitizedAnchor
+          } else {
+            delete nextData.targetLoreSection
+            if (placement.customPortId) delete nextData.targetAnchor
+            else nextData.targetAnchor = sanitizedAnchor
+          }
           return {
             ...e,
-            target: nextNodeId,
+            target: canonicalNextId,
             targetHandle: handleId,
             selected: true,
             data: nextData
@@ -3031,7 +4538,7 @@ export const useStore = create<AppState>((set, get) => ({
               id: portMap.get(p.id) || p.id
             }))
           : n.data?.customPorts
-      const { subMapId: _stripSubMapId, ...safeData } = n.data
+      const { subMapId: _stripSubMapId, subMapIds: _stripSubMapIds, ...safeData } = n.data
       return {
         ...n,
         id: newId,
@@ -3503,6 +5010,8 @@ export const useStore = create<AppState>((set, get) => ({
     }
     set((prev) => ({
       activeSnapshotId: id,
+      selectedLoreBoxId: null,
+      selectedLoreTetherId: null,
       diffTargetSnapshotId:
         id !== null && prev.diffTargetSnapshotId === id ? 'live' : prev.diffTargetSnapshotId
     }))
@@ -3546,6 +5055,8 @@ export const useStore = create<AppState>((set, get) => ({
       campaignTitle: 'Untitled Campaign',
       nodes: [],
       edges: [],
+      selectedLoreBoxId: null,
+      selectedLoreTetherId: null,
       rootNodes: [],
       rootEdges: [],
       subMaps: {},
@@ -3676,6 +5187,8 @@ export const useStore = create<AppState>((set, get) => ({
         rootCanvasTheme: migrated.canvasTheme,
         nodes: migrated.nodes,
         edges: migrated.edges,
+        selectedLoreBoxId: null,
+        selectedLoreTetherId: null,
         rootNodes: migrated.nodes,
         rootEdges: migrated.edges,
         subMaps: hydratedSubMaps,
@@ -3714,5 +5227,45 @@ export const useStore = create<AppState>((set, get) => ({
       set(hydrateBufferFromGraphs(nextGraphs, current.activeMapStack))
     }
     return result.stats
+  },
+  applyImportedGraph: (payload, mode) => {
+    const customVisibility = payload.customEntityTypes.reduce(
+      (acc, t) => ({ ...acc, [t.label]: true }),
+      {} as Record<string, boolean>
+    )
+    if (mode === 'replace') {
+      lastHistoryPushAt = 0
+      set((state) => ({
+        past: [],
+        future: [],
+        campaignEdition: 'dm',
+        isPlayerView: false,
+        campaignTitle: payload.campaignTitle?.trim() || 'Imported Campaign',
+        nodes: payload.nodes,
+        edges: payload.edges,
+        rootNodes: payload.nodes,
+        rootEdges: payload.edges,
+        subMaps: {},
+        activeMapStack: [],
+        snapshots: [],
+        cameraBookmarks: [],
+        activeSnapshotId: null,
+        selectedLoreBoxId: null,
+        selectedLoreTetherId: null,
+        customEntityTypes: payload.customEntityTypes,
+        visibleTypes: { ...state.visibleTypes, ...customVisibility }
+      }))
+      return
+    }
+
+    get().pushHistory(true)
+    set((state) => ({
+      nodes: payload.nodes,
+      edges: payload.edges,
+      customEntityTypes: payload.customEntityTypes,
+      selectedLoreBoxId: null,
+      selectedLoreTetherId: null,
+      visibleTypes: { ...state.visibleTypes, ...customVisibility }
+    }))
   }
 }))

@@ -15,15 +15,21 @@ import { DUNE_CAMPAIGN_TITLE } from './store/duneShowcaseMap'
 import {
   CameraBookmark,
   CanvasTheme,
+  CustomEntityType,
+  DndEdge,
+  DndNode,
   DragSnapOption,
   FieldDiffEntry,
+  LoreSectionKey,
   MapStackFrame,
   PlayerWindowCommand
 } from './types'
 import EntityNode from './components/nodes/EntityNode'
 import GroupNode, { resolveGroupTint } from './components/nodes/GroupNode'
 import { EdgeLabelProxyNode } from './components/nodes/EdgeLabelProxyNode'
+import LoreCalloutNode from './components/nodes/LoreCalloutNode'
 import CustomEdge from './components/edges/CustomEdge'
+import LoreTetherEdge from './components/edges/LoreTetherEdge'
 import { SharedEdgeMarkers } from './components/edges/SharedEdgeMarkers'
 import { FastCanvasGrid } from './components/FastCanvasGrid'
 import Legend, { LegendExportStamp } from './components/Legend'
@@ -37,6 +43,7 @@ import TimelineBar, { SessionTimelineTray } from './components/TimelineBar'
 import BookmarksBar from './components/BookmarksBar'
 import CommandPaletteModal, { QuickCommandAction } from './components/CommandPaletteModal'
 import ShareExportModal, { ShareTabId } from './components/ShareExportModal'
+import ImportDataModal from './components/ImportDataModal'
 import FeatureTourCard from './components/FeatureTourCard'
 import { UpdateModal } from './components/UpdateModal'
 import { UpdateToast } from './components/UpdateToast'
@@ -60,9 +67,19 @@ import {
   findLinkedOccurrencesInOtherMaps,
   findSubMapImportMatches,
   formatCrossMapDeleteMessage,
+  getNodeSubMapIds,
+  getVisibleAttachedSubMaps,
   inspectGroupPackPreview,
   materializeCampaignGraphs
 } from './utils/subMapPipeline'
+import {
+  getEdgeIdFromProxyParentId,
+  isEdgeProxyParentId,
+  makeEdgeProxyParentId,
+  makeLoreNodeId,
+  parseLoreNodeId,
+  parseLoreTetherId
+} from './utils/loreCalloutUtils'
 import { sanitizeCampaignForPlayers } from './utils/playerSanitizer'
 import { normalizeHexColor } from './utils/colorUtils'
 import {
@@ -94,6 +111,12 @@ import {
   persistAutoCheckEnabled,
   persistSkippedVersion
 } from '../../shared/updaterUtils'
+import {
+  CAMPAIGN_MIME_TYPE,
+  buildCampaignFileName,
+  isSupportedCampaignFilePath,
+  looksLikeCampaignPayload
+} from '../../shared/campaignFileUtils'
 import { toPng } from 'html-to-image'
 import {
   Search,
@@ -123,7 +146,8 @@ import {
   Gauge,
   Download,
   RefreshCw,
-  RotateCcw
+  RotateCcw,
+  Upload
 } from 'lucide-react'
 
 const INITIAL_APP_VERSION =
@@ -139,11 +163,13 @@ function formatSavedClock(): string {
 const nodeTypes = {
   entity: EntityNode,
   groupRegion: GroupNode,
-  edgeProxy: EdgeLabelProxyNode
+  edgeProxy: EdgeLabelProxyNode,
+  loreCallout: LoreCalloutNode
 }
 
 const edgeTypes = {
-  dndEdge: CustomEdge
+  dndEdge: CustomEdge,
+  loreTether: LoreTetherEdge
 }
 
 const THEME_LABELS: Record<CanvasTheme, string> = {
@@ -169,6 +195,8 @@ function FlowCanvas() {
     subMaps,
     activeMapStack,
     enterSubMap,
+    switchSiblingSubMap,
+    createSiblingSubMap,
     navigateMapStackTo,
     navigateToMapPath,
     createGroupSubMapFromMembers,
@@ -214,7 +242,14 @@ function FlowCanvas() {
     future,
     copySelection,
     pasteClipboard,
-    duplicateSelection
+    duplicateSelection,
+    selectedLoreBoxId,
+    setSelectedLoreBoxId,
+    selectedLoreTetherId,
+    setSelectedLoreTetherId,
+    toggleLoreCallout,
+    updateLoreCalloutConfig,
+    resetLoreCalloutPlacement
   } = useStore()
 
   const isPlayerEdition = campaignEdition === 'player'
@@ -254,8 +289,9 @@ function FlowCanvas() {
     edgeId?: string
   } | null>(null)
 
-  // Unified Share & Export Modal + PNG state
+  // Unified Share & Export Modal + Import Data Studio + PNG state
   const [showShareModal, setShowShareModal] = useState(false)
+  const [showImportModal, setShowImportModal] = useState(false)
   const [shareModalTab, setShareModalTab] = useState<ShareTabId | undefined>(undefined)
   const [exportScale, setExportScale] = useState(2)
   const [exportArea, setExportArea] = useState<'full' | 'current'>('full')
@@ -312,6 +348,7 @@ function FlowCanvas() {
   const [pendingSubMapImport, setPendingSubMapImport] = useState<PendingSubMapImport | null>(null)
   const subMapFileInputRef = useRef<HTMLInputElement>(null)
   const pendingSubMapOwnerIdRef = useRef<string | null>(null)
+  const pendingSubMapTargetIdRef = useRef<string | undefined>(undefined)
   const skipNextMapSwitchFitRef = useRef(false)
   const prevActiveMapIdRef = useRef<string | null>(null)
 
@@ -566,6 +603,8 @@ function FlowCanvas() {
       const detail = (
         e as CustomEvent<{
           nodeId?: string
+          loreParentId?: string
+          loreSection?: LoreSectionKey
           portId?: string
           screenX?: number
           screenY?: number
@@ -581,15 +620,66 @@ function FlowCanvas() {
         return
       }
       const st = useStore.getState()
-      st.setNodes(st.nodes.map((n) => ({ ...n, selected: n.id === detail.nodeId })))
-      st.setEdges(st.edges.map((ed) => ({ ...ed, selected: false })))
+      if (detail.loreParentId && detail.loreSection) {
+        st.setNodes(st.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)))
+        st.setEdges(st.edges.map((ed) => (ed.selected ? { ...ed, selected: false } : ed)))
+        st.setSelectedLoreTetherId(null)
+        st.setSelectedLoreBoxId(makeLoreNodeId(detail.loreParentId, detail.loreSection))
+      } else {
+        st.setNodes(st.nodes.map((n) => ({ ...n, selected: n.id === detail.nodeId })))
+        st.setEdges(st.edges.map((ed) => ({ ...ed, selected: false })))
+      }
       setContextMenu({
         mode: 'custom-port',
         nodeId: detail.nodeId,
+        loreParentId: detail.loreParentId,
+        loreSection: detail.loreSection,
         portId: detail.portId,
         screenX: detail.screenX,
         screenY: detail.screenY,
         focusName: Boolean(detail.focusName)
+      })
+    }
+    const onLoreTetherEndpointContextMenu = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{
+          parentId: string
+          section: LoreSectionKey
+          which: 'parent' | 'box'
+          screenX: number
+          screenY: number
+        }>
+      ).detail
+      if (!detail) return
+      setContextMenu({
+        mode: 'lore-tether-endpoint',
+        parentId: detail.parentId,
+        section: detail.section,
+        which: detail.which,
+        screenX: detail.screenX,
+        screenY: detail.screenY
+      })
+    }
+    const onLoreTetherAnchorContextMenu = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{
+          parentId: string
+          section: LoreSectionKey
+          waypointId: string
+          waypointIndex: number
+          screenX: number
+          screenY: number
+        }>
+      ).detail
+      if (!detail) return
+      setContextMenu({
+        mode: 'lore-tether-anchor',
+        parentId: detail.parentId,
+        section: detail.section,
+        waypointId: detail.waypointId,
+        waypointIndex: detail.waypointIndex,
+        screenX: detail.screenX,
+        screenY: detail.screenY
       })
     }
     const onEdgeAnchorContextMenu = (e: Event) => {
@@ -693,12 +783,19 @@ function FlowCanvas() {
     window.addEventListener('dcc:edge-endpoint-context-menu', onEdgeEndpointContextMenu)
     window.addEventListener('dcc:edge-label-port-context-menu', onEdgeLabelPortContextMenu)
     window.addEventListener('dcc:edge-label-context-menu', onEdgeLabelContextMenu)
+    window.addEventListener('dcc:lore-tether-endpoint-context-menu', onLoreTetherEndpointContextMenu)
+    window.addEventListener('dcc:lore-tether-anchor-context-menu', onLoreTetherAnchorContextMenu)
     return () => {
       window.removeEventListener('dcc:port-context-menu', onPortContextMenu)
       window.removeEventListener('dcc:edge-anchor-context-menu', onEdgeAnchorContextMenu)
       window.removeEventListener('dcc:edge-endpoint-context-menu', onEdgeEndpointContextMenu)
       window.removeEventListener('dcc:edge-label-port-context-menu', onEdgeLabelPortContextMenu)
       window.removeEventListener('dcc:edge-label-context-menu', onEdgeLabelContextMenu)
+      window.removeEventListener(
+        'dcc:lore-tether-endpoint-context-menu',
+        onLoreTetherEndpointContextMenu
+      )
+      window.removeEventListener('dcc:lore-tether-anchor-context-menu', onLoreTetherAnchorContextMenu)
     }
   }, [isReadOnlyCanvas])
 
@@ -1097,6 +1194,25 @@ function FlowCanvas() {
     return false
   }, [activeMapStack, materializedCampaignGraphs])
 
+  const activeSiblingSubMaps = useMemo(() => {
+    if (activeMapStack.length === 0) return []
+    const topFrame = activeMapStack[activeMapStack.length - 1]
+    const parentList =
+      activeMapStack.length > 1
+        ? materializedCampaignGraphs.subMaps[activeMapStack[activeMapStack.length - 2].subMapId]
+            ?.nodes || []
+        : materializedCampaignGraphs.rootNodes
+    const owner = parentList.find((n) => n.id === topFrame.ownerNodeId)
+    return getVisibleAttachedSubMaps(owner?.data, materializedCampaignGraphs.subMaps, hideSecrets).map(
+      ({ subMap, visibleNodeCount }) => ({
+        id: subMap.id,
+        title: subMap.title?.trim() || `${topFrame.ownerLabel}'s Map`,
+        count: visibleNodeCount,
+        playerVisible: Boolean(subMap.playerVisible)
+      })
+    )
+  }, [activeMapStack, materializedCampaignGraphs, hideSecrets])
+
   const globalAccessibleNodes = useMemo(
     () =>
       Object.keys(materializedCampaignGraphs.subMaps).length > 0
@@ -1320,7 +1436,7 @@ function FlowCanvas() {
       setSaveStatus(demoId === 'dune' ? 'Dune showcase loaded' : 'Starter loaded')
       setPoliteSaveAnnouncement(
         demoId === 'dune'
-          ? 'Loaded Dune: Imperium of Arrakis showcase campaign'
+          ? "Loaded Dune: Chronicles of Muad'Dib (Dune & Messiah) showcase campaign"
           : 'Loaded The Hobbit starter campaign'
       )
       setShowLoadDemoConfirm(false)
@@ -1518,70 +1634,82 @@ function FlowCanvas() {
     return () => clearTimeout(timer)
   }, [activeMapId, fitView])
 
-  const openSubMapImportReview = useCallback((ownerNodeId: string, rawText: string, fileName?: string) => {
-    try {
-      const parsed = JSON.parse(rawText)
-      if (!parsed || !Array.isArray(parsed.nodes)) {
-        setSaveStatus('Invalid file format')
-        setPoliteSaveAnnouncement('Selected file is not a valid campaign map JSON')
-        return
-      }
-      const st = useStore.getState()
-      const graphs = materializeCampaignGraphs(st)
-      const activeFrame =
-        st.activeMapStack.length > 0 ? st.activeMapStack[st.activeMapStack.length - 1] : null
-      const isUpdatingActiveSubMap = Boolean(activeFrame && activeFrame.ownerNodeId === ownerNodeId)
-      let owner = st.nodes.find((n) => n.id === ownerNodeId)
-      if (!owner && isUpdatingActiveSubMap && activeFrame) {
-        const parentMapId =
-          st.activeMapStack.length > 1
-            ? st.activeMapStack[st.activeMapStack.length - 2].subMapId
-            : null
-        const parentNodes = parentMapId
-          ? graphs.subMaps[parentMapId]?.nodes || []
-          : graphs.rootNodes
-        owner = parentNodes.find((n) => n.id === ownerNodeId)
-      }
-      if (!owner) return
-      const migrated = migrateLoadedCampaign(parsed)
-      const ancestorStack = isUpdatingActiveSubMap
-        ? st.activeMapStack.slice(0, -1)
-        : st.activeMapStack
-      const matches = findSubMapImportMatches(migrated.nodes, graphs, ancestorStack)
-      const existingSubId = isUpdatingActiveSubMap ? activeFrame!.subMapId : owner.data.subMapId
-      const existingSub = existingSubId ? graphs.subMaps[existingSubId] : undefined
+  const openSubMapImportReview = useCallback(
+    (ownerNodeId: string, rawText: string, fileName?: string, targetSubMapId?: string) => {
+      try {
+        const parsed = JSON.parse(rawText)
+        if (!parsed || !Array.isArray(parsed.nodes)) {
+          setSaveStatus('Invalid file format')
+          setPoliteSaveAnnouncement('Selected file is not a valid campaign mind map')
+          return
+        }
+        const st = useStore.getState()
+        const graphs = materializeCampaignGraphs(st)
+        const activeFrame =
+          st.activeMapStack.length > 0 ? st.activeMapStack[st.activeMapStack.length - 1] : null
+        const isUpdatingActiveSubMap = Boolean(activeFrame && activeFrame.ownerNodeId === ownerNodeId)
+        let owner = st.nodes.find((n) => n.id === ownerNodeId)
+        if (!owner && isUpdatingActiveSubMap && activeFrame) {
+          const parentMapId =
+            st.activeMapStack.length > 1
+              ? st.activeMapStack[st.activeMapStack.length - 2].subMapId
+              : null
+          const parentNodes = parentMapId
+            ? graphs.subMaps[parentMapId]?.nodes || []
+            : graphs.rootNodes
+          owner = parentNodes.find((n) => n.id === ownerNodeId)
+        }
+        if (!owner) return
+        const migrated = migrateLoadedCampaign(parsed)
+        const ancestorStack = isUpdatingActiveSubMap
+          ? st.activeMapStack.slice(0, -1)
+          : st.activeMapStack
+        const matches = findSubMapImportMatches(migrated.nodes, graphs, ancestorStack)
+        const existingSubMaps = getVisibleAttachedSubMaps(owner.data, graphs.subMaps, false).map(
+          ({ subMap, visibleNodeCount }) => ({
+            id: subMap.id,
+            title: subMap.title?.trim() || `${owner!.data.label || 'Unnamed'}'s Map`,
+            nodeCount: visibleNodeCount,
+            playerVisible: Boolean(subMap.playerVisible)
+          })
+        )
+        const resolvedPreselect =
+          targetSubMapId || (isUpdatingActiveSubMap && activeFrame ? activeFrame.subMapId : undefined)
 
-      setPendingSubMapImport({
-        ownerNodeId,
-        ownerLabel: owner.data.label || 'Unnamed Entity',
-        hasExistingSubMap: Boolean(existingSub),
-        existingNodeCount: existingSub?.nodes.length || 0,
-        fileName,
-        rawCampaign: parsed,
-        importedTitle: migrated.campaignTitle,
-        importedNodeCount: migrated.nodes.length,
-        importedEdgeCount: migrated.edges.length,
-        importedNestedSubMapCount: Object.keys(migrated.subMaps || {}).length,
-        matches
-      })
-    } catch {
-      setSaveStatus('Invalid file format')
-      setPoliteSaveAnnouncement('Could not parse sub-map JSON file')
-    }
-  }, [])
+        setPendingSubMapImport({
+          ownerNodeId,
+          ownerLabel: owner.data.label || 'Unnamed Entity',
+          existingSubMaps,
+          ...(resolvedPreselect ? { preselectedTargetSubMapId: resolvedPreselect } : {}),
+          fileName,
+          rawCampaign: parsed,
+          importedTitle: migrated.campaignTitle,
+          importedNodeCount: migrated.nodes.length,
+          importedEdgeCount: migrated.edges.length,
+          importedNestedSubMapCount: Object.keys(migrated.subMaps || {}).length,
+          matches
+        })
+      } catch {
+        setSaveStatus('Invalid file format')
+        setPoliteSaveAnnouncement('Could not parse sub-map file')
+      }
+    },
+    []
+  )
 
   const handleRequestImportSubMap = useCallback(
-    async (ownerNodeId: string) => {
+    async (ownerNodeId: string, targetSubMapId?: string) => {
       if (window.api?.importSubMapFile) {
         const res = await window.api.importSubMapFile()
         if (res.success && res.data) {
           const shortName = res.filePath ? res.filePath.split(/[\\/]/).pop() : undefined
-          openSubMapImportReview(ownerNodeId, res.data, shortName)
+          openSubMapImportReview(ownerNodeId, res.data, shortName, targetSubMapId)
         }
         return
       }
       // Browser dev fallback via hidden <input type="file">
       pendingSubMapOwnerIdRef.current = ownerNodeId
+      pendingSubMapTargetIdRef.current = targetSubMapId
       if (subMapFileInputRef.current) {
         subMapFileInputRef.current.value = ''
         subMapFileInputRef.current.click()
@@ -1592,7 +1720,8 @@ function FlowCanvas() {
 
   const handleConfirmSubMapImport = useCallback(
     (options: {
-      mode: 'replace' | 'merge'
+      mode: 'attach-new' | 'replace' | 'merge'
+      targetSubMapId?: string
       playerVisible: boolean
       linkMap: Record<string, string>
       title: string
@@ -1613,24 +1742,28 @@ function FlowCanvas() {
     [pendingSubMapImport, importSubMapForOwner]
   )
 
-  const handleRequestExportSubMap = useCallback(async (ownerNodeIdOrActive: string, isCurrentActive = false) => {
-    const st = useStore.getState()
-    const graphs = materializeCampaignGraphs(st)
-    let targetSub = isCurrentActive && st.activeMapStack.length > 0
-      ? graphs.subMaps[st.activeMapStack[st.activeMapStack.length - 1].subMapId]
-      : undefined
-    let fallbackLabel = isCurrentActive && st.activeMapStack.length > 0
-      ? `${st.activeMapStack[st.activeMapStack.length - 1].ownerLabel} Map`
-      : 'Nested Map'
+  const handleRequestExportSubMap = useCallback(
+    async (ownerNodeIdOrActive: string, isCurrentActive = false, explicitSubMapId?: string) => {
+      const st = useStore.getState()
+      const graphs = materializeCampaignGraphs(st)
+      let targetSub =
+        isCurrentActive && st.activeMapStack.length > 0
+          ? graphs.subMaps[st.activeMapStack[st.activeMapStack.length - 1].subMapId]
+          : undefined
+      let fallbackLabel =
+        isCurrentActive && st.activeMapStack.length > 0
+          ? `${st.activeMapStack[st.activeMapStack.length - 1].ownerLabel} Map`
+          : 'Nested Map'
 
-    if (!isCurrentActive) {
-      const owner = st.nodes.find((n) => n.id === ownerNodeIdOrActive)
-      if (owner?.data?.subMapId) {
-        targetSub = graphs.subMaps[owner.data.subMapId]
-        fallbackLabel = `${owner.data.label || 'Entity'} Map`
+      if (!isCurrentActive) {
+        const owner = st.nodes.find((n) => n.id === ownerNodeIdOrActive)
+        const targetId = explicitSubMapId || getNodeSubMapIds(owner?.data)[0]
+        if (targetId && graphs.subMaps[targetId]) {
+          targetSub = graphs.subMaps[targetId]
+          fallbackLabel = `${owner?.data?.label || 'Entity'} Map`
+        }
       }
-    }
-    if (!targetSub) return
+      if (!targetSub) return
 
     const json = serializeSubMapAsStandaloneCampaign({
       subMap: targetSub,
@@ -1650,14 +1783,16 @@ function FlowCanvas() {
       return
     }
     // Browser fallback download
-    const blob = new Blob([json], { type: 'application/json' })
+    const blob = new Blob([json], { type: CAMPAIGN_MIME_TYPE })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `${suggestedName.replace(/[<>:"/\\|?*]+/g, '-')}.json`
+    a.download = buildCampaignFileName(suggestedName, 'sub-map')
     a.click()
     URL.revokeObjectURL(url)
-  }, [])
+    },
+    []
+  )
 
   const handleSyncSubMapToPlayerWindow = useCallback(() => {
     const st = useStore.getState()
@@ -1903,6 +2038,15 @@ function FlowCanvas() {
     [activeSnapshotId, snapshots, nodes, setCenter]
   )
 
+  useEffect(() => {
+    const onNavigateWikiNode = (e: Event) => {
+      const nodeId = (e as CustomEvent<{ nodeId?: string }>).detail?.nodeId
+      if (nodeId) navigateToNode(nodeId)
+    }
+    window.addEventListener('dcc:navigate-wiki-node', onNavigateWikiNode)
+    return () => window.removeEventListener('dcc:navigate-wiki-node', onNavigateWikiNode)
+  }, [navigateToNode])
+
   const navigateToEdge = useCallback(
     (edgeId: string) => {
       const sourceEdges =
@@ -1939,6 +2083,72 @@ function FlowCanvas() {
     },
     [activeSnapshotId, snapshots, edges, nodes, setCenter]
   )
+
+  const applyLoadedCampaignPayload = useCallback(
+    (rawText: string, filePath: string | null) => {
+      try {
+        const parsed = JSON.parse(rawText)
+        if (!looksLikeCampaignPayload(parsed)) {
+          setSaveStatus('Invalid file format')
+          setPoliteSaveAnnouncement('Selected file is not a valid campaign mind map')
+          return false
+        }
+        if (timeoutRef.current) {
+          clearTimeout(timeoutRef.current)
+          timeoutRef.current = null
+        }
+        useStore.getState().loadCampaignState(parsed)
+        lastSavedSliceRef.current = captureLiveSlice()
+        setActiveFilePath(filePath)
+        setIsDirty(false)
+        setLastSavedAt(formatSavedClock())
+        setSaveStatus('Loaded')
+        setPoliteSaveAnnouncement('Campaign loaded')
+        requestAnimationFrame(() => {
+          fitView({ padding: 0.16, maxZoom: 1.15, duration: 350 })
+        })
+        return true
+      } catch (e) {
+        console.error('Failed to parse campaign file', e)
+        setSaveStatus('Invalid file format')
+        setPoliteSaveAnnouncement('Invalid campaign file format')
+        return false
+      }
+    },
+    [captureLiveSlice, fitView]
+  )
+
+  // Consume any .dcmind file passed via OS double-click on startup
+  useEffect(() => {
+    if (!window.api?.consumePendingOpenFile) return
+    void window.api.consumePendingOpenFile().then((res) => {
+      if (res?.success && res.data) {
+        applyLoadedCampaignPayload(res.data, res.filePath || null)
+      } else if (res && !res.success && res.error) {
+        setSaveStatus('Invalid file format')
+        setPoliteSaveAnnouncement(res.error)
+      }
+    })
+  }, [applyLoadedCampaignPayload])
+
+  // Open .dcmind files double-clicked while the app is already running
+  useEffect(() => {
+    if (!window.api?.onExternalFileOpened) return
+    return window.api.onExternalFileOpened(({ data, filePath }) => {
+      applyLoadedCampaignPayload(data, filePath || null)
+    })
+  }, [applyLoadedCampaignPayload])
+
+  // Save current changes before opening an externally launched .dcmind file
+  useEffect(() => {
+    if (!window.api?.onSaveBeforeExternalOpen) return
+    return window.api.onSaveBeforeExternalOpen(async () => {
+      const saved = await handleSave()
+      if (saved) {
+        window.api?.confirmSaveBeforeExternalOpen?.()
+      }
+    })
+  }, [handleSave])
 
   // Save & Quit IPC hook
   useEffect(() => {
@@ -1980,29 +2190,117 @@ function FlowCanvas() {
   const handleLoad = async () => {
     const res = await window.api.loadCampaign()
     if (res?.success && res.data) {
-      try {
-        const parsed = JSON.parse(res.data)
-        if (timeoutRef.current) {
-          clearTimeout(timeoutRef.current)
-          timeoutRef.current = null
+      applyLoadedCampaignPayload(res.data, res.filePath || null)
+    }
+  }
+
+  const handleConfirmImport = useCallback(
+    async (payload: {
+      mode: 'merge' | 'replace'
+      nodes: DndNode[]
+      edges: DndEdge[]
+      customEntityTypes: CustomEntityType[]
+      campaignTitle?: string
+      stats: {
+        newEntities: number
+        matchedEntities: number
+        newGroups: number
+        newEdges: number
+        dmSecretCount: number
+      }
+    }) => {
+      if (payload.mode === 'replace') {
+        if (isDirty) {
+          if (window.api?.askSaveNewMap) {
+            const response = await window.api.askSaveNewMap()
+            if (response === 2) return false
+            if (response === 0) {
+              const saved = await handleSave()
+              if (!saved) return false
+            }
+          } else if (
+            !window.confirm(
+              'You have unsaved changes. Replace the open campaign with imported data?'
+            )
+          ) {
+            return false
+          }
         }
-        useStore.getState().loadCampaignState(parsed)
+        await window.api?.clearActiveCampaign?.(payload.campaignTitle || 'Imported Campaign')
+        setActiveFilePath(null)
+        setLastSavedAt(null)
+      }
+
+      useStore.getState().applyImportedGraph(
+        {
+          nodes: payload.nodes,
+          edges: payload.edges,
+          customEntityTypes: payload.customEntityTypes,
+          campaignTitle: payload.campaignTitle
+        },
+        payload.mode
+      )
+
+      if (payload.mode === 'replace') {
         lastSavedSliceRef.current = captureLiveSlice()
-        setActiveFilePath(res.filePath || null)
-        setIsDirty(false)
-        setLastSavedAt(formatSavedClock())
-        setSaveStatus('Loaded')
-        setPoliteSaveAnnouncement('Campaign loaded')
-        requestAnimationFrame(() => {
-          fitView({ padding: 0.16, maxZoom: 1.15, duration: 350 })
-        })
-      } catch (e) {
-        console.error('Failed to parse campaign file', e)
+        setIsDirty(true)
+        setSaveStatus('Unsaved')
+      }
+
+      const { stats } = payload
+      setPoliteSaveAnnouncement(
+        `Imported ${stats.newEntities} new entity(s), ${stats.matchedEntities} matched, ${stats.newGroups} group(s), ${stats.newEdges} connection(s)`
+      )
+      requestAnimationFrame(() => {
+        fitView({ padding: 0.16, maxZoom: 1.15, duration: 350 })
+      })
+      return true
+    },
+    [captureLiveSlice, fitView, handleSave, isDirty]
+  )
+
+  const handleWorkspaceDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+  }, [])
+
+  const handleWorkspaceDrop = useCallback(
+    async (e: React.DragEvent<HTMLDivElement>) => {
+      if (!e.dataTransfer?.files || e.dataTransfer.files.length === 0) return
+      const droppedFile = Array.from(e.dataTransfer.files).find((f) =>
+        isSupportedCampaignFilePath(f.name)
+      )
+      if (!droppedFile) return
+      e.preventDefault()
+      e.stopPropagation()
+
+      if (isDirty) {
+        if (window.api?.askSaveNewMap) {
+          const response = await window.api.askSaveNewMap()
+          if (response === 2) return
+          if (response === 0) {
+            const saved = await handleSave()
+            if (!saved) return
+          }
+        } else if (
+          !window.confirm('You have unsaved changes. Replace the open map with the dropped file?')
+        ) {
+          return
+        }
+      }
+
+      try {
+        const text = await droppedFile.text()
+        await window.api?.clearActiveCampaign?.(useStore.getState().campaignTitle)
+        applyLoadedCampaignPayload(text, null)
+      } catch {
         setSaveStatus('Invalid file format')
         setPoliteSaveAnnouncement('Invalid campaign file format')
       }
-    }
-  }
+    },
+    [applyLoadedCampaignPayload, handleSave, isDirty]
+  )
 
   // Full-Bounds or Viewport PNG Export with Optional Legend & Title Stamp
   const executeExport = async () => {
@@ -2173,6 +2471,7 @@ function FlowCanvas() {
 
   const {
     finalEdges,
+    renderedEdges,
     renderedNodes,
     selectedNode,
     selectedEdge,
@@ -2191,7 +2490,11 @@ function FlowCanvas() {
         degreeMode,
         searchQuery,
         lazyEdgeProxies: !isConnectingWire,
-        getLabelSize: getMeasuredEdgeLabelSize
+        getLabelSize: getMeasuredEdgeLabelSize,
+        selectedLoreBoxId,
+        selectedLoreTetherId,
+        isSubMap: activeMapStack.length > 0,
+        isPlayerEdition
       }),
     [
       baseNodes,
@@ -2204,7 +2507,11 @@ function FlowCanvas() {
       degreeMode,
       searchQuery,
       isConnectingWire,
-      labelSizeVersion
+      labelSizeVersion,
+      selectedLoreBoxId,
+      selectedLoreTetherId,
+      activeMapStack.length,
+      isPlayerEdition
     ]
   )
 
@@ -2436,11 +2743,19 @@ function FlowCanvas() {
       },
       {
         id: 'save-campaign-as',
-        label: 'Save Campaign As New .json File…',
+        label: 'Save Campaign As New .dcmind File…',
         shortcut: 'Ctrl+Shift+S',
         category: 'File',
         onRun: () => {
           void handleSaveAs()
+        }
+      },
+      {
+        id: 'import-data-studio',
+        label: 'Import Data (Obsidian / .canvas / CSV / Outline)…',
+        category: 'File',
+        onRun: () => {
+          setShowImportModal(true)
         }
       },
       {
@@ -2454,7 +2769,7 @@ function FlowCanvas() {
     )
     actions.push({
       id: 'share-export',
-      label: 'Open Share, Sync & Export Dossiers (.json / .md / Obsidian / .pdf)',
+      label: 'Open Share, Sync & Export Dossiers (.dcmind / .md / Obsidian / .pdf)',
       category: 'Export',
       onRun: () => {
         setShareModalTab(undefined)
@@ -2479,7 +2794,7 @@ function FlowCanvas() {
     })
     actions.push({
       id: 'load-showcase-dune',
-      label: 'Load Showcase Map: Dune — Imperium of Arrakis (7 Sub-Maps)',
+      label: "Load Showcase Map: Dune — Chronicles of Muad'Dib (17 Sub-Maps)",
       category: 'File',
       onRun: () => setShowLoadDemoConfirm(true)
     })
@@ -2567,7 +2882,7 @@ function FlowCanvas() {
 
   const miniMapNodeColor = useCallback(
     (n: any) => {
-      if (n.type === 'edgeProxy') return 'transparent'
+      if (n.type === 'edgeProxy' || n.type === 'loreCallout') return 'transparent'
       if (n.type === 'groupRegion' || n.data?.isGroup) {
         if (!n.data?.hasBackground) return 'transparent'
         const tint = resolveGroupTint(
@@ -2591,6 +2906,26 @@ function FlowCanvas() {
     [customEntityTypes]
   )
 
+  const activeLoreTarget =
+    selectedNodes.length === 0 && !selectedEdge
+      ? selectedLoreBoxId
+        ? parseLoreNodeId(selectedLoreBoxId)
+        : selectedLoreTetherId
+          ? parseLoreTetherId(selectedLoreTetherId)
+          : null
+      : null
+  const isLoreEdgeParent = Boolean(
+    activeLoreTarget && isEdgeProxyParentId(activeLoreTarget.parentId)
+  )
+  const activeLoreParentNode =
+    activeLoreTarget && !isLoreEdgeParent
+      ? baseNodes.find((n) => n.id === activeLoreTarget.parentId)
+      : undefined
+  const activeLoreParentEdge =
+    activeLoreTarget && isLoreEdgeParent
+      ? baseEdges.find((e) => e.id === getEdgeIdFromProxyParentId(activeLoreTarget.parentId))
+      : undefined
+
   const showSidebarInspector =
     !isSnapshotPreview &&
     (!isPlayerEdition
@@ -2598,6 +2933,10 @@ function FlowCanvas() {
       : Boolean(
           (selectedNodes.length >= 2 && selectedNodes.every((n) => n.data?.isPlayerCreated)) ||
             (selectedNodes.length === 1 && selectedNode?.data.isPlayerCreated) ||
+            (selectedNodes.length === 0 &&
+              !selectedEdge &&
+              (activeLoreParentNode?.data?.isPlayerCreated ||
+                activeLoreParentEdge?.data?.isPlayerCreated)) ||
             (selectedNodes.length === 0 && selectedEdge && selectedEdge.data?.isPlayerCreated)
         ))
 
@@ -2612,15 +2951,24 @@ function FlowCanvas() {
     snapshots.some((s) => s.playerVisible !== false)
   const showBottomStudioBar = hasVisibleBookmarks || hasVisibleTimeline
   const hasInspectorOpen = showSidebarInspector
-    ? selectedNodes.length > 0 || Boolean(selectedEdge)
+    ? selectedNodes.length > 0 ||
+      Boolean(selectedEdge) ||
+      Boolean(activeLoreParentNode) ||
+      Boolean(activeLoreParentEdge)
     : (selectedNodes.length === 1 && Boolean(selectedNode)) ||
+      Boolean(activeLoreParentNode) ||
+      Boolean(activeLoreParentEdge) ||
       (selectedNodes.length === 0 && Boolean(selectedEdge))
 
   const fileMenuItemClass =
     'w-full px-3 py-1.5 text-left text-xs font-medium flex items-center justify-between gap-4 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1f2e54] focus-visible:bg-slate-100 dark:focus-visible:bg-[#1f2e54] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed'
 
   return (
-    <div className="w-full h-screen flex flex-col overflow-hidden bg-[var(--dcc-void)]">
+    <div
+      onDragOver={handleWorkspaceDragOver}
+      onDrop={(e) => void handleWorkspaceDrop(e)}
+      className="w-full h-screen flex flex-col overflow-hidden bg-[var(--dcc-void)]"
+    >
       {/* Row 1: Docked Full-Width Single-Row 44px Studio Toolbar */}
       <header
         ref={topToolbarRef}
@@ -2747,6 +3095,22 @@ function FlowCanvas() {
                   Open / Load Campaign…
                 </span>
               </button>
+              {!isPlayerEdition && !isReadOnlyCanvas && (
+                <button
+                  type="button"
+                  data-testid="dcc-file-import-data"
+                  onClick={() => {
+                    closeFileMenu()
+                    setShowImportModal(true)
+                  }}
+                  className={fileMenuItemClass}
+                >
+                  <span className="flex items-center gap-2">
+                    <Upload size={13} className="text-sky-500" aria-hidden="true" />
+                    Import Data (Obsidian / .canvas / CSV)…
+                  </span>
+                </button>
+              )}
               <hr className="my-1 border-slate-200/80 dark:border-slate-700/70" />
               <button
                 type="button"
@@ -2899,8 +3263,8 @@ function FlowCanvas() {
               activeFileName
                 ? `Save to ${activeFileName} (Ctrl+S)${lastSavedAt ? ` · Last saved ${lastSavedAt}` : ''}`
                 : isDirty
-                  ? 'Unsaved changes · Click or press Ctrl+S to pick a .json file'
-                  : 'Save Campaign to .json File (Ctrl+S)'
+                  ? 'Unsaved changes · Click or press Ctrl+S to pick a .dcmind file'
+                  : 'Save Campaign to .dcmind File (Ctrl+S)'
             }
             className={`shrink-0 px-2 py-1 min-h-7 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
               isDirty && (!autoSaveEnabled || !activeFilePath) && !isSaving
@@ -2928,7 +3292,7 @@ function FlowCanvas() {
               autoSaveEnabled
                 ? activeFileName
                   ? `Auto-Save ON · ${activeFileName}${lastSavedAt ? ` (saved ${lastSavedAt})` : ''} · Click to disable`
-                  : 'Auto-Save ON · Save once (Ctrl+S) to link a .json file · Local crash backup active'
+                  : 'Auto-Save ON · Save once (Ctrl+S) to link a .dcmind file · Local crash backup active'
                 : 'Auto-Save OFF · Click to enable automatic saving'
             }
             className="dcc-autosave-toggle shrink-0 px-2 py-0.5 min-h-7 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
@@ -3258,7 +3622,7 @@ function FlowCanvas() {
               setShareModalTab(undefined)
               setShowShareModal(true)
             }}
-            title="Export Player .json, Merge Party Notes, Export Dossiers (.md / Obsidian / .pdf) or Map PNG"
+            title="Export Player .dcmind, Merge Party Notes, Export Dossiers (.md / Obsidian / .pdf) or Map PNG"
             className="px-2.5 py-1 min-h-7 bg-sky-600 hover:bg-sky-700 rounded-md text-xs font-semibold transition-colors text-white flex items-center gap-1 cursor-pointer whitespace-nowrap"
           >
             <Share2 size={13} aria-hidden="true" />
@@ -3338,7 +3702,12 @@ function FlowCanvas() {
         canEdit={!isReadOnlyCanvas && !isPlayerEdition}
         isPlayerScreenOpen={isPlayerScreenOpen}
         isMaskedByHiddenOwner={isActiveSubMapMaskedByHiddenOwner}
+        siblingSubMaps={activeSiblingSubMaps}
         onNavigateDepth={navigateMapStackTo}
+        onSwitchSiblingSubMap={(smId) => switchSiblingSubMap(smId)}
+        onCreateSiblingSubMap={() => {
+          createSiblingSubMap({ playerVisible: false })
+        }}
         onToggleVisibility={() => {
           if (!activeSubMap) return
           updateSubMapMeta(activeSubMap.id, { playerVisible: !activeSubMap.playerVisible })
@@ -3346,7 +3715,7 @@ function FlowCanvas() {
         onImportUpdate={() => {
           const curFrame = activeMapStack[activeMapStack.length - 1]
           if (!curFrame) return
-          void handleRequestImportSubMap(curFrame.ownerNodeId)
+          void handleRequestImportSubMap(curFrame.ownerNodeId, curFrame.subMapId)
         }}
         onExportSubMap={() => void handleRequestExportSubMap('', true)}
         onSyncMapToPlayerScreen={handleSyncSubMapToPlayerWindow}
@@ -3362,7 +3731,7 @@ function FlowCanvas() {
           >
         <ReactFlow
           nodes={renderedNodes}
-          edges={finalEdges}
+          edges={renderedEdges}
           onMoveStart={handleViewportMoveStart}
           onMoveEnd={handleViewportMoveEnd}
           onlyRenderVisibleElements={shouldVirtualizeViewport(
@@ -3373,7 +3742,10 @@ function FlowCanvas() {
           onNodesChange={(changes) => {
             if (isSnapshotPreview) {
               const sel = changes.find((c) => c.type === 'select' && c.selected)
-              if (sel && 'id' in sel) setPreviewSelection({ nodeId: sel.id })
+              if (sel && 'id' in sel) {
+                const resolvedId = parseLoreNodeId(sel.id)?.parentId || sel.id
+                setPreviewSelection({ nodeId: resolvedId })
+              }
               return
             }
             onNodesChange(changes)
@@ -3384,7 +3756,7 @@ function FlowCanvas() {
               if (sel && 'id' in sel) setPreviewSelection({ edgeId: sel.id })
               return
             }
-            onEdgesChange(changes)
+            onEdgesChange(changes as Parameters<typeof onEdgesChange>[0])
           }}
           onNodeDragStart={() => {
             if (!isReadOnlyCanvas) useStore.getState().pushHistory(true)
@@ -3398,6 +3770,8 @@ function FlowCanvas() {
           onConnectEnd={handleConnectEnd}
           onPaneClick={(e) => {
             setContextMenu(null)
+            setSelectedLoreBoxId(null)
+            setSelectedLoreTetherId(null)
             if (isSnapshotPreview) setPreviewSelection(null)
             // Double-click empty canvas in DM View / Player Edition spawns a new node right at cursor
             if (!isReadOnlyCanvas && e.detail === 2) {
@@ -3409,7 +3783,7 @@ function FlowCanvas() {
             if (isReadOnlyCanvas) return
             e.preventDefault()
             const ids = selectionNodes
-              .filter((n) => n.type !== 'edgeProxy')
+              .filter((n) => n.type !== 'edgeProxy' && n.type !== 'loreCallout')
               .map((n) => n.id)
             if (ids.length === 0) return
             if (ids.length === 1) {
@@ -3436,6 +3810,27 @@ function FlowCanvas() {
           }}
           onNodeContextMenu={(e, node) => {
             if (isReadOnlyCanvas || node.type === 'edgeProxy') return
+            const parsedLore = parseLoreNodeId(node.id)
+            if (parsedLore) {
+              e.preventDefault()
+              const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY })
+              const st = useStore.getState()
+              st.setNodes(st.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)))
+              st.setEdges(st.edges.map((ed) => (ed.selected ? { ...ed, selected: false } : ed)))
+              setSelectedLoreTetherId(null)
+              setSelectedLoreBoxId(node.id)
+              setContextMenu({
+                mode: 'lore-callout',
+                screenX: e.clientX,
+                screenY: e.clientY,
+                flowX: flowPos.x,
+                flowY: flowPos.y,
+                loreId: node.id,
+                parentId: parsedLore.parentId,
+                section: parsedLore.section
+              })
+              return
+            }
             e.preventDefault()
             const st = useStore.getState()
             const currentlySelected = st.nodes.filter((n) => n.selected)
@@ -3484,6 +3879,25 @@ function FlowCanvas() {
             if (isReadOnlyCanvas) return
             e.preventDefault()
             const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY })
+            if (edge.type === 'loreTether') {
+              const parsed = parseLoreTetherId(edge.id)
+              if (!parsed) return
+              const st = useStore.getState()
+              st.setNodes(st.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)))
+              st.setEdges(st.edges.map((ed) => (ed.selected ? { ...ed, selected: false } : ed)))
+              st.setSelectedLoreBoxId(null)
+              st.setSelectedLoreTetherId(edge.id)
+              setContextMenu({
+                mode: 'lore-tether',
+                screenX: e.clientX,
+                screenY: e.clientY,
+                flowX: flowPos.x,
+                flowY: flowPos.y,
+                parentId: parsed.parentId,
+                section: parsed.section
+              })
+              return
+            }
             setContextMenu({
               mode: 'edge',
               screenX: e.clientX,
@@ -3497,6 +3911,35 @@ function FlowCanvas() {
             if (isReadOnlyCanvas) return
             const state = useStore.getState()
             if (state.activeSnapshotId !== null) return
+            if (edge.type === 'loreTether') {
+              const parsed = parseLoreTetherId(edge.id)
+              if (!parsed) return
+              const isEdgeParent = isEdgeProxyParentId(parsed.parentId)
+              const parentEdge = isEdgeParent
+                ? state.edges.find((ed) => ed.id === getEdgeIdFromProxyParentId(parsed.parentId))
+                : undefined
+              const parentNode = !isEdgeParent
+                ? state.nodes.find((n) => n.id === parsed.parentId)
+                : undefined
+              if (!parentEdge && !parentNode) return
+              if (
+                state.campaignEdition === 'player' &&
+                parsed.section !== 'party' &&
+                !(parentEdge?.data?.isPlayerCreated || parentNode?.data?.isPlayerCreated)
+              ) {
+                return
+              }
+              e.preventDefault()
+              e.stopPropagation()
+              const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY })
+              const effectiveSnap = e.altKey ? !state.dragSnapEnabled : state.dragSnapEnabled
+              const x = snapCoordinateToStep(flowPos.x, effectiveSnap, state.dragSnapSize)
+              const y = snapCoordinateToStep(flowPos.y, effectiveSnap, state.dragSnapSize)
+              state.addLoreTetherWaypoint(parsed.parentId, parsed.section, x, y)
+              state.setSelectedLoreBoxId(null)
+              state.setSelectedLoreTetherId(edge.id)
+              return
+            }
             if (state.campaignEdition === 'player' && !edge.data?.isPlayerCreated) return
             e.preventDefault()
             e.stopPropagation()
@@ -3521,13 +3964,118 @@ function FlowCanvas() {
               flowY: flowPos.y
             })
           }}
-          onBeforeDelete={async ({ nodes: deletingNodes }) => {
+          onBeforeDelete={async ({ nodes: deletingNodes, edges: deletingEdges }) => {
             if (isReadOnlyCanvas) return false
-            if (deletingNodes.length === 0) return true
             const st = useStore.getState()
-            if (Object.keys(st.subMaps).length === 0) return true
+            const loreTetherDeleting = deletingEdges.filter((de) => de.type === 'loreTether')
+            if (loreTetherDeleting.length > 0) {
+              for (const te of loreTetherDeleting) {
+                const parsed = parseLoreTetherId(te.id)
+                if (!parsed) continue
+                const isEdgeParent = isEdgeProxyParentId(parsed.parentId)
+                const parentEdge = isEdgeParent
+                  ? st.edges.find((ed) => ed.id === getEdgeIdFromProxyParentId(parsed.parentId))
+                  : undefined
+                const parentNode = !isEdgeParent
+                  ? st.nodes.find((n) => n.id === parsed.parentId)
+                  : undefined
+                if (
+                  isPlayerEdition &&
+                  parsed.section !== 'party' &&
+                  !(parentEdge?.data?.isPlayerCreated || parentNode?.data?.isPlayerCreated)
+                ) {
+                  continue
+                }
+                st.updateLoreCalloutConfig(
+                  parsed.parentId,
+                  parsed.section,
+                  { showTether: false },
+                  true
+                )
+              }
+              st.setSelectedLoreTetherId(null)
+              if (
+                deletingNodes.length === 0 &&
+                deletingEdges.every((de) => de.type === 'loreTether')
+              ) {
+                return false
+              }
+            }
+            if (deletingNodes.length === 0) return true
+            const loreDeletingNodes = deletingNodes.filter((dn) => dn.type === 'loreCallout')
+            const realDeletingNodes = deletingNodes.filter(
+              (dn) => dn.type !== 'loreCallout' && dn.type !== 'edgeProxy'
+            )
             const nodeById = new Map(st.nodes.map((n) => [n.id, n]))
-            const deletableIds = deletingNodes
+
+            if (loreDeletingNodes.length > 0) {
+              const realDeletingIds = new Set(realDeletingNodes.map((dn) => dn.id))
+              let pushedHistory = false
+              for (const ln of loreDeletingNodes) {
+                const parsed = parseLoreNodeId(ln.id)
+                if (!parsed || realDeletingIds.has(parsed.parentId)) continue
+                if (isEdgeProxyParentId(parsed.parentId)) {
+                  const parentEdge = st.edges.find(
+                    (ed) => ed.id === getEdgeIdFromProxyParentId(parsed.parentId)
+                  )
+                  if (!parentEdge) continue
+                  if (
+                    isPlayerEdition &&
+                    parsed.section !== 'party' &&
+                    !parentEdge.data?.isPlayerCreated
+                  ) {
+                    continue
+                  }
+                  if (!pushedHistory) {
+                    st.pushHistory(true)
+                    pushedHistory = true
+                  }
+                  st.toggleLoreCallout(parsed.parentId, parsed.section, false)
+                  continue
+                }
+                const parent = nodeById.get(parsed.parentId)
+                if (!parent) continue
+                if (parent.data?.isLocked) continue
+                if (parent.data?.groupId && nodeById.get(parent.data.groupId)?.data?.isLocked) {
+                  continue
+                }
+                if (
+                  isPlayerEdition &&
+                  parsed.section !== 'party' &&
+                  !parent.data?.isPlayerCreated
+                ) {
+                  continue
+                }
+                if (!pushedHistory) {
+                  st.pushHistory(true)
+                  pushedHistory = true
+                }
+                st.toggleLoreCallout(parsed.parentId, parsed.section, false)
+              }
+              if (realDeletingNodes.length === 0) return false
+            }
+
+            if (Object.keys(st.subMaps).length === 0) {
+              if (loreDeletingNodes.length > 0) {
+                const deletableRealIds = realDeletingNodes
+                  .filter((dn) => {
+                    const full = nodeById.get(dn.id)
+                    if (!full) return false
+                    if (full.data?.isLocked) return false
+                    if (full.data?.groupId && nodeById.get(full.data.groupId)?.data?.isLocked) {
+                      return false
+                    }
+                    if (isPlayerEdition && !full.data?.isPlayerCreated) return false
+                    return true
+                  })
+                  .map((dn) => dn.id)
+                if (deletableRealIds.length > 0) st.batchDeleteNodes(deletableRealIds)
+                return false
+              }
+              return true
+            }
+
+            const deletableIds = realDeletingNodes
               .filter((dn) => {
                 const full = nodeById.get(dn.id)
                 if (!full) return false
@@ -3539,7 +4087,7 @@ function FlowCanvas() {
                 return true
               })
               .map((dn) => dn.id)
-            if (deletableIds.length === 0) return true
+            if (deletableIds.length === 0) return loreDeletingNodes.length === 0
             const curMapId =
               st.activeMapStack.length > 0
                 ? st.activeMapStack[st.activeMapStack.length - 1].subMapId
@@ -3556,6 +4104,10 @@ function FlowCanvas() {
               } else {
                 setPendingDeleteSelectionIds(deletableIds)
               }
+              return false
+            }
+            if (loreDeletingNodes.length > 0) {
+              st.batchDeleteNodes(deletableIds)
               return false
             }
             return true
@@ -3849,6 +4401,7 @@ function FlowCanvas() {
           onRequestPackGroupToSubMap={(gId) => setPendingPackGroupId(gId)}
           onRequestBatchDeleteNodes={(ids) => setPendingDeleteSelectionIds(ids)}
           onSelectNode={navigateToNode}
+          onSelectEdge={navigateToEdge}
           onSpotlightNode={!isPlayerEdition ? handleSpotlightNode : undefined}
           onMysterySpotlightNode={!isPlayerEdition ? handleMysterySpotlightNode : undefined}
           onSpotlightEdge={!isPlayerEdition ? handleSpotlightEdge : undefined}
@@ -3863,8 +4416,12 @@ function FlowCanvas() {
           }}
           activeFocusDegrees={degrees}
           onFitView={() => fitView({ padding: 0.14, maxZoom: 1.15, duration: 350 })}
-          onRequestImportSubMap={(ownerId) => void handleRequestImportSubMap(ownerId)}
-          onRequestExportSubMap={(ownerId) => void handleRequestExportSubMap(ownerId, false)}
+          onRequestImportSubMap={(ownerId, targetSmId) =>
+            void handleRequestImportSubMap(ownerId, targetSmId)
+          }
+          onRequestExportSubMap={(ownerId, smId) =>
+            void handleRequestExportSubMap(ownerId, false, smId)
+          }
           onJumpCanonicalNode={handleJumpCanonicalNode}
         />
         </div>
@@ -3890,14 +4447,18 @@ function FlowCanvas() {
             onRequestDeleteGroupWithContents={(gId) => setPendingDeleteGroupId(gId)}
             onRequestUngroup={handleRequestUngroup}
             onRequestPackGroupToSubMap={(gId) => setPendingPackGroupId(gId)}
-            onRequestImportSubMap={(ownerId) => void handleRequestImportSubMap(ownerId)}
-            onRequestExportSubMap={(ownerId) => void handleRequestExportSubMap(ownerId, false)}
+            onRequestImportSubMap={(ownerId, targetSmId) =>
+              void handleRequestImportSubMap(ownerId, targetSmId)
+            }
+            onRequestExportSubMap={(ownerId, smId) =>
+              void handleRequestExportSubMap(ownerId, false, smId)
+            }
             onJumpCanonicalNode={handleJumpCanonicalNode}
           />
         ) : (
           <PlayerInspector
-            selectedNode={selectedNodes.length === 1 ? selectedNode : undefined}
-            selectedEdge={selectedNodes.length === 0 ? selectedEdge : undefined}
+            selectedNode={selectedNodes.length === 1 ? selectedNode : activeLoreParentNode}
+            selectedEdge={selectedNodes.length === 0 ? selectedEdge || activeLoreParentEdge : undefined}
             allNodes={baseNodes}
             allEdges={baseEdges}
             isPlayerView={hideSecrets}
@@ -3909,18 +4470,32 @@ function FlowCanvas() {
             activeMapId={activeMapId}
             campaignGraphs={materializedCampaignGraphs}
             subMaps={subMaps}
-            onOpenSubMap={(ownerId) => {
-              enterSubMap(ownerId)
+            onOpenSubMap={(ownerId, subMapId) => {
+              enterSubMap(ownerId, subMapId)
             }}
             onNavigateGlobal={handleNavigateGlobal}
             onJumpCanonicalNode={handleJumpCanonicalNode}
             onCommitPartyNotesStart={() => useStore.getState().pushHistory(false)}
             onUpdateNodePartyNotes={(id, partyNotes) => updateNodeData(id, { partyNotes })}
             onUpdateEdgePartyNotes={(id, partyNotes) => updateEdgeData(id, { partyNotes })}
+            onTogglePartyLoreBox={(id) => toggleLoreCallout(id, 'party')}
+            onTogglePartyLoreTether={(id, showTether) =>
+              updateLoreCalloutConfig(id, 'party', { showTether }, true)
+            }
+            onResetPartyLoreBox={(id) => resetLoreCalloutPlacement(id, 'party')}
+            onToggleEdgePartyLoreBox={(id) => toggleLoreCallout(makeEdgeProxyParentId(id), 'party')}
+            onToggleEdgePartyLoreTether={(id, showTether) =>
+              updateLoreCalloutConfig(makeEdgeProxyParentId(id), 'party', { showTether }, true)
+            }
+            onResetEdgePartyLoreBox={(id) =>
+              resetLoreCalloutPlacement(makeEdgeProxyParentId(id), 'party')
+            }
             onFilterByTag={(tag) => applyPinnedFilter(`#${tag}`)}
             onSelectEdge={navigateToEdge}
             onNavigateToNode={navigateToNode}
             onClose={() => {
+              setSelectedLoreBoxId(null)
+              setSelectedLoreTetherId(null)
               if (isSnapshotPreview) {
                 setPreviewSelection(null)
               } else {
@@ -3986,7 +4561,7 @@ function FlowCanvas() {
       <input
         ref={subMapFileInputRef}
         type="file"
-        accept=".json,application/json"
+        accept=".dcmind,.json,application/json"
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0]
@@ -3995,7 +4570,12 @@ function FlowCanvas() {
           const reader = new FileReader()
           reader.onload = () => {
             if (typeof reader.result === 'string') {
-              openSubMapImportReview(ownerId, reader.result, file.name)
+              openSubMapImportReview(
+                ownerId,
+                reader.result,
+                file.name,
+                pendingSubMapTargetIdRef.current
+              )
             }
           }
           reader.readAsText(file)
@@ -4024,6 +4604,14 @@ function FlowCanvas() {
         setExportIncludeTitle={setExportIncludeTitle}
         isExportingPng={isExportingRender}
         onTriggerExportPng={executeExport}
+      />
+
+      {/* Unified Import Data Studio Modal */}
+      <ImportDataModal
+        open={showImportModal}
+        onClose={() => setShowImportModal(false)}
+        hasUnsavedChanges={isDirty}
+        onConfirmImport={handleConfirmImport}
       />
 
       {/* Shortcuts & Quick-Tips Modal */}
@@ -4589,15 +5177,20 @@ function FlowCanvas() {
             )
           : { subMapCount: 0, totalEntityCount: 0, titles: [] }
         const groupLabel = targetGroup?.data?.label || 'Group'
-        const mapTitle = ownedSummary.titles[0] || `${groupLabel}'s Map`
+        const mapDesc =
+          ownedSummary.subMapCount > 1
+            ? `its ${ownedSummary.subMapCount} attached nested maps (${ownedSummary.totalEntityCount} nested ${
+                ownedSummary.totalEntityCount === 1 ? 'item' : 'items'
+              })`
+            : `its attached nested map "${ownedSummary.titles[0] || `${groupLabel}'s Map`}" (${
+                ownedSummary.totalEntityCount
+              } nested ${ownedSummary.totalEntityCount === 1 ? 'item' : 'items'})`
         return (
           <ConfirmModal
             open={pendingUngroupId !== null}
-            title="Ungroup & Remove Nested Map?"
-            message={`Ungrouping "${groupLabel}" will keep its member entities on this map, but will remove its attached nested map "${mapTitle}" (${ownedSummary.totalEntityCount} nested ${
-              ownedSummary.totalEntityCount === 1 ? 'item' : 'items'
-            }). (You can press Ctrl+Z to undo.)`}
-            confirmLabel="Ungroup & Remove Map"
+            title={ownedSummary.subMapCount > 1 ? 'Ungroup & Remove Nested Maps?' : 'Ungroup & Remove Nested Map?'}
+            message={`Ungrouping "${groupLabel}" will keep its member entities on this map, but will remove ${mapDesc}. (You can press Ctrl+Z to undo.)`}
+            confirmLabel={ownedSummary.subMapCount > 1 ? 'Ungroup & Remove Maps' : 'Ungroup & Remove Map'}
             onConfirm={() => {
               if (pendingUngroupId) {
                 ungroupNodes(pendingUngroupId)
@@ -4685,20 +5278,20 @@ function FlowCanvas() {
             <div className="flex items-center justify-between gap-2">
               <span className="font-bold text-[13px] text-slate-900 dark:text-amber-100 flex items-center gap-1.5">
                 <Sparkles size={14} className="text-amber-500" aria-hidden="true" />
-                Dune: Imperium of Arrakis (Book 1)
+                Dune: Chronicles of Muad&apos;Dib (Dune &amp; Messiah)
               </span>
               <span className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-900 dark:text-amber-200 text-[10px] font-bold uppercase tracking-wider">
                 Full Showcase
               </span>
             </div>
             <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-              5-territory constellation around Arrakeen featuring connectable Group Regions, labeled custom perimeter ports, edge-to-edge conspiracy links, all 4 themes across 6 character sub-maps + 1 Level-2 inception sub-map, bespoke SVG heraldry, and 4 Book I–III Timeline snapshots.
+              Princess Irulan&apos;s archival chronicle spanning Dune through the Stone Burner and Blind Walk: 7 polygon territorial frames, 8 pinned Entity &amp; Connection Lore Boxes, 17 nested maps up to 3 levels deep across all 4 themes, 22 bespoke SVGs, and 7 chronological chapters.
             </p>
             <div className="flex flex-wrap gap-1.5 pt-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
-              <span className="px-1.5 py-0.5 rounded bg-amber-500/15">5 Territories</span>
-              <span className="px-1.5 py-0.5 rounded bg-amber-500/15">7 Nested Sub-Maps</span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15">7 Territories</span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15">17 Nested Maps (3 Levels)</span>
               <span className="px-1.5 py-0.5 rounded bg-amber-500/15">4 Themes</span>
-              <span className="px-1.5 py-0.5 rounded bg-amber-500/15">4 Book Snapshots</span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15">7 Book Chapters</span>
             </div>
           </button>
 

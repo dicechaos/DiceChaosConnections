@@ -5,11 +5,13 @@ import {
   MiniMap,
   ConnectionMode,
   ReactFlowProvider,
-  useReactFlow
+  useReactFlow,
+  EdgeProps
 } from '@xyflow/react'
 import { useStore } from '../store/useStore'
 import {
   CanvasTheme,
+  DndEdge,
   FieldDiffEntry,
   MapStackFrame,
   PlayerWindowCommand,
@@ -18,7 +20,9 @@ import {
 import EntityNode from './nodes/EntityNode'
 import GroupNode, { resolveGroupTint } from './nodes/GroupNode'
 import { EdgeLabelProxyNode } from './nodes/EdgeLabelProxyNode'
+import LoreCalloutNode from './nodes/LoreCalloutNode'
 import CustomEdge from './edges/CustomEdge'
+import LoreTetherEdge from './edges/LoreTetherEdge'
 import { SharedEdgeMarkers } from './edges/SharedEdgeMarkers'
 import { FastCanvasGrid } from './FastCanvasGrid'
 import Legend from './Legend'
@@ -37,6 +41,7 @@ import {
 import {
   collectAllMapNodes,
   findGlobalNodeById,
+  getVisibleAttachedSubMaps,
   hydrateMapNodesWithCanonical,
   buildCanonicalEntityIndex,
   materializeCampaignGraphs
@@ -44,6 +49,7 @@ import {
 import { OTHER_EDGE_FILTER_KEY } from '../utils/edgeFilters'
 import { normalizeHexColor } from '../utils/colorUtils'
 import { computeVisibleGraph, resolveNodeSize } from '../utils/graphPipeline'
+import { parseLoreNodeId } from '../utils/loreCalloutUtils'
 import {
   getEdgeLabelSizeVersion,
   getMeasuredEdgeLabelSize,
@@ -77,14 +83,24 @@ const ReadOnlyEdgeProxyNode = memo(function ReadOnlyEdgeProxyNode(props: any) {
   return <EdgeLabelProxyNode {...props} isReadOnlyOverride />
 })
 
+const ReadOnlyLoreCalloutNode = memo(function ReadOnlyLoreCalloutNode(props: any) {
+  return <LoreCalloutNode {...props} isReadOnlyOverride />
+})
+
+const ReadOnlyLoreTetherEdge = memo(function ReadOnlyLoreTetherEdge(props: EdgeProps<DndEdge>) {
+  return <LoreTetherEdge {...props} isReadOnlyOverride />
+})
+
 const nodeTypes = {
   entity: EntityNode,
   groupRegion: GroupNode,
-  edgeProxy: ReadOnlyEdgeProxyNode
+  edgeProxy: ReadOnlyEdgeProxyNode,
+  loreCallout: ReadOnlyLoreCalloutNode
 }
 
 const edgeTypes = {
-  dndEdge: CustomEdge
+  dndEdge: CustomEdge,
+  loreTether: ReadOnlyLoreTetherEdge
 }
 
 const THEME_LABELS: Record<CanvasTheme, string> = {
@@ -107,6 +123,7 @@ function PlayerScreenCanvas() {
     subMaps,
     activeMapStack,
     enterSubMap,
+    switchSiblingSubMap,
     navigateMapStackTo,
     navigateToMapPath,
     snapshots,
@@ -122,7 +139,9 @@ function PlayerScreenCanvas() {
     customEntityTypes,
     isDarkMode,
     setDarkModeFromSystem,
-    toggleDarkMode
+    toggleDarkMode,
+    selectedLoreBoxId,
+    setSelectedLoreBoxId
   } = useStore()
 
   const [hasReceivedSync, setHasReceivedSync] = useState(false)
@@ -634,6 +653,7 @@ function PlayerScreenCanvas() {
 
   const {
     finalEdges,
+    renderedEdges,
     renderedNodes,
     selectedNode,
     selectedEdge,
@@ -651,7 +671,10 @@ function PlayerScreenCanvas() {
         degreeMode,
         searchQuery,
         lazyEdgeProxies: true,
-        getLabelSize: getMeasuredEdgeLabelSize
+        getLabelSize: getMeasuredEdgeLabelSize,
+        selectedLoreBoxId,
+        isSubMap: activeMapStack.length > 0,
+        isPlayerEdition: true
       }),
     [
       decoratedBaseNodes,
@@ -662,9 +685,17 @@ function PlayerScreenCanvas() {
       degrees,
       degreeMode,
       searchQuery,
-      labelSizeVersion
+      labelSizeVersion,
+      selectedLoreBoxId,
+      activeMapStack.length
     ]
   )
+
+  const activeLoreParentNode = useMemo(() => {
+    if (selectedNode || selectedEdge || !selectedLoreBoxId) return undefined
+    const parsed = parseLoreNodeId(selectedLoreBoxId)
+    return parsed ? decoratedBaseNodes.find((n) => n.id === parsed.parentId) : undefined
+  }, [selectedNode, selectedEdge, selectedLoreBoxId, decoratedBaseNodes])
 
   const selectedDiffEntries = useMemo<FieldDiffEntry[]>(() => {
     if (!activeSnapshot || !showSnapshotDiff) return []
@@ -695,6 +726,15 @@ function PlayerScreenCanvas() {
     },
     [matchedNodeIds, searchMatchIndex, navigateToNode]
   )
+
+  useEffect(() => {
+    const onNavigateWikiNode = (e: Event) => {
+      const nodeId = (e as CustomEvent<{ nodeId?: string }>).detail?.nodeId
+      if (nodeId) navigateToNode(nodeId)
+    }
+    window.addEventListener('dcc:navigate-wiki-node', onNavigateWikiNode)
+    return () => window.removeEventListener('dcc:navigate-wiki-node', onNavigateWikiNode)
+  }, [navigateToNode])
 
   const quickActions = useMemo<QuickCommandAction[]>(
     () => [
@@ -746,7 +786,7 @@ function PlayerScreenCanvas() {
 
   const miniMapNodeColor = useCallback(
     (n: any) => {
-      if (n.type === 'edgeProxy') return 'transparent'
+      if (n.type === 'edgeProxy' || n.type === 'loreCallout') return 'transparent'
       if (n.type === 'groupRegion' || n.data?.isGroup) {
         if (!n.data?.hasBackground) return 'transparent'
         const tint = resolveGroupTint(
@@ -931,6 +971,30 @@ function PlayerScreenCanvas() {
             : null
         }
         canEdit={false}
+        siblingSubMaps={(() => {
+          if (activeMapStack.length === 0) return []
+          const top = activeMapStack[activeMapStack.length - 1]
+          const parentList =
+            activeMapStack.length > 1
+              ? subMaps[activeMapStack[activeMapStack.length - 2].subMapId]?.nodes || []
+              : rootNodes
+          const owner = parentList.find((n) => n.id === top.ownerNodeId)
+          return getVisibleAttachedSubMaps(owner?.data, subMaps, true).map(
+            ({ subMap, visibleNodeCount }) => ({
+              id: subMap.id,
+              title: subMap.title?.trim() || `${top.ownerLabel}'s Map`,
+              count: visibleNodeCount,
+              playerVisible: Boolean(subMap.playerVisible)
+            })
+          )
+        })()}
+        onSwitchSiblingSubMap={(smId) => {
+          if (switchSiblingSubMap(smId)) {
+            requestAnimationFrame(() => {
+              fitView({ padding: 0.14, maxZoom: 1.15, duration: 320 })
+            })
+          }
+        }}
         onNavigateDepth={(depth) => {
           navigateMapStackTo(depth)
           requestAnimationFrame(() => {
@@ -948,7 +1012,7 @@ function PlayerScreenCanvas() {
           >
             <ReactFlow
               nodes={renderedNodes}
-              edges={finalEdges}
+              edges={renderedEdges}
               onMoveStart={handleViewportMoveStart}
               onMoveEnd={handleViewportMoveEnd}
               onlyRenderVisibleElements={shouldVirtualizeViewport(
@@ -959,7 +1023,10 @@ function PlayerScreenCanvas() {
               onNodesChange={(changes) => {
                 if (isSnapshotPreview) {
                   const sel = changes.find((c) => c.type === 'select' && c.selected)
-                  if (sel && 'id' in sel) setPreviewSelection({ nodeId: sel.id })
+                  if (sel && 'id' in sel) {
+                    const resolvedId = parseLoreNodeId(sel.id)?.parentId || sel.id
+                    setPreviewSelection({ nodeId: resolvedId })
+                  }
                   return
                 }
                 onNodesChange(changes)
@@ -973,6 +1040,7 @@ function PlayerScreenCanvas() {
                 onEdgesChange(changes)
               }}
               onPaneClick={() => {
+                setSelectedLoreBoxId(null)
                 if (isSnapshotPreview) setPreviewSelection(null)
               }}
               nodeTypes={memoizedNodeTypes}
@@ -1248,7 +1316,7 @@ function PlayerScreenCanvas() {
           }
           return (
             <PlayerInspector
-              selectedNode={selectedNode}
+              selectedNode={selectedNode || activeLoreParentNode}
               selectedEdge={selectedEdge}
               allNodes={baseNodes}
               allEdges={baseEdges}
@@ -1260,8 +1328,8 @@ function PlayerScreenCanvas() {
               activeMapId={activeMapId}
               campaignGraphs={playerGraphs}
               subMaps={subMaps}
-              onOpenSubMap={(ownerId) => {
-                if (enterSubMap(ownerId)) {
+              onOpenSubMap={(ownerId, subMapId) => {
+                if (enterSubMap(ownerId, subMapId)) {
                   requestAnimationFrame(() => {
                     fitView({ padding: 0.14, maxZoom: 1.15, duration: 320 })
                   })
@@ -1278,6 +1346,7 @@ function PlayerScreenCanvas() {
               onSelectEdge={navigateToEdge}
               onNavigateToNode={navigateToNode}
               onClose={() => {
+                setSelectedLoreBoxId(null)
                 if (isSnapshotPreview) {
                   setPreviewSelection(null)
                 } else {

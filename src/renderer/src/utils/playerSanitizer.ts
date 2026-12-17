@@ -14,9 +14,13 @@ import {
 import {
   cleanEdgeForPersistence,
   cleanNodeForPersistence,
+  getNodeSubMapIds,
   sanitizeCustomPorts,
-  sanitizeLabelPorts
+  sanitizeLabelPorts,
+  withNodeSubMapIds
 } from './campaignSerializer'
+import { LORE_EDGE_SECTIONS, sanitizeLoreCallouts, sanitizeLoreSectionKey } from './loreCalloutUtils'
+import { CAMPAIGN_FILE_FORMAT_ID } from '../../../shared/campaignFileUtils'
 
 /**
  * Strips DM-only mechanical/secret subfields from DndFields while keeping public flavor.
@@ -53,6 +57,7 @@ export function sanitizeNodeForPlayers(
     dndFields,
     groupId,
     customPorts,
+    loreCallouts,
     ...publicData
   } = cleaned.data
 
@@ -61,6 +66,7 @@ export function sanitizeNodeForPlayers(
   const safeGroupId =
     groupId && (!visibleGroupIds || visibleGroupIds.has(groupId)) ? groupId : undefined
   const safeCustomPorts = sanitizeCustomPorts(customPorts, isGroup, true)
+  const safeLoreCallouts = sanitizeLoreCallouts(loreCallouts, true)
 
   return {
     ...cleaned,
@@ -69,7 +75,8 @@ export function sanitizeNodeForPlayers(
       ...publicData,
       ...(safeGroupId ? { groupId: safeGroupId } : {}),
       ...(safeFields ? { dndFields: safeFields } : {}),
-      ...(safeCustomPorts ? { customPorts: safeCustomPorts } : {})
+      ...(safeCustomPorts ? { customPorts: safeCustomPorts } : {}),
+      ...(safeLoreCallouts ? { loreCallouts: safeLoreCallouts } : {})
     }
   }
 }
@@ -79,14 +86,28 @@ export function sanitizeNodeForPlayers(
  */
 export function sanitizeEdgeForPlayers(edge: DndEdge): DndEdge {
   const cleaned = cleanEdgeForPersistence(edge)
-  const { dmNotes: _dm, isHidden: _hidden, labelPorts, ...publicData } = cleaned.data || {}
+  const {
+    dmNotes: _dm,
+    isHidden: _hidden,
+    labelPorts,
+    sourceLoreSection,
+    targetLoreSection,
+    loreCallouts,
+    ...publicData
+  } = cleaned.data || {}
   const safeLabelPorts = sanitizeLabelPorts(labelPorts, true)
+  const safeSourceLoreSection = sanitizeLoreSectionKey(sourceLoreSection, true)
+  const safeTargetLoreSection = sanitizeLoreSectionKey(targetLoreSection, true)
+  const safeLoreCallouts = sanitizeLoreCallouts(loreCallouts, true, LORE_EDGE_SECTIONS)
 
   return {
     ...cleaned,
     selected: false,
     data: {
       ...publicData,
+      ...(safeSourceLoreSection ? { sourceLoreSection: safeSourceLoreSection } : {}),
+      ...(safeTargetLoreSection ? { targetLoreSection: safeTargetLoreSection } : {}),
+      ...(safeLoreCallouts ? { loreCallouts: safeLoreCallouts } : {}),
       ...(safeLabelPorts ? { labelPorts: safeLabelPorts } : {})
     }
   }
@@ -154,9 +175,8 @@ function sanitizeSubMapsTreeForPlayers(
   if (!rawSubMaps || Object.keys(rawSubMaps).length === 0) {
     return {
       nodes: visibleRootNodes.map((n) => {
-        if (!n.data.subMapId) return n
-        const { subMapId: _drop, ...rest } = n.data
-        return { ...n, data: rest }
+        if (getNodeSubMapIds(n.data).length === 0) return n
+        return { ...n, data: withNodeSubMapIds(n.data, []) }
       }),
       subMaps: {}
     }
@@ -171,49 +191,48 @@ function sanitizeSubMapsTreeForPlayers(
     visibleCanonicalIds: ReadonlySet<string>
   ): DndNode[] =>
     ownerNodes.map((node) => {
-      const smId = node.data.subMapId
-      const targetSub = smId ? rawSubMaps[smId] : undefined
-      const isPublicSub = Boolean(targetSub && targetSub.playerVisible === true)
-
       let nextData = node.data
       if (node.data.linkedEntityId && !visibleCanonicalIds.has(node.data.linkedEntityId)) {
         const { linkedEntityId: _dropLink, ...rest } = nextData
         nextData = rest
       }
 
-      if (!smId) {
+      const rawIds = getNodeSubMapIds(node.data)
+      if (rawIds.length === 0) {
         return nextData === node.data ? node : { ...node, data: nextData }
       }
 
-      if (!isPublicSub || !targetSub) {
-        const { subMapId: _dropSub, ...rest } = nextData
-        return { ...node, data: rest }
+      const publicIds: string[] = []
+      for (const smId of rawIds) {
+        const targetSub = rawSubMaps[smId]
+        if (!targetSub || targetSub.playerVisible !== true) continue
+        publicIds.push(smId)
+
+        if (!visited.has(smId)) {
+          visited.add(smId)
+          const safeChild = sanitizeGraphForPlayers(targetSub.nodes || [], targetSub.edges || [])
+          const childCanonicalIds = new Set<string>(visibleCanonicalIds)
+          for (const cn of safeChild.nodes) {
+            if (!cn.data.linkedEntityId) childCanonicalIds.add(cn.id)
+          }
+          const scrubbedChildNodes = scrubOwnerList(safeChild.nodes, childCanonicalIds)
+          safeSubMaps[smId] = {
+            id: smId,
+            ...(targetSub.title ? { title: targetSub.title } : {}),
+            ...(targetSub.canvasTheme ? { canvasTheme: targetSub.canvasTheme } : {}),
+            playerVisible: true,
+            nodes: scrubbedChildNodes,
+            edges: safeChild.edges,
+            ...(targetSub.cameraBookmarks
+              ? {
+                  cameraBookmarks: targetSub.cameraBookmarks.filter((b) => b.playerVisible !== false)
+                }
+              : {})
+          }
+        }
       }
 
-      if (!visited.has(smId)) {
-        visited.add(smId)
-        const safeChild = sanitizeGraphForPlayers(targetSub.nodes || [], targetSub.edges || [])
-        const childCanonicalIds = new Set<string>(visibleCanonicalIds)
-        for (const cn of safeChild.nodes) {
-          if (!cn.data.linkedEntityId) childCanonicalIds.add(cn.id)
-        }
-        const scrubbedChildNodes = scrubOwnerList(safeChild.nodes, childCanonicalIds)
-        safeSubMaps[smId] = {
-          id: smId,
-          ...(targetSub.title ? { title: targetSub.title } : {}),
-          ...(targetSub.canvasTheme ? { canvasTheme: targetSub.canvasTheme } : {}),
-          playerVisible: true,
-          nodes: scrubbedChildNodes,
-          edges: safeChild.edges,
-          ...(targetSub.cameraBookmarks
-            ? {
-                cameraBookmarks: targetSub.cameraBookmarks.filter((b) => b.playerVisible !== false)
-              }
-            : {})
-        }
-      }
-
-      return nextData === node.data ? node : { ...node, data: nextData }
+      return { ...node, data: withNodeSubMapIds(nextData, publicIds) }
     })
 
   const scrubbedRoot = scrubOwnerList(visibleRootNodes, rootCanonicalIds)
@@ -259,7 +278,7 @@ export function computeSanitizeStats(input: {
 
 /**
  * Produces a complete zero-leakage campaign payload safe for IPC to the 2nd-screen Player Window,
- * Spoiler-Free Player .json export, or Player Handout Dossier generation.
+ * Spoiler-Free Player .dcmind export, or Player Handout Dossier generation.
  */
 export function sanitizeCampaignForPlayers(input: {
   campaignTitle: string
@@ -322,6 +341,7 @@ export function serializePlayerHandoutCampaign(input: {
   const safe = sanitizeCampaignForPlayers(input)
   const payload: CampaignFileV2 = {
     version: 2,
+    format: CAMPAIGN_FILE_FORMAT_ID,
     edition: 'player',
     campaignTitle: safe.campaignTitle,
     canvasTheme: safe.canvasTheme,
@@ -396,6 +416,27 @@ export function mergePartyNotesIntoCampaign(
     }
   }
 
+  function mergeIncomingPartyCallout(
+  currentCallouts: Record<string, any> | undefined,
+  incomingCallouts: Record<string, any> | undefined
+): { changed: boolean; loreCallouts?: Record<string, any> } {
+  const sanitizedIncomingPartyCallout = incomingCallouts?.party
+    ? sanitizeLoreCallouts({ party: incomingCallouts.party }, true)?.party
+    : undefined
+  if (!sanitizedIncomingPartyCallout) return { changed: false }
+  const merged = { ...(currentCallouts || {}) }
+  const currentNormalizedPartyCallout = merged.party
+    ? sanitizeLoreCallouts({ party: merged.party }, true)?.party
+    : undefined
+  if (
+    JSON.stringify(currentNormalizedPartyCallout || null) ===
+    JSON.stringify(sanitizedIncomingPartyCallout)
+  ) {
+    return { changed: false }
+  }
+  merged.party = sanitizedIncomingPartyCallout
+  return { changed: true, loreCallouts: merged }
+}
   // Map old incoming theory node IDs -> resolved node IDs in merged map
   const idRemap = new Map<string, string>()
 
@@ -407,14 +448,17 @@ export function mergePartyNotesIntoCampaign(
 
     idRemap.set(match.id, node.id)
     const mergedNote = mergeNoteStrings(node.data?.partyNotes, match.data?.partyNotes)
-    if (!mergedNote.changed) return node
+    const mergedPartyBox = mergeIncomingPartyCallout(node.data?.loreCallouts, match.data?.loreCallouts)
+
+    if (!mergedNote.changed && !mergedPartyBox.changed) return node
 
     updatedEntityNotes++
     return {
       ...node,
       data: {
         ...node.data,
-        partyNotes: mergedNote.text
+        partyNotes: mergedNote.text,
+        ...(mergedPartyBox.changed ? { loreCallouts: mergedPartyBox.loreCallouts } : {})
       }
     }
   })
@@ -467,14 +511,16 @@ export function mergePartyNotesIntoCampaign(
     if (!match) return edge
 
     const mergedNote = mergeNoteStrings(edge.data?.partyNotes, match.data?.partyNotes)
-    if (!mergedNote.changed) return edge
+    const mergedPartyBox = mergeIncomingPartyCallout(edge.data?.loreCallouts, match.data?.loreCallouts)
+    if (!mergedNote.changed && !mergedPartyBox.changed) return edge
 
     updatedEdgeNotes++
     return {
       ...edge,
       data: {
         ...edge.data,
-        partyNotes: mergedNote.text
+        partyNotes: mergedNote.text,
+        ...(mergedPartyBox.changed ? { loreCallouts: mergedPartyBox.loreCallouts } : {})
       }
     }
   })

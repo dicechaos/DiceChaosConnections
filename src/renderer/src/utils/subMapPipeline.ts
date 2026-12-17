@@ -12,8 +12,19 @@ import {
 import {
   cleanEdgeForPersistence,
   cleanNodeForPersistence,
-  migrateLoadedCampaign
+  getNodeSubMapIds,
+  getVisibleAttachedSubMaps,
+  migrateLoadedCampaign,
+  resolveDefaultSubMapTitle,
+  withNodeSubMapIds
 } from './campaignSerializer'
+
+export {
+  getNodeSubMapIds,
+  getVisibleAttachedSubMaps,
+  resolveDefaultSubMapTitle,
+  withNodeSubMapIds
+}
 
 export function isGroupNode(node: Pick<DndNode, 'type' | 'data'>): boolean {
   return node.type === 'groupRegion' || Boolean(node.data?.isGroup)
@@ -427,31 +438,32 @@ export function collectAccessibleMaps(
     })
 
     for (const owner of visibleNodes) {
-      const childId = owner.data?.subMapId
-      if (!childId || visited.has(childId)) continue
       if (hideSecrets && !visibleNodeIds.has(owner.id)) continue
-      const childMap = graphs.subMaps[childId]
-      if (!childMap) continue
-      const isPublic = Boolean(childMap.playerVisible)
-      if (hideSecrets && !isPublic) continue
-
-      visited.add(childId)
       const ownerLabel = owner.data.label || (isGroupNode(owner) ? 'Unnamed Group' : 'Unnamed Entity')
-      const nextFrame: MapStackFrame = {
-        subMapId: childId,
-        ownerNodeId: owner.id,
-        ownerLabel,
-        ownerIsGroup: isGroupNode(owner),
-        ...(owner.data.groupIcon ? { ownerGroupIcon: owner.data.groupIcon } : {})
+      for (const childId of getNodeSubMapIds(owner.data)) {
+        if (visited.has(childId)) continue
+        const childMap = graphs.subMaps[childId]
+        if (!childMap) continue
+        const isPublic = Boolean(childMap.playerVisible)
+        if (hideSecrets && !isPublic) continue
+
+        visited.add(childId)
+        const nextFrame: MapStackFrame = {
+          subMapId: childId,
+          ownerNodeId: owner.id,
+          ownerLabel,
+          ownerIsGroup: isGroupNode(owner),
+          ...(owner.data.groupIcon ? { ownerGroupIcon: owner.data.groupIcon } : {})
+        }
+        walk(
+          childId,
+          [...mapPath, nextFrame],
+          childMap.title?.trim() || ownerLabel,
+          childMap.nodes || [],
+          childMap.edges || [],
+          isPublic
+        )
       }
-      walk(
-        childId,
-        [...mapPath, nextFrame],
-        childMap.title?.trim() || ownerLabel,
-        childMap.nodes || [],
-        childMap.edges || [],
-        isPublic
-      )
     }
   }
 
@@ -718,20 +730,17 @@ export function buildImportedSubMap(params: {
       const cleaned = cleanNodeForPersistence(orig)
       const nextId = nodeIdRemap.get(orig.id) || cleaned.id
       const nextGroupId = cleaned.data.groupId ? nodeIdRemap.get(cleaned.data.groupId) : undefined
-      const nextChildSubMapId = cleaned.data.subMapId
-        ? subMapIdRemap.get(cleaned.data.subMapId)
-        : undefined
+      const remappedChildSubMapIds = getNodeSubMapIds(cleaned.data)
+        .map((id) => subMapIdRemap.get(id))
+        .filter((id): id is string => Boolean(id))
       const linkedCanonicalId = applyLinkMap ? params.linkMap[orig.id] : undefined
       const canonicalNode = linkedCanonicalId ? canonicalIndex.get(linkedCanonicalId) : undefined
 
       if (canonicalNode) {
         linkedCount++
         const importedPov = combineImportedPovNotes(cleaned.data)
-        return {
-          ...cleaned,
-          id: nextId,
-          selected: false,
-          data: {
+        const baseCanonicalData = withNodeSubMapIds(
+          {
             ...cleaned.data,
             ...pickCanonicalFields(canonicalNode.data, {
               sourceIsGroup: isGroupNode(canonicalNode),
@@ -739,9 +748,15 @@ export function buildImportedSubMap(params: {
             }),
             linkedEntityId: canonicalNode.id,
             ...(importedPov ? { povNotes: importedPov } : {}),
-            ...(nextGroupId ? { groupId: nextGroupId } : { groupId: undefined }),
-            ...(nextChildSubMapId ? { subMapId: nextChildSubMapId } : { subMapId: undefined })
-          }
+            ...(nextGroupId ? { groupId: nextGroupId } : { groupId: undefined })
+          },
+          remappedChildSubMapIds
+        )
+        return {
+          ...cleaned,
+          id: nextId,
+          selected: false,
+          data: baseCanonicalData
         }
       }
 
@@ -749,11 +764,13 @@ export function buildImportedSubMap(params: {
         ...cleaned,
         id: nextId,
         selected: false,
-        data: {
-          ...cleaned.data,
-          ...(nextGroupId ? { groupId: nextGroupId } : { groupId: undefined }),
-          ...(nextChildSubMapId ? { subMapId: nextChildSubMapId } : { subMapId: undefined })
-        }
+        data: withNodeSubMapIds(
+          {
+            ...cleaned.data,
+            ...(nextGroupId ? { groupId: nextGroupId } : { groupId: undefined })
+          },
+          remappedChildSubMapIds
+        )
       }
     })
 
@@ -1047,10 +1064,11 @@ export function pruneOrphanedSubMaps(
   const queue: DndNode[] = [...rootNodes]
   while (queue.length > 0) {
     const cur = queue.shift()!
-    const smId = cur.data?.subMapId
-    if (smId && !reachable.has(smId) && subMaps[smId]) {
-      reachable.add(smId)
-      queue.push(...(subMaps[smId].nodes || []))
+    for (const smId of getNodeSubMapIds(cur.data)) {
+      if (!reachable.has(smId) && subMaps[smId]) {
+        reachable.add(smId)
+        queue.push(...(subMaps[smId].nodes || []))
+      }
     }
   }
 
@@ -1316,19 +1334,20 @@ export function collectOwnedSubMapsSummary(
 
   while (queue.length > 0) {
     const cur = queue.shift()!
-    const smId = cur.data?.subMapId
-    if (!smId || visited.has(smId)) continue
-    const sm = graphs.subMaps[smId]
-    if (!sm) continue
-    if (options?.hideSecrets && !sm.playerVisible) continue
-    visited.add(smId)
-    titles.push(sm.title?.trim() || `${cur.data.label || 'Unnamed'}'s Map`)
-    const subNodes = options?.hideSecrets
-      ? (sm.nodes || []).filter((n) => !n.data?.isHidden)
-      : sm.nodes || []
-    totalEntityCount += subNodes.length
-    for (const sn of subNodes) {
-      if (sn.data?.subMapId) queue.push(sn)
+    for (const smId of getNodeSubMapIds(cur.data)) {
+      if (visited.has(smId)) continue
+      const sm = graphs.subMaps[smId]
+      if (!sm) continue
+      if (options?.hideSecrets && !sm.playerVisible) continue
+      visited.add(smId)
+      titles.push(sm.title?.trim() || `${cur.data.label || 'Unnamed'}'s Map`)
+      const subNodes = options?.hideSecrets
+        ? (sm.nodes || []).filter((n) => !n.data?.isHidden)
+        : sm.nodes || []
+      totalEntityCount += subNodes.length
+      for (const sn of subNodes) {
+        if (getNodeSubMapIds(sn.data).length > 0) queue.push(sn)
+      }
     }
   }
 
@@ -1486,8 +1505,14 @@ export function buildGroupSubMapFromMembers(params: {
       const subNodeId = `smn-${suffix}-${idx + 1}-${Math.random().toString(36).slice(2, 5)}`
       memberIdRemap.set(m.id, subNodeId)
       const canonicalId = cleaned.data.linkedEntityId || m.id
-      const { groupId: _g, subMapId: _s, customPorts: _cp, linkedEntityId: _l, ...restData } =
-        cleaned.data
+      const {
+        groupId: _g,
+        subMapId: _s,
+        subMapIds: _sIds,
+        customPorts: _cp,
+        linkedEntityId: _l,
+        ...restData
+      } = cleaned.data
       return {
         ...cleaned,
         id: subNodeId,
@@ -1547,7 +1572,9 @@ export function buildGroupSubMapFromMembers(params: {
     })
 
     const nextActiveNodes = activeNodes.map((n) =>
-      n.id === groupNode.id ? { ...n, data: { ...n.data, subMapId } } : n
+      n.id === groupNode.id
+        ? { ...n, data: withNodeSubMapIds(n.data, [...getNodeSubMapIds(n.data), subMapId]) }
+        : n
     )
     return {
       subMap: {
@@ -1580,8 +1607,14 @@ export function buildGroupSubMapFromMembers(params: {
       const subNodeId = `smn-${suffix}-${idx + 1}-${Math.random().toString(36).slice(2, 5)}`
       keptLinkedIdMap.set(m.id, subNodeId)
       const canonicalId = cleaned.data.linkedEntityId || m.id
-      const { groupId: _g, subMapId: _s, customPorts: _cp, linkedEntityId: _l, ...restData } =
-        cleaned.data
+      const {
+        groupId: _g,
+        subMapId: _s,
+        subMapIds: _sIds,
+        customPorts: _cp,
+        linkedEntityId: _l,
+        ...restData
+      } = cleaned.data
       return {
         ...cleaned,
         id: subNodeId,
@@ -1772,7 +1805,11 @@ export function buildGroupSubMapFromMembers(params: {
 
   const nextActiveNodes = activeNodes
     .filter((n) => !movedOutIds.has(n.id))
-    .map((n) => (n.id === groupNode.id ? { ...n, data: { ...n.data, subMapId } } : n))
+    .map((n) =>
+      n.id === groupNode.id
+        ? { ...n, data: withNodeSubMapIds(n.data, [...getNodeSubMapIds(n.data), subMapId]) }
+        : n
+    )
 
   return {
     subMap: {
@@ -1847,7 +1884,8 @@ export function syncMissingGroupMembersIntoSubMap(params: {
     const newId = `smn-${suffix}-${idx + 1}-${Math.random().toString(36).slice(2, 5)}`
     const col = Math.floor(idx / 4)
     const row = idx % 4
-    const { groupId: _g, subMapId: _s, customPorts: _cp, ...restData } = cleaned.data
+    const { groupId: _g, subMapId: _s, subMapIds: _sIds, customPorts: _cp, ...restData } =
+      cleaned.data
     const newNode: DndNode = {
       ...cleaned,
       id: newId,

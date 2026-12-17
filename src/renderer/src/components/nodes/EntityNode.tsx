@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { NodeResizer, NodeProps, useUpdateNodeInternals } from '@xyflow/react'
 import { useShallow } from 'zustand/react/shallow'
 import { DndNode, PartyDisposition } from '../../types'
@@ -33,6 +33,11 @@ import {
   resolveNodeShapeKey
 } from '../../utils/graphPipeline'
 import { CustomPerimeterHandles } from './CustomPerimeterHandles'
+import SubMapPickerPopover, {
+  decodeAttachedSubMapBadges,
+  MAX_INLINE_SUBMAP_PILLS,
+  selectEncodedAttachedSubMapBadges
+} from '../SubMapPickerPopover'
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -197,24 +202,23 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
   const isSingleSelected = useStore((s) =>
     Boolean(selected && s.nodes.filter((n) => n.selected).length === 1)
   )
-  const attachedSubMapBadge = useStore(
-    useShallow((s) => {
-      if (!data.subMapId || s.activeSnapshotId !== null) return null
-      const sm = s.subMaps[data.subMapId]
-      if (!sm) return null
-      const hideLocal = s.isPlayerView || s.campaignEdition === 'player'
-      if (hideLocal && !sm.playerVisible) return null
-      const visibleSubCount = hideLocal
-        ? sm.nodes.filter((n) => !n.data?.isHidden).length
-        : sm.nodes.length
-      return {
-        title: sm.title || '',
-        playerVisible: Boolean(sm.playerVisible),
-        visibleSubCount,
-        hideLocal
-      }
-    })
+  const encodedSubMapBadges = useStore(
+    useShallow((s) =>
+      selectEncodedAttachedSubMapBadges({
+        data,
+        subMaps: s.subMaps,
+        activeSnapshotId: s.activeSnapshotId,
+        isPlayerView: s.isPlayerView,
+        campaignEdition: s.campaignEdition
+      })
+    )
   )
+  const attachedSubMapBadges = useMemo(
+    () => decodeAttachedSubMapBadges(encodedSubMapBadges),
+    [encodedSubMapBadges]
+  )
+  const [subMapPickerAnchor, setSubMapPickerAnchor] = useState<DOMRect | null>(null)
+  const overflowBadgeBtnRef = useRef<HTMLButtonElement>(null)
   const updateNodeInternals = useUpdateNodeInternals()
   const hasMountedInternalsRef = useRef(false)
   const resizeStartRef = useRef<{
@@ -573,35 +577,74 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
         </div>
       )}
 
-      {/* Bottom-Right: Stacked Nested Sub-Map Pill (positioned below perimeter handles so br port never occludes clicks) */}
-      {attachedSubMapBadge && (
-        <button
-          type="button"
+      {/* Bottom-Right: Stacked Nested Sub-Map Pill Row (up to 3 inline + +N overflow popover) */}
+      {attachedSubMapBadges.length > 0 && (
+        <div
+          className="nodrag nopan absolute top-[calc(100%+7px)] right-1.5 z-[45] flex items-center gap-1"
           onMouseDown={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation()
-            enterSubMap(id)
-          }}
-          title={
-            attachedSubMapBadge.playerVisible
-              ? `Open nested map "${attachedSubMapBadge.title || `${data.label}'s Map`}" (${attachedSubMapBadge.visibleSubCount} items · Player-Visible)`
-              : `Open nested map "${attachedSubMapBadge.title || `${data.label}'s Map`}" (${attachedSubMapBadge.visibleSubCount} items · Private DM Only)`
-          }
-          aria-label={`Open ${data.label} nested map (${attachedSubMapBadge.visibleSubCount} items)`}
-          className={cn(
-            'nodrag nopan absolute top-[calc(100%+7px)] right-1.5 z-[45] px-1.5 py-0.5 rounded-full border shadow-sm inline-flex items-center gap-1 text-[9px] font-bold tracking-wide transition-colors cursor-pointer',
-            attachedSubMapBadge.playerVisible
-              ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-300/80'
-              : 'bg-indigo-700 hover:bg-indigo-600 text-white border-indigo-400/80'
-          )}
         >
-          <Layers size={10} strokeWidth={2.5} aria-hidden="true" />
-          <span>{attachedSubMapBadge.visibleSubCount}</span>
-          {!attachedSubMapBadge.hideLocal && !attachedSubMapBadge.playerVisible && (
-            <EyeOff size={8} strokeWidth={2.5} className="text-amber-300" aria-hidden="true" />
+          {attachedSubMapBadges.slice(0, MAX_INLINE_SUBMAP_PILLS).map((badge) => (
+            <button
+              key={badge.subMapId}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                enterSubMap(id, badge.subMapId)
+              }}
+              title={
+                badge.playerVisible
+                  ? `Open nested map "${badge.title || `${data.label}'s Map`}" (${badge.visibleSubCount} items · Player-Visible)`
+                  : `Open nested map "${badge.title || `${data.label}'s Map`}" (${badge.visibleSubCount} items · Private DM Only)`
+              }
+              aria-label={`Open ${badge.title || `${data.label}'s Map`} nested map (${badge.visibleSubCount} items)`}
+              className={cn(
+                'nodrag nopan px-1.5 py-0.5 rounded-full border shadow-sm inline-flex items-center gap-1 text-[9px] font-bold tracking-wide transition-colors cursor-pointer',
+                badge.playerVisible
+                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-300/80'
+                  : 'bg-indigo-700 hover:bg-indigo-600 text-white border-indigo-400/80'
+              )}
+            >
+              <Layers size={10} strokeWidth={2.5} aria-hidden="true" />
+              <span>{badge.visibleSubCount}</span>
+              {!badge.hideLocal && !badge.playerVisible && (
+                <EyeOff size={8} strokeWidth={2.5} className="text-amber-300" aria-hidden="true" />
+              )}
+            </button>
+          ))}
+          {attachedSubMapBadges.length > MAX_INLINE_SUBMAP_PILLS && (
+            <button
+              ref={overflowBadgeBtnRef}
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={Boolean(subMapPickerAnchor)}
+              onClick={(e) => {
+                e.stopPropagation()
+                const rect = (overflowBadgeBtnRef.current || e.currentTarget).getBoundingClientRect()
+                setSubMapPickerAnchor((prev) => (prev ? null : rect))
+              }}
+              title={`Show ${attachedSubMapBadges.length - MAX_INLINE_SUBMAP_PILLS} more nested maps (${attachedSubMapBadges.length} total)`}
+              aria-label={`Show all ${attachedSubMapBadges.length} nested maps for ${data.label}`}
+              className="nodrag nopan px-1.5 py-0.5 rounded-full border shadow-sm inline-flex items-center text-[9px] font-extrabold tracking-wide bg-slate-800 hover:bg-slate-700 text-sky-200 border-sky-400/70 transition-colors cursor-pointer"
+            >
+              +{attachedSubMapBadges.length - MAX_INLINE_SUBMAP_PILLS}
+            </button>
           )}
-        </button>
+          <SubMapPickerPopover
+            open={Boolean(subMapPickerAnchor)}
+            anchorRect={subMapPickerAnchor}
+            ownerLabel={data.label || 'Entity'}
+            items={attachedSubMapBadges.map((b) => ({
+              id: b.subMapId,
+              title: b.title || `${data.label}'s Map`,
+              count: b.visibleSubCount,
+              playerVisible: b.playerVisible
+            }))}
+            hideSecrets={isPlayerView || campaignEdition === 'player'}
+            onSelect={(smId) => enterSubMap(id, smId)}
+            onClose={() => setSubMapPickerAnchor(null)}
+          />
+        </div>
       )}
 
       {/* Top-Left Badges: DM Hidden / Locked / DM Secrets + Party Theory / Party Notes */}

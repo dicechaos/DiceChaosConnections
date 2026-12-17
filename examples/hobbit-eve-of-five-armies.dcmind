@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "format": "dice-chaos-mind",
   "campaignTitle": "The Hobbit: Eve of Five Armies",
   "canvasTheme": "parchment",
   "nodes": [
@@ -160,7 +161,7 @@
       "type": "groupRegion",
       "position": {
         "x": 2775,
-        "y": -275
+        "y": -315
       },
       "data": {
         "label": "Northern Threat: Mount Gundabad",
@@ -223,7 +224,7 @@
         "groupBannerCoverage": 100,
         "groupBannerFit": "cover",
         "groupBannerPosition": "center",
-        "dmNotes": "Demonstrates the **Beveled Banner** group frame with sweeping full-bleed Lonely Mountain art (`100%` coverage), paired with distinct Fortified Gate card art inside.",
+        "dmNotes": "At first goblin-horn across Ravenhill and the southern spurs, [[Thorin Oakenshield]] will tear down the stone gate-wall and lead [[Thorin & Company]] straight into the heart of the Dark Guard — shattering dragon-sickness at last.",
         "customPorts": [
           {
             "id": "p-erebor-grp-north",
@@ -235,6 +236,24 @@
             "showLabel": true
           }
         ],
+        "loreCallouts": {
+          "dm": {
+            "visible": true,
+            "offsetX": 830,
+            "offsetY": 880,
+            "width": 325,
+            "height": 158,
+            "tetherParentAnchor": {
+              "side": "bottom",
+              "offset": 0.83
+            },
+            "tetherBoxAnchor": {
+              "side": "bottom",
+              "offset": 0.5
+            },
+            "tetherPathStyle": "straight"
+          }
+        },
         "publicNotes": "The beleaguered slopes of [[The Lonely Mountain (Erebor)]], where [[Thorin Oakenshield]] awaits [[Dáin Ironfoot]] across the [[Siege of the Lonely Mountain]]."
       }
     },
@@ -261,6 +280,25 @@
           "rarity": "Rare",
           "attunement": false,
           "holder": "Thorin Oakenshield"
+        },
+        "loreCallouts": {
+          "public": {
+            "visible": true,
+            "offsetX": -52,
+            "offsetY": -365,
+            "width": 355,
+            "height": 186,
+            "tetherParentAnchor": {
+              "side": "top",
+              "offset": 0.5
+            },
+            "tetherBoxAnchor": {
+              "side": "bottom",
+              "offset": 0.5
+            },
+            "tetherPathStyle": "straight",
+            "tetherLineStyle": "solid"
+          }
         },
         "publicNotes": "Ancient parchment map of [[The Lonely Mountain (Erebor)]] paired with a small silver key, passed by [[Gandalf the Grey]] to [[Thorin Oakenshield]] at [[Bag End (The Shire)]]. [[Elrond]] revealed its Moon-letters pointing to the secret western door."
       }
@@ -1025,7 +1063,7 @@
       "type": "entity",
       "position": {
         "x": 2815,
-        "y": -140
+        "y": -180
       },
       "data": {
         "label": "Bolg of the North",
@@ -1211,7 +1249,7 @@
       "type": "entity",
       "position": {
         "x": 3235,
-        "y": -140
+        "y": -180
       },
       "data": {
         "label": "Goblins of the North",
@@ -1408,6 +1446,25 @@
           "hp": "65",
           "voiceCue": "Kindly, grandfatherly burr; thoughtful sigh before hard truths"
         },
+        "loreCallouts": {
+          "party": {
+            "visible": true,
+            "offsetX": -35,
+            "offsetY": 185,
+            "width": 315,
+            "height": 128,
+            "tetherParentAnchor": {
+              "side": "bottom",
+              "offset": 0.5
+            },
+            "tetherBoxAnchor": {
+              "side": "top",
+              "offset": 0.5
+            },
+            "tetherPathStyle": "straight",
+            "tetherLineStyle": "dotted"
+          }
+        },
         "publicNotes": "White-bearded elder statesman and keen-eyed lookout of [[Thorin & Company]]. Was the only dwarf willing to accompany [[Bilbo Baggins]] partway down the dark tunnel toward [[Smaug the Golden]]."
       }
     },
@@ -1416,7 +1473,7 @@
       "type": "entity",
       "position": {
         "x": 3665,
-        "y": -140
+        "y": -180
       },
       "data": {
         "label": "Wild Wargs of the North",
@@ -1630,7 +1687,12 @@
         "color": "#eab308",
         "lineStyle": "dotted",
         "thickness": 2,
-        "direction": "forward"
+        "direction": "forward",
+        "publicNotes": "[[The Great Eagles]] carried the bruised Company from the pine-glade above [[Goblin-town (Misty Mountains)]] onto the rocky eyrie of the Carrock before walking south to [[Beorn]].",
+        "labelPos": {
+          "x": 4,
+          "y": 12
+        }
       }
     },
     {
@@ -1646,7 +1708,8 @@
         "color": "#eab308",
         "lineStyle": "dotted",
         "thickness": 2,
-        "direction": "forward"
+        "direction": "forward",
+        "publicNotes": "Using ponies lent by [[Beorn]], the expedition reached the overgrown Elf-path gate of [[Mirkwood & Elvenking's Halls]], where [[Gandalf the Grey]] warned them never to stray off the trail."
       }
     },
     {
@@ -1663,7 +1726,8 @@
         "lineStyle": "dotted",
         "thickness": 2,
         "direction": "forward",
-        "publicNotes": "Bilbo floated the dwarves down the Forest River into the Long Lake.",
+        "publicNotes": "[[Bilbo Baggins|Bilbo]] floated the thirteen imprisoned dwarves inside empty wine-casks down the Forest River out of [[Mirkwood & Elvenking's Halls]] into Long Lake.",
+        "partyNotes": "Half-drowned and bruised inside apple-casks, yet somehow every single barrel washed ashore below [[Ruins of Lake-town (Esgaroth)|Esgaroth]]!",
         "waypoints": [
           {
             "id": "wp-trail-5",
@@ -1687,6 +1751,7 @@
         "lineStyle": "dotted",
         "thickness": 2,
         "direction": "forward",
+        "publicNotes": "Rowed north from Lake-town up the Running River with ponies and provisions to camp on the western spur of [[The Lonely Mountain (Erebor)]].",
         "waypoints": [
           {
             "id": "wp-trail-6a",
@@ -1723,7 +1788,8 @@
         "color": "#64748b",
         "lineStyle": "solid",
         "thickness": 2,
-        "direction": "forward"
+        "direction": "forward",
+        "publicNotes": "During the Unexpected Party at [[Bag End (The Shire)]], [[Gandalf the Grey]] placed [[Thrór's Map & Silver Key]] onto the table beside [[Bilbo Baggins]]'s supper dishes."
       }
     },
     {
@@ -1740,14 +1806,32 @@
         "lineStyle": "solid",
         "thickness": 2,
         "direction": "forward",
-        "publicNotes": "\"Stand by the grey stone when the thrush knocks...\"",
+        "publicNotes": "\"Stand by the grey stone when the thrush knocks, and the setting sun with the last light of Durin's Day will shine upon the key-hole.\"",
+        "dmNotes": "[[Elrond]] read these silver runes under a crescent midsummer moon — the exact key that unlocked [[The Lonely Mountain (Erebor)|Erebor]]'s five-foot secret door.",
         "waypoints": [
           {
             "id": "wp-elrond-map",
             "x": 386,
             "y": 158
           }
-        ]
+        ],
+        "loreCallouts": {
+          "public": {
+            "visible": true,
+            "offsetX": 145,
+            "offsetY": -295,
+            "width": 320,
+            "height": 150,
+            "tetherParentAnchor": {
+              "side": "top",
+              "offset": 0.5
+            },
+            "tetherBoxAnchor": {
+              "side": "bottom",
+              "offset": 0.25
+            }
+          }
+        }
       }
     },
     {
@@ -1763,7 +1847,8 @@
         "color": "#ef4444",
         "lineStyle": "solid",
         "thickness": 3,
-        "direction": "forward"
+        "direction": "forward",
+        "publicNotes": "Wise elf-lord and loremaster of [[Rivendell (Last Homely House)]], healer of weary travelers and reader of ancient runes and Gondolin-blades."
       }
     },
     {
@@ -1779,7 +1864,9 @@
         "color": "#ef4444",
         "lineStyle": "solid",
         "thickness": 3,
-        "direction": "forward"
+        "direction": "forward",
+        "publicNotes": "Enormous chieftain of [[Goblin-town (Misty Mountains)]] until [[Gandalf the Grey]] struck him down in a flash of white light beside the cavern fire.",
+        "dmNotes": "Word of his death by *Glamdring* (the \"Beater\") sparked fury from [[Northern Threat: Mount Gundabad|the northern peaks]] to the Grey Mountains."
       }
     },
     {
@@ -1795,7 +1882,8 @@
         "color": "#64748b",
         "lineStyle": "solid",
         "thickness": 2,
-        "direction": "forward"
+        "direction": "forward",
+        "publicNotes": "Far beneath the shouting roots of [[Goblin-town (Misty Mountains)]], [[Gollum]] paddled his slimy flat-boat around a cold subterranean lake feeding on blind fish and stray goblins."
       }
     },
     {
@@ -1811,7 +1899,19 @@
         "color": "#10b981",
         "lineStyle": "solid",
         "thickness": 2,
-        "direction": "forward"
+        "direction": "forward",
+        "publicNotes": "Returning an old debt to [[Gandalf the Grey]], the Lord of [[The Great Eagles]] flew the Company off the burning pine-slopes safely toward [[Beorn]]'s Carrock.",
+        "waypoints": [
+          {
+            "id": "wp-eagles-beorn",
+            "x": 1432,
+            "y": 14
+          }
+        ],
+        "labelPos": {
+          "x": 0,
+          "y": 2
+        }
       }
     },
     {
@@ -1830,6 +1930,7 @@
         "direction": "forward",
         "publicNotes": "Outwitted in the riddle-game beneath the Misty Mountains.",
         "partyNotes": "Gollum screamed \"Thief! Baggins! We hates it forever!\" as Bilbo fled invisible.",
+        "dmNotes": "Worn for centuries until its will stirred anew — slipping from [[Gollum]]'s fingers straight into [[Bilbo Baggins]]'s path near the roots of the mountain.",
         "waypoints": [
           {
             "id": "wp-gollum-ring-1",
@@ -1862,11 +1963,12 @@
         "lineStyle": "solid",
         "thickness": 2,
         "direction": "forward",
+        "publicNotes": "Deep woodland glades and pillared caves beneath the Forest River where [[Wood-elves of Mirkwood]] feasted by starlight before marching east with [[Thranduil (Elvenking)]].",
         "waypoints": [
           {
             "id": "wp-mirkwood-elves",
-            "x": 1845,
-            "y": 200
+            "x": 1852,
+            "y": 205
           }
         ]
       }
@@ -1886,6 +1988,7 @@
         "thickness": 2,
         "direction": "forward",
         "isPlayerCreated": true,
+        "publicNotes": "At the eaves of [[Mirkwood & Elvenking's Halls]], [[Gandalf the Grey]] spurred his white horse south with a stern warning not to leave the Elf-path.",
         "partyNotes": "Why ride south right when we needed our wizard most?"
       }
     },
@@ -1961,7 +2064,19 @@
         "color": "#ef4444",
         "lineStyle": "solid",
         "thickness": 3,
-        "direction": "forward"
+        "direction": "forward",
+        "publicNotes": "[[Thranduil (Elvenking)]] led a swift spear-host out of [[Mirkwood & Elvenking's Halls]], bringing famine-relief to Long Lake before marching north to [[Siege of the Lonely Mountain|Erebor]].",
+        "waypoints": [
+          {
+            "id": "wp-thranduil-elves",
+            "x": 2280,
+            "y": -36
+          }
+        ],
+        "labelPos": {
+          "x": 8,
+          "y": -4
+        }
       }
     },
     {
@@ -1977,7 +2092,8 @@
         "color": "#10b981",
         "lineStyle": "solid",
         "thickness": 2,
-        "direction": "none"
+        "direction": "none",
+        "publicNotes": "Elven spearmen and Dale bowmen share watch-fires across the ruined market-square, bound by gratitude after [[Thranduil (Elvenking)]] fed the survivors of [[Ruins of Lake-town (Esgaroth)|Esgaroth]]."
       }
     },
     {
@@ -1994,7 +2110,7 @@
         "lineStyle": "dashed",
         "thickness": 2,
         "direction": "forward",
-        "publicNotes": "Guided by the old thrush to the hollow above Smaug's left breast.",
+        "publicNotes": "Standing knee-deep in freezing water as Esgaroth burned, [[Bard the Bowman]] heard the old thrush's secret and loosed Girion's Black Arrow into [[Smaug the Golden]]'s bare left breast.",
         "waypoints": [
           {
             "id": "wp-bard-smaug",
@@ -2018,6 +2134,7 @@
         "lineStyle": "dashed",
         "thickness": 2,
         "direction": "forward",
+        "publicNotes": "Descending like a tempest of green fire, [[Smaug the Golden]] torched the wooden bridges and market halls of [[Ruins of Lake-town (Esgaroth)]] before crashing down upon the town itself.",
         "waypoints": [
           {
             "id": "wp-smaug-lake",
@@ -2041,10 +2158,11 @@
         "lineStyle": "solid",
         "thickness": 3,
         "direction": "forward",
+        "publicNotes": "By right of Girion's blood and the dragon-slaying deed, the townsfolk proclaimed [[Bard the Bowman]] captain of [[Men of Lake-town]] above the scheming [[Master of Lake-town]].",
         "waypoints": [
           {
             "id": "wp-bard-men",
-            "x": 2322,
+            "x": 2290,
             "y": 455
           }
         ]
@@ -2063,7 +2181,8 @@
         "color": "#64748b",
         "lineStyle": "solid",
         "thickness": 2,
-        "direction": "forward"
+        "direction": "forward",
+        "publicNotes": "Homeless fishers, guardsmen, and merchants displaced from [[Ruins of Lake-town (Esgaroth)]] into lakeside relief huts before winter closes Long Lake in ice."
       }
     },
     {
@@ -2080,6 +2199,7 @@
         "lineStyle": "solid",
         "thickness": 3,
         "direction": "forward",
+        "publicNotes": "Refusing to abdicate after the blaze, the [[Master of Lake-town]] stays behind at Long Lake claiming trade rebuilding requires a cool political head.",
         "partyNotes": "Tried to row away with his gold while Bard defended the bridges!"
       }
     },
@@ -2099,9 +2219,10 @@
         "direction": "forward",
         "publicNotes": "Slipped down a rope from the Front Gate invisible to offer his fourteenth share for peace.",
         "partyNotes": "Riskiest—and noblest—burglary of the entire campaign!",
+        "dmNotes": "Left [[Thorin & Company]] believing he took his normal turn on watch so neither guard nor ally could stay his hand.",
         "labelPos": {
-          "x": 0,
-          "y": 32
+          "x": -14,
+          "y": 24
         }
       }
     },
@@ -2118,7 +2239,8 @@
         "color": "#8b5cf6",
         "lineStyle": "dashed",
         "thickness": 2,
-        "direction": "forward"
+        "direction": "forward",
+        "publicNotes": "[[Bard the Bowman]] and [[Thranduil (Elvenking)]] now hold [[The Arkenstone of Thráin]] in trust until dawn parley, giving them the one treasure [[Thorin Oakenshield]] cannot ignore."
       }
     },
     {
@@ -2134,7 +2256,14 @@
         "color": "#64748b",
         "lineStyle": "solid",
         "thickness": 2,
-        "direction": "forward"
+        "direction": "forward",
+        "publicNotes": "[[Bilbo Baggins]] slips [[Bilbo's \"Magic\" Ring|his golden ring]] onto a finger whenever scouts, spiders, or watching sentries bar his path — even sneaking past Bombur on watch.",
+        "partyNotes": "Only [[Gandalf the Grey]] and [[Balin]] suspect how cleanly the burglar vanishes at will.",
+        "dmNotes": "Secretly bound to [[The Necromancer (Dol Guldur)]]; every slide onto Bilbo's finger deepens his private burden.",
+        "labelPos": {
+          "x": -48,
+          "y": 20
+        }
       }
     },
     {
@@ -2150,7 +2279,19 @@
         "color": "#64748b",
         "lineStyle": "solid",
         "thickness": 2,
-        "direction": "forward"
+        "direction": "forward",
+        "publicNotes": "Even small hobbit burglars wear princely elf-mail and First Age Gondolin steel as dawn breaks over Dale.",
+        "waypoints": [
+          {
+            "id": "wp-bilbo-sting",
+            "x": 2685,
+            "y": 966
+          }
+        ],
+        "labelPos": {
+          "x": 6,
+          "y": 0
+        }
       }
     },
     {
@@ -2167,6 +2308,8 @@
         "lineStyle": "solid",
         "thickness": 2,
         "direction": "none",
+        "publicNotes": "Emerging softly from the shadows beside the Dale watch-fires, [[Gandalf the Grey]] clapped a hand on [[Bilbo Baggins]]'s shoulder after the midnight handoff of [[The Arkenstone of Thráin]].",
+        "partyNotes": "Whatever storm is breaking at dawn, having [[Gandalf the Grey|Gandalf]] back beside Bilbo feels like half an army on its own.",
         "waypoints": [
           {
             "id": "wp-bilbo-gandalf",
@@ -2190,11 +2333,13 @@
         "lineStyle": "dashed",
         "thickness": 2,
         "direction": "forward",
+        "publicNotes": "Silvan bowmen and spearmen hold the riverbanks before [[The Lonely Mountain (Erebor)]], demanding ancient white-gem heirlooms as well as winter aid for Dale.",
+        "dmNotes": "[[Thranduil (Elvenking)]] is fiercely reluctant to spill blood for gold: *\"Long will I tarry, ere I begin this war for gold.\"* He will fight beside Dwarves at first goblin-horn.",
         "waypoints": [
           {
             "id": "wp-thranduil-siege",
-            "x": 2712,
-            "y": 158
+            "x": 2684,
+            "y": 156
           }
         ]
       }
@@ -2212,7 +2357,8 @@
         "color": "#3b82f6",
         "lineStyle": "solid",
         "thickness": 2,
-        "direction": "forward"
+        "direction": "forward",
+        "publicNotes": "Speaking both as dragon-slayer and heir to Girion of Dale, [[Bard the Bowman]] claims one twelfth of [[The Lonely Mountain (Erebor)|Erebor]]'s hoard to rebuild both Dale and Esgaroth."
       }
     },
     {
@@ -2236,7 +2382,8 @@
             "y": 135
           }
         ],
-        "publicNotes": "Thorin refuses to bargain while armed hosts camp at his gate; Bard refuses to withdraw while Lake-men starve."
+        "publicNotes": "Thorin refuses to bargain while armed hosts camp at his gate; Bard refuses to withdraw while Lake-men starve.",
+        "dmNotes": "At dawn parley [[Bard the Bowman]] holds aloft [[The Arkenstone of Thráin]], pushing [[Thorin Oakenshield]] to the brink of madness right before [[Dáin Ironfoot]] arrives."
       }
     },
     {
@@ -2253,6 +2400,7 @@
         "lineStyle": "solid",
         "thickness": 3,
         "direction": "forward",
+        "publicNotes": "Inside the Great Gate of [[The Lonely Mountain (Erebor)]], [[Thorin Oakenshield]] directed dwarven stonemasons to stack a thick dry-stone barricade crowned with shields and spears.",
         "labelPorts": [
           {
             "id": "lp-front-gate",
@@ -2301,6 +2449,7 @@
         "lineStyle": "solid",
         "thickness": 2,
         "direction": "forward",
+        "publicNotes": "Perched upon the stony western crags of [[The Lonely Mountain (Erebor)]], ancient [[Roäc the Raven]] carries swift winged messages while urging peace over treasure.",
         "waypoints": [
           {
             "id": "wp-roac-erebor",
@@ -2323,7 +2472,16 @@
         "color": "#10b981",
         "lineStyle": "solid",
         "thickness": 2,
-        "direction": "forward"
+        "direction": "forward",
+        "publicNotes": "Dispatched by [[Roäc the Raven]]'s swift kin, messengers reached the Iron Hills summoning [[Dáin Ironfoot]] to relieve the Front Gate under arms.",
+        "dmNotes": "[[Thorin Oakenshield]] meant Dáin's army to break [[Bard the Bowman]]'s siege — unaware those five hundred heavy dwarves will soon hold the valley against [[Goblins of the North]].",
+        "waypoints": [
+          {
+            "id": "wp-thorin-dain",
+            "x": 3562,
+            "y": 132
+          }
+        ]
       }
     },
     {
@@ -2339,7 +2497,8 @@
         "color": "#ef4444",
         "lineStyle": "solid",
         "thickness": 3,
-        "direction": "forward"
+        "direction": "forward",
+        "publicNotes": "Marching nonstop with baggage-packs and grim iron resolve, [[Dáin Ironfoot]] leads five hundred armored veterans of [[Dwarves of the Iron Hills]]."
       }
     },
     {
@@ -2356,6 +2515,7 @@
         "lineStyle": "solid",
         "thickness": 2,
         "direction": "forward",
+        "publicNotes": "Crossing the cold plains northeast of the Running River by night and grey dawn, [[Dwarves of the Iron Hills]] arrive before the eastern spur of [[The Lonely Mountain (Erebor)]].",
         "waypoints": [
           {
             "id": "wp-ironhills-erebor",
@@ -2378,7 +2538,12 @@
         "color": "#10b981",
         "lineStyle": "solid",
         "thickness": 2,
-        "direction": "forward"
+        "direction": "forward",
+        "publicNotes": "Manning the stone parapet and arched gate-porch of [[The Lonely Mountain (Erebor)]], [[Thorin & Company]] keep watchfires burning night and day against the Dale camp.",
+        "labelPos": {
+          "x": 58,
+          "y": 28
+        }
       }
     },
     {
@@ -2394,7 +2559,8 @@
         "color": "#10b981",
         "lineStyle": "solid",
         "thickness": 2,
-        "direction": "forward"
+        "direction": "forward",
+        "publicNotes": "Architect of [[Thorin & Company]]'s quest from the doorstep of Bag End to the doorstep of Erebor — and soon their herald of warning on the field."
       }
     },
     {
@@ -2411,6 +2577,7 @@
         "lineStyle": "solid",
         "thickness": 2,
         "direction": "forward",
+        "publicNotes": "[[Thorin Oakenshield]] placed a gleaming elven hauberk of *mithril*-steel from Erebor's royal armory upon [[Bilbo Baggins]] as earnest of [[Thorin & Company]]'s bond.",
         "labelPos": {
           "x": -24,
           "y": 0
@@ -2430,7 +2597,9 @@
         "color": "#10b981",
         "lineStyle": "solid",
         "thickness": 2,
-        "direction": "none"
+        "direction": "none",
+        "publicNotes": "Silver-bearded look-out man of [[Thorin & Company]], steady counsel in the dark and faithful steward of dwarven memory.",
+        "dmNotes": "Later leads an ill-fated expedition to Moria — his lifelong loyalty never wavers."
       }
     },
     {
@@ -2446,7 +2615,8 @@
         "color": "#10b981",
         "lineStyle": "solid",
         "thickness": 2,
-        "direction": "none"
+        "direction": "none",
+        "publicNotes": "Sharpest eyes and swiftest boots of [[Thorin & Company]], scouting the crags, river-fords, and upper ledges of Erebor ahead of their elder kin."
       }
     },
     {
@@ -2486,7 +2656,7 @@
           {
             "id": "wp-goblins-wargs",
             "x": 3555,
-            "y": -188
+            "y": -242
           }
         ],
         "dmNotes": "Goblins and Wild Wargs form the fourth and fifth armies of the coming battle."
@@ -2507,6 +2677,10 @@
         "thickness": 2,
         "direction": "forward",
         "isHidden": true,
+        "labelPos": {
+          "x": -34,
+          "y": -34
+        },
         "dmNotes": "Will force Bard, Thranduil, and Dáin to unite at the last possible moment!"
       }
     },
@@ -2524,7 +2698,12 @@
         "lineStyle": "dashed",
         "thickness": 2,
         "direction": "forward",
-        "isHidden": true
+        "isHidden": true,
+        "labelPos": {
+          "x": 10,
+          "y": -26
+        },
+        "dmNotes": "A screaming swarm of vanguard goblins and giant bats pours round the northern ridges straight toward [[Thorin Oakenshield]]'s gatehouse."
       }
     },
     {
@@ -2541,7 +2720,12 @@
         "lineStyle": "dashed",
         "thickness": 2,
         "direction": "forward",
-        "isHidden": true
+        "isHidden": true,
+        "labelPos": {
+          "x": 10,
+          "y": -26
+        },
+        "dmNotes": "Wolf-riders race along the eastern scree slopes beneath [[Wild Wargs of the North]] to slam into [[Dáin Ironfoot]]'s flank."
       }
     },
     {
@@ -2564,9 +2748,26 @@
           {
             "id": "wp-eagles-bolg",
             "x": 1960,
-            "y": -155
+            "y": -175
           }
-        ]
+        ],
+        "loreCallouts": {
+          "dm": {
+            "visible": true,
+            "offsetX": -50,
+            "offsetY": -165,
+            "width": 320,
+            "height": 142,
+            "tetherParentAnchor": {
+              "side": "top",
+              "offset": 0.5
+            },
+            "tetherBoxAnchor": {
+              "side": "bottom",
+              "offset": 0.5
+            }
+          }
+        }
       }
     },
     {
@@ -2589,12 +2790,12 @@
           {
             "id": "wp-beorn-bolg-1",
             "x": 1815,
-            "y": -70
+            "y": -98
           },
           {
             "id": "wp-beorn-bolg-2",
             "x": 2395,
-            "y": -75
+            "y": -102
           }
         ]
       }
@@ -2615,8 +2816,8 @@
         "direction": "forward",
         "isHidden": true,
         "labelPos": {
-          "x": 0,
-          "y": -12
+          "x": 4,
+          "y": 0
         },
         "dmNotes": "Connects custom perimeter ports directly across Group Frames—showing macro campaign armies threatening the valley of Erebor."
       }
@@ -2744,6 +2945,25 @@
               "rarity": "Rare",
               "attunement": false,
               "holder": "Thorin Oakenshield"
+            },
+            "loreCallouts": {
+              "public": {
+                "visible": true,
+                "offsetX": -52,
+                "offsetY": -365,
+                "width": 355,
+                "height": 186,
+                "tetherParentAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight",
+                "tetherLineStyle": "solid"
+              }
             },
             "publicNotes": "Ancient parchment map of [[The Lonely Mountain (Erebor)]] paired with a small silver key, passed by [[Gandalf the Grey]] to [[Thorin Oakenshield]] at [[Bag End (The Shire)]]. [[Elrond]] revealed its Moon-letters pointing to the secret western door."
           }
@@ -3092,6 +3312,25 @@
               "hp": "65",
               "voiceCue": "Kindly, grandfatherly burr; thoughtful sigh before hard truths"
             },
+            "loreCallouts": {
+              "party": {
+                "visible": true,
+                "offsetX": -35,
+                "offsetY": 185,
+                "width": 315,
+                "height": 128,
+                "tetherParentAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight",
+                "tetherLineStyle": "dotted"
+              }
+            },
             "publicNotes": "White-bearded elder statesman and keen-eyed lookout of [[Thorin & Company]]. Was the only dwarf willing to accompany [[Bilbo Baggins]] partway down the dark tunnel toward [[Smaug the Golden]]."
           }
         },
@@ -3165,7 +3404,8 @@
             "color": "#64748b",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "During the Unexpected Party at [[Bag End (The Shire)]], [[Gandalf the Grey]] placed [[Thrór's Map & Silver Key]] onto the table beside [[Bilbo Baggins]]'s supper dishes."
           }
         },
         {
@@ -3182,14 +3422,32 @@
             "lineStyle": "solid",
             "thickness": 2,
             "direction": "forward",
-            "publicNotes": "\"Stand by the grey stone when the thrush knocks...\"",
+            "publicNotes": "\"Stand by the grey stone when the thrush knocks, and the setting sun with the last light of Durin's Day will shine upon the key-hole.\"",
+            "dmNotes": "[[Elrond]] read these silver runes under a crescent midsummer moon — the exact key that unlocked [[The Lonely Mountain (Erebor)|Erebor]]'s five-foot secret door.",
             "waypoints": [
               {
                 "id": "wp-elrond-map",
                 "x": 386,
                 "y": 158
               }
-            ]
+            ],
+            "loreCallouts": {
+              "public": {
+                "visible": true,
+                "offsetX": 145,
+                "offsetY": -295,
+                "width": 320,
+                "height": 150,
+                "tetherParentAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.25
+                }
+              }
+            }
           }
         },
         {
@@ -3205,7 +3463,8 @@
             "color": "#ef4444",
             "lineStyle": "solid",
             "thickness": 3,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Wise elf-lord and loremaster of [[Rivendell (Last Homely House)]], healer of weary travelers and reader of ancient runes and Gondolin-blades."
           }
         },
         {
@@ -3221,7 +3480,19 @@
             "color": "#64748b",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Even small hobbit burglars wear princely elf-mail and First Age Gondolin steel as dawn breaks over Dale.",
+            "waypoints": [
+              {
+                "id": "wp-bilbo-sting",
+                "x": 2685,
+                "y": 966
+              }
+            ],
+            "labelPos": {
+              "x": 6,
+              "y": 0
+            }
           }
         },
         {
@@ -3238,6 +3509,8 @@
             "lineStyle": "solid",
             "thickness": 2,
             "direction": "none",
+            "publicNotes": "Emerging softly from the shadows beside the Dale watch-fires, [[Gandalf the Grey]] clapped a hand on [[Bilbo Baggins]]'s shoulder after the midnight handoff of [[The Arkenstone of Thráin]].",
+            "partyNotes": "Whatever storm is breaking at dawn, having [[Gandalf the Grey|Gandalf]] back beside Bilbo feels like half an army on its own.",
             "waypoints": [
               {
                 "id": "wp-bilbo-gandalf",
@@ -3260,7 +3533,8 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Architect of [[Thorin & Company]]'s quest from the doorstep of Bag End to the doorstep of Erebor — and soon their herald of warning on the field."
           }
         },
         {
@@ -3276,7 +3550,9 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "none"
+            "direction": "none",
+            "publicNotes": "Silver-bearded look-out man of [[Thorin & Company]], steady counsel in the dark and faithful steward of dwarven memory.",
+            "dmNotes": "Later leads an ill-fated expedition to Moria — his lifelong loyalty never wavers."
           }
         },
         {
@@ -3292,7 +3568,8 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "none"
+            "direction": "none",
+            "publicNotes": "Sharpest eyes and swiftest boots of [[Thorin & Company]], scouting the crags, river-fords, and upper ledges of Erebor ahead of their elder kin."
           }
         },
         {
@@ -3308,7 +3585,8 @@
             "color": "#ef4444",
             "lineStyle": "solid",
             "thickness": 3,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "[[Thorin Oakenshield]] leads the thirteen dwarves and [[Bilbo Baggins]] eastward under oak and storm toward Erebor."
           }
         },
         {
@@ -3325,6 +3603,7 @@
             "lineStyle": "solid",
             "thickness": 2,
             "direction": "none",
+            "publicNotes": "Respite beneath the birch-trees of [[Rivendell (Last Homely House)]], where [[Elrond]] named *Glamdring* and *Orcrist* and unveiled the Moon-letters.",
             "waypoints": [
               {
                 "id": "wp-s1-riv-gan",
@@ -3458,6 +3737,25 @@
               "rarity": "Rare",
               "attunement": false,
               "holder": "Thorin Oakenshield"
+            },
+            "loreCallouts": {
+              "public": {
+                "visible": true,
+                "offsetX": -52,
+                "offsetY": -365,
+                "width": 355,
+                "height": 186,
+                "tetherParentAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight",
+                "tetherLineStyle": "solid"
+              }
             },
             "publicNotes": "Ancient parchment map of [[The Lonely Mountain (Erebor)]] paired with a small silver key, passed by [[Gandalf the Grey]] to [[Thorin Oakenshield]] at [[Bag End (The Shire)]]. [[Elrond]] revealed its Moon-letters pointing to the secret western door."
           }
@@ -4040,6 +4338,25 @@
               "hp": "65",
               "voiceCue": "Kindly, grandfatherly burr; thoughtful sigh before hard truths"
             },
+            "loreCallouts": {
+              "party": {
+                "visible": true,
+                "offsetX": -35,
+                "offsetY": 185,
+                "width": 315,
+                "height": 128,
+                "tetherParentAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight",
+                "tetherLineStyle": "dotted"
+              }
+            },
             "publicNotes": "White-bearded elder statesman and keen-eyed lookout of [[Thorin & Company]]. Was the only dwarf willing to accompany [[Bilbo Baggins]] partway down the dark tunnel toward [[Smaug the Golden]]."
           }
         },
@@ -4158,7 +4475,12 @@
             "color": "#eab308",
             "lineStyle": "dotted",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "[[The Great Eagles]] carried the bruised Company from the pine-glade above [[Goblin-town (Misty Mountains)]] onto the rocky eyrie of the Carrock before walking south to [[Beorn]].",
+            "labelPos": {
+              "x": 4,
+              "y": 12
+            }
           }
         },
         {
@@ -4174,7 +4496,8 @@
             "color": "#64748b",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "During the Unexpected Party at [[Bag End (The Shire)]], [[Gandalf the Grey]] placed [[Thrór's Map & Silver Key]] onto the table beside [[Bilbo Baggins]]'s supper dishes."
           }
         },
         {
@@ -4191,14 +4514,32 @@
             "lineStyle": "solid",
             "thickness": 2,
             "direction": "forward",
-            "publicNotes": "\"Stand by the grey stone when the thrush knocks...\"",
+            "publicNotes": "\"Stand by the grey stone when the thrush knocks, and the setting sun with the last light of Durin's Day will shine upon the key-hole.\"",
+            "dmNotes": "[[Elrond]] read these silver runes under a crescent midsummer moon — the exact key that unlocked [[The Lonely Mountain (Erebor)|Erebor]]'s five-foot secret door.",
             "waypoints": [
               {
                 "id": "wp-elrond-map",
                 "x": 386,
                 "y": 158
               }
-            ]
+            ],
+            "loreCallouts": {
+              "public": {
+                "visible": true,
+                "offsetX": 145,
+                "offsetY": -295,
+                "width": 320,
+                "height": 150,
+                "tetherParentAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.25
+                }
+              }
+            }
           }
         },
         {
@@ -4214,7 +4555,8 @@
             "color": "#ef4444",
             "lineStyle": "solid",
             "thickness": 3,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Wise elf-lord and loremaster of [[Rivendell (Last Homely House)]], healer of weary travelers and reader of ancient runes and Gondolin-blades."
           }
         },
         {
@@ -4230,7 +4572,9 @@
             "color": "#ef4444",
             "lineStyle": "solid",
             "thickness": 3,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Enormous chieftain of [[Goblin-town (Misty Mountains)]] until [[Gandalf the Grey]] struck him down in a flash of white light beside the cavern fire.",
+            "dmNotes": "Word of his death by *Glamdring* (the \"Beater\") sparked fury from [[Northern Threat: Mount Gundabad|the northern peaks]] to the Grey Mountains."
           }
         },
         {
@@ -4246,7 +4590,8 @@
             "color": "#64748b",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Far beneath the shouting roots of [[Goblin-town (Misty Mountains)]], [[Gollum]] paddled his slimy flat-boat around a cold subterranean lake feeding on blind fish and stray goblins."
           }
         },
         {
@@ -4262,7 +4607,19 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Returning an old debt to [[Gandalf the Grey]], the Lord of [[The Great Eagles]] flew the Company off the burning pine-slopes safely toward [[Beorn]]'s Carrock.",
+            "waypoints": [
+              {
+                "id": "wp-eagles-beorn",
+                "x": 1432,
+                "y": 14
+              }
+            ],
+            "labelPos": {
+              "x": 0,
+              "y": 2
+            }
           }
         },
         {
@@ -4281,6 +4638,7 @@
             "direction": "forward",
             "publicNotes": "Outwitted in the riddle-game beneath the Misty Mountains.",
             "partyNotes": "Gollum screamed \"Thief! Baggins! We hates it forever!\" as Bilbo fled invisible.",
+            "dmNotes": "Worn for centuries until its will stirred anew — slipping from [[Gollum]]'s fingers straight into [[Bilbo Baggins]]'s path near the roots of the mountain.",
             "waypoints": [
               {
                 "id": "wp-gollum-ring-1",
@@ -4337,7 +4695,14 @@
             "color": "#64748b",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "[[Bilbo Baggins]] slips [[Bilbo's \"Magic\" Ring|his golden ring]] onto a finger whenever scouts, spiders, or watching sentries bar his path — even sneaking past Bombur on watch.",
+            "partyNotes": "Only [[Gandalf the Grey]] and [[Balin]] suspect how cleanly the burglar vanishes at will.",
+            "dmNotes": "Secretly bound to [[The Necromancer (Dol Guldur)]]; every slide onto Bilbo's finger deepens his private burden.",
+            "labelPos": {
+              "x": -48,
+              "y": 20
+            }
           }
         },
         {
@@ -4353,7 +4718,19 @@
             "color": "#64748b",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Even small hobbit burglars wear princely elf-mail and First Age Gondolin steel as dawn breaks over Dale.",
+            "waypoints": [
+              {
+                "id": "wp-bilbo-sting",
+                "x": 2685,
+                "y": 966
+              }
+            ],
+            "labelPos": {
+              "x": 6,
+              "y": 0
+            }
           }
         },
         {
@@ -4370,6 +4747,8 @@
             "lineStyle": "solid",
             "thickness": 2,
             "direction": "none",
+            "publicNotes": "Emerging softly from the shadows beside the Dale watch-fires, [[Gandalf the Grey]] clapped a hand on [[Bilbo Baggins]]'s shoulder after the midnight handoff of [[The Arkenstone of Thráin]].",
+            "partyNotes": "Whatever storm is breaking at dawn, having [[Gandalf the Grey|Gandalf]] back beside Bilbo feels like half an army on its own.",
             "waypoints": [
               {
                 "id": "wp-bilbo-gandalf",
@@ -4392,7 +4771,8 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Architect of [[Thorin & Company]]'s quest from the doorstep of Bag End to the doorstep of Erebor — and soon their herald of warning on the field."
           }
         },
         {
@@ -4408,7 +4788,9 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "none"
+            "direction": "none",
+            "publicNotes": "Silver-bearded look-out man of [[Thorin & Company]], steady counsel in the dark and faithful steward of dwarven memory.",
+            "dmNotes": "Later leads an ill-fated expedition to Moria — his lifelong loyalty never wavers."
           }
         },
         {
@@ -4424,7 +4806,8 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "none"
+            "direction": "none",
+            "publicNotes": "Sharpest eyes and swiftest boots of [[Thorin & Company]], scouting the crags, river-fords, and upper ledges of Erebor ahead of their elder kin."
           }
         },
         {
@@ -4440,7 +4823,8 @@
             "color": "#ef4444",
             "lineStyle": "solid",
             "thickness": 3,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "[[Thorin Oakenshield]] leads the thirteen dwarves and [[Bilbo Baggins]] eastward under oak and storm toward Erebor."
           }
         },
         {
@@ -4457,6 +4841,7 @@
             "lineStyle": "solid",
             "thickness": 2,
             "direction": "forward",
+            "publicNotes": "Winning [[Beorn]]'s wary hospitality two pairs at a time, [[Gandalf the Grey]] secured ponies, honey-cakes, and wise counsel before the dark forest.",
             "waypoints": [
               {
                 "id": "wp-s2-beorn-gan",
@@ -4654,7 +5039,7 @@
             "groupBannerCoverage": 100,
             "groupBannerFit": "cover",
             "groupBannerPosition": "center",
-            "dmNotes": "Demonstrates the **Beveled Banner** group frame with sweeping full-bleed Lonely Mountain art (`100%` coverage), paired with distinct Fortified Gate card art inside.",
+            "dmNotes": "At first goblin-horn across Ravenhill and the southern spurs, [[Thorin Oakenshield]] will tear down the stone gate-wall and lead [[Thorin & Company]] straight into the heart of the Dark Guard — shattering dragon-sickness at last.",
             "customPorts": [
               {
                 "id": "p-erebor-grp-north",
@@ -4666,6 +5051,24 @@
                 "showLabel": true
               }
             ],
+            "loreCallouts": {
+              "dm": {
+                "visible": true,
+                "offsetX": 830,
+                "offsetY": 880,
+                "width": 325,
+                "height": 158,
+                "tetherParentAnchor": {
+                  "side": "bottom",
+                  "offset": 0.83
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight"
+              }
+            },
             "publicNotes": "The beleaguered slopes of [[The Lonely Mountain (Erebor)]], where [[Thorin Oakenshield]] awaits [[Dáin Ironfoot]] across the [[Siege of the Lonely Mountain]]."
           }
         },
@@ -4692,6 +5095,25 @@
               "rarity": "Rare",
               "attunement": false,
               "holder": "Thorin Oakenshield"
+            },
+            "loreCallouts": {
+              "public": {
+                "visible": true,
+                "offsetX": -52,
+                "offsetY": -365,
+                "width": 355,
+                "height": 186,
+                "tetherParentAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight",
+                "tetherLineStyle": "solid"
+              }
             },
             "publicNotes": "Ancient parchment map of [[The Lonely Mountain (Erebor)]] paired with a small silver key, passed by [[Gandalf the Grey]] to [[Thorin Oakenshield]] at [[Bag End (The Shire)]]. [[Elrond]] revealed its Moon-letters pointing to the secret western door."
           }
@@ -5635,6 +6057,25 @@
               "hp": "65",
               "voiceCue": "Kindly, grandfatherly burr; thoughtful sigh before hard truths"
             },
+            "loreCallouts": {
+              "party": {
+                "visible": true,
+                "offsetX": -35,
+                "offsetY": 185,
+                "width": 315,
+                "height": 128,
+                "tetherParentAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight",
+                "tetherLineStyle": "dotted"
+              }
+            },
             "publicNotes": "White-bearded elder statesman and keen-eyed lookout of [[Thorin & Company]]. Was the only dwarf willing to accompany [[Bilbo Baggins]] partway down the dark tunnel toward [[Smaug the Golden]]."
           }
         },
@@ -5754,7 +6195,12 @@
             "color": "#eab308",
             "lineStyle": "dotted",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "[[The Great Eagles]] carried the bruised Company from the pine-glade above [[Goblin-town (Misty Mountains)]] onto the rocky eyrie of the Carrock before walking south to [[Beorn]].",
+            "labelPos": {
+              "x": 4,
+              "y": 12
+            }
           }
         },
         {
@@ -5770,7 +6216,8 @@
             "color": "#eab308",
             "lineStyle": "dotted",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Using ponies lent by [[Beorn]], the expedition reached the overgrown Elf-path gate of [[Mirkwood & Elvenking's Halls]], where [[Gandalf the Grey]] warned them never to stray off the trail."
           }
         },
         {
@@ -5787,7 +6234,8 @@
             "lineStyle": "dotted",
             "thickness": 2,
             "direction": "forward",
-            "publicNotes": "Bilbo floated the dwarves down the Forest River into the Long Lake.",
+            "publicNotes": "[[Bilbo Baggins|Bilbo]] floated the thirteen imprisoned dwarves inside empty wine-casks down the Forest River out of [[Mirkwood & Elvenking's Halls]] into Long Lake.",
+            "partyNotes": "Half-drowned and bruised inside apple-casks, yet somehow every single barrel washed ashore below [[Ruins of Lake-town (Esgaroth)|Esgaroth]]!",
             "waypoints": [
               {
                 "id": "wp-trail-5",
@@ -5811,6 +6259,7 @@
             "lineStyle": "dotted",
             "thickness": 2,
             "direction": "forward",
+            "publicNotes": "Rowed north from Lake-town up the Running River with ponies and provisions to camp on the western spur of [[The Lonely Mountain (Erebor)]].",
             "waypoints": [
               {
                 "id": "wp-trail-6a",
@@ -5847,7 +6296,8 @@
             "color": "#64748b",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "During the Unexpected Party at [[Bag End (The Shire)]], [[Gandalf the Grey]] placed [[Thrór's Map & Silver Key]] onto the table beside [[Bilbo Baggins]]'s supper dishes."
           }
         },
         {
@@ -5864,14 +6314,32 @@
             "lineStyle": "solid",
             "thickness": 2,
             "direction": "forward",
-            "publicNotes": "\"Stand by the grey stone when the thrush knocks...\"",
+            "publicNotes": "\"Stand by the grey stone when the thrush knocks, and the setting sun with the last light of Durin's Day will shine upon the key-hole.\"",
+            "dmNotes": "[[Elrond]] read these silver runes under a crescent midsummer moon — the exact key that unlocked [[The Lonely Mountain (Erebor)|Erebor]]'s five-foot secret door.",
             "waypoints": [
               {
                 "id": "wp-elrond-map",
                 "x": 386,
                 "y": 158
               }
-            ]
+            ],
+            "loreCallouts": {
+              "public": {
+                "visible": true,
+                "offsetX": 145,
+                "offsetY": -295,
+                "width": 320,
+                "height": 150,
+                "tetherParentAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.25
+                }
+              }
+            }
           }
         },
         {
@@ -5887,7 +6355,8 @@
             "color": "#ef4444",
             "lineStyle": "solid",
             "thickness": 3,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Wise elf-lord and loremaster of [[Rivendell (Last Homely House)]], healer of weary travelers and reader of ancient runes and Gondolin-blades."
           }
         },
         {
@@ -5903,7 +6372,9 @@
             "color": "#ef4444",
             "lineStyle": "solid",
             "thickness": 3,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Enormous chieftain of [[Goblin-town (Misty Mountains)]] until [[Gandalf the Grey]] struck him down in a flash of white light beside the cavern fire.",
+            "dmNotes": "Word of his death by *Glamdring* (the \"Beater\") sparked fury from [[Northern Threat: Mount Gundabad|the northern peaks]] to the Grey Mountains."
           }
         },
         {
@@ -5919,7 +6390,8 @@
             "color": "#64748b",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Far beneath the shouting roots of [[Goblin-town (Misty Mountains)]], [[Gollum]] paddled his slimy flat-boat around a cold subterranean lake feeding on blind fish and stray goblins."
           }
         },
         {
@@ -5935,7 +6407,19 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Returning an old debt to [[Gandalf the Grey]], the Lord of [[The Great Eagles]] flew the Company off the burning pine-slopes safely toward [[Beorn]]'s Carrock.",
+            "waypoints": [
+              {
+                "id": "wp-eagles-beorn",
+                "x": 1432,
+                "y": 14
+              }
+            ],
+            "labelPos": {
+              "x": 0,
+              "y": 2
+            }
           }
         },
         {
@@ -5954,6 +6438,7 @@
             "direction": "forward",
             "publicNotes": "Outwitted in the riddle-game beneath the Misty Mountains.",
             "partyNotes": "Gollum screamed \"Thief! Baggins! We hates it forever!\" as Bilbo fled invisible.",
+            "dmNotes": "Worn for centuries until its will stirred anew — slipping from [[Gollum]]'s fingers straight into [[Bilbo Baggins]]'s path near the roots of the mountain.",
             "waypoints": [
               {
                 "id": "wp-gollum-ring-1",
@@ -5986,11 +6471,12 @@
             "lineStyle": "solid",
             "thickness": 2,
             "direction": "forward",
+            "publicNotes": "Deep woodland glades and pillared caves beneath the Forest River where [[Wood-elves of Mirkwood]] feasted by starlight before marching east with [[Thranduil (Elvenking)]].",
             "waypoints": [
               {
                 "id": "wp-mirkwood-elves",
-                "x": 1845,
-                "y": 200
+                "x": 1852,
+                "y": 205
               }
             ]
           }
@@ -6010,6 +6496,7 @@
             "thickness": 2,
             "direction": "forward",
             "isPlayerCreated": true,
+            "publicNotes": "At the eaves of [[Mirkwood & Elvenking's Halls]], [[Gandalf the Grey]] spurred his white horse south with a stern warning not to leave the Elf-path.",
             "partyNotes": "Why ride south right when we needed our wizard most?"
           }
         },
@@ -6085,7 +6572,19 @@
             "color": "#ef4444",
             "lineStyle": "solid",
             "thickness": 3,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "[[Thranduil (Elvenking)]] led a swift spear-host out of [[Mirkwood & Elvenking's Halls]], bringing famine-relief to Long Lake before marching north to [[Siege of the Lonely Mountain|Erebor]].",
+            "waypoints": [
+              {
+                "id": "wp-thranduil-elves",
+                "x": 2280,
+                "y": -36
+              }
+            ],
+            "labelPos": {
+              "x": 8,
+              "y": -4
+            }
           }
         },
         {
@@ -6102,6 +6601,7 @@
             "lineStyle": "solid",
             "thickness": 3,
             "direction": "forward",
+            "publicNotes": "Refusing to abdicate after the blaze, the [[Master of Lake-town]] stays behind at Long Lake claiming trade rebuilding requires a cool political head.",
             "partyNotes": "Tried to row away with his gold while Bard defended the bridges!"
           }
         },
@@ -6118,7 +6618,14 @@
             "color": "#64748b",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "[[Bilbo Baggins]] slips [[Bilbo's \"Magic\" Ring|his golden ring]] onto a finger whenever scouts, spiders, or watching sentries bar his path — even sneaking past Bombur on watch.",
+            "partyNotes": "Only [[Gandalf the Grey]] and [[Balin]] suspect how cleanly the burglar vanishes at will.",
+            "dmNotes": "Secretly bound to [[The Necromancer (Dol Guldur)]]; every slide onto Bilbo's finger deepens his private burden.",
+            "labelPos": {
+              "x": -48,
+              "y": 20
+            }
           }
         },
         {
@@ -6134,7 +6641,19 @@
             "color": "#64748b",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Even small hobbit burglars wear princely elf-mail and First Age Gondolin steel as dawn breaks over Dale.",
+            "waypoints": [
+              {
+                "id": "wp-bilbo-sting",
+                "x": 2685,
+                "y": 966
+              }
+            ],
+            "labelPos": {
+              "x": 6,
+              "y": 0
+            }
           }
         },
         {
@@ -6151,6 +6670,7 @@
             "lineStyle": "solid",
             "thickness": 3,
             "direction": "forward",
+            "publicNotes": "Inside the Great Gate of [[The Lonely Mountain (Erebor)]], [[Thorin Oakenshield]] directed dwarven stonemasons to stack a thick dry-stone barricade crowned with shields and spears.",
             "labelPorts": [
               {
                 "id": "lp-front-gate",
@@ -6177,7 +6697,12 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Manning the stone parapet and arched gate-porch of [[The Lonely Mountain (Erebor)]], [[Thorin & Company]] keep watchfires burning night and day against the Dale camp.",
+            "labelPos": {
+              "x": 58,
+              "y": 28
+            }
           }
         },
         {
@@ -6193,7 +6718,8 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Architect of [[Thorin & Company]]'s quest from the doorstep of Bag End to the doorstep of Erebor — and soon their herald of warning on the field."
           }
         },
         {
@@ -6209,7 +6735,9 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "none"
+            "direction": "none",
+            "publicNotes": "Silver-bearded look-out man of [[Thorin & Company]], steady counsel in the dark and faithful steward of dwarven memory.",
+            "dmNotes": "Later leads an ill-fated expedition to Moria — his lifelong loyalty never wavers."
           }
         },
         {
@@ -6225,7 +6753,8 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "none"
+            "direction": "none",
+            "publicNotes": "Sharpest eyes and swiftest boots of [[Thorin & Company]], scouting the crags, river-fords, and upper ledges of Erebor ahead of their elder kin."
           }
         },
         {
@@ -6242,6 +6771,7 @@
             "lineStyle": "solid",
             "thickness": 2,
             "direction": "forward",
+            "publicNotes": "Grim-voiced captain of the eastern bridge company guarding [[Lake-town (Esgaroth)]] against fire and mountain rumor.",
             "waypoints": [
               {
                 "id": "wp-s3-bard-lake",
@@ -6265,6 +6795,7 @@
             "lineStyle": "solid",
             "thickness": 3,
             "direction": "forward",
+            "publicNotes": "Coiled atop mounds of gems and dwarven mail inside [[The Lonely Mountain (Erebor)]], [[Smaug the Golden]] awakens in wrath at the theft of a golden cup.",
             "waypoints": [
               {
                 "id": "wp-s3-smaug-erebor-1",
@@ -6467,7 +6998,7 @@
             "groupBannerCoverage": 100,
             "groupBannerFit": "cover",
             "groupBannerPosition": "center",
-            "dmNotes": "Demonstrates the **Beveled Banner** group frame with sweeping full-bleed Lonely Mountain art (`100%` coverage), paired with distinct Fortified Gate card art inside.",
+            "dmNotes": "At first goblin-horn across Ravenhill and the southern spurs, [[Thorin Oakenshield]] will tear down the stone gate-wall and lead [[Thorin & Company]] straight into the heart of the Dark Guard — shattering dragon-sickness at last.",
             "customPorts": [
               {
                 "id": "p-erebor-grp-north",
@@ -6479,6 +7010,24 @@
                 "showLabel": true
               }
             ],
+            "loreCallouts": {
+              "dm": {
+                "visible": true,
+                "offsetX": 830,
+                "offsetY": 880,
+                "width": 325,
+                "height": 158,
+                "tetherParentAnchor": {
+                  "side": "bottom",
+                  "offset": 0.83
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight"
+              }
+            },
             "publicNotes": "The beleaguered slopes of [[The Lonely Mountain (Erebor)]], where [[Thorin Oakenshield]] awaits [[Dáin Ironfoot]] across the [[Siege of the Lonely Mountain]]."
           }
         },
@@ -6505,6 +7054,25 @@
               "rarity": "Rare",
               "attunement": false,
               "holder": "Thorin Oakenshield"
+            },
+            "loreCallouts": {
+              "public": {
+                "visible": true,
+                "offsetX": -52,
+                "offsetY": -365,
+                "width": 355,
+                "height": 186,
+                "tetherParentAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight",
+                "tetherLineStyle": "solid"
+              }
             },
             "publicNotes": "Ancient parchment map of [[The Lonely Mountain (Erebor)]] paired with a small silver key, passed by [[Gandalf the Grey]] to [[Thorin Oakenshield]] at [[Bag End (The Shire)]]. [[Elrond]] revealed its Moon-letters pointing to the secret western door."
           }
@@ -7548,6 +8116,25 @@
               "hp": "65",
               "voiceCue": "Kindly, grandfatherly burr; thoughtful sigh before hard truths"
             },
+            "loreCallouts": {
+              "party": {
+                "visible": true,
+                "offsetX": -35,
+                "offsetY": 185,
+                "width": 315,
+                "height": 128,
+                "tetherParentAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight",
+                "tetherLineStyle": "dotted"
+              }
+            },
             "publicNotes": "White-bearded elder statesman and keen-eyed lookout of [[Thorin & Company]]. Was the only dwarf willing to accompany [[Bilbo Baggins]] partway down the dark tunnel toward [[Smaug the Golden]]."
           }
         },
@@ -7667,7 +8254,12 @@
             "color": "#eab308",
             "lineStyle": "dotted",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "[[The Great Eagles]] carried the bruised Company from the pine-glade above [[Goblin-town (Misty Mountains)]] onto the rocky eyrie of the Carrock before walking south to [[Beorn]].",
+            "labelPos": {
+              "x": 4,
+              "y": 12
+            }
           }
         },
         {
@@ -7683,7 +8275,8 @@
             "color": "#eab308",
             "lineStyle": "dotted",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Using ponies lent by [[Beorn]], the expedition reached the overgrown Elf-path gate of [[Mirkwood & Elvenking's Halls]], where [[Gandalf the Grey]] warned them never to stray off the trail."
           }
         },
         {
@@ -7700,7 +8293,8 @@
             "lineStyle": "dotted",
             "thickness": 2,
             "direction": "forward",
-            "publicNotes": "Bilbo floated the dwarves down the Forest River into the Long Lake.",
+            "publicNotes": "[[Bilbo Baggins|Bilbo]] floated the thirteen imprisoned dwarves inside empty wine-casks down the Forest River out of [[Mirkwood & Elvenking's Halls]] into Long Lake.",
+            "partyNotes": "Half-drowned and bruised inside apple-casks, yet somehow every single barrel washed ashore below [[Ruins of Lake-town (Esgaroth)|Esgaroth]]!",
             "waypoints": [
               {
                 "id": "wp-trail-5",
@@ -7724,6 +8318,7 @@
             "lineStyle": "dotted",
             "thickness": 2,
             "direction": "forward",
+            "publicNotes": "Rowed north from Lake-town up the Running River with ponies and provisions to camp on the western spur of [[The Lonely Mountain (Erebor)]].",
             "waypoints": [
               {
                 "id": "wp-trail-6a",
@@ -7760,7 +8355,8 @@
             "color": "#64748b",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "During the Unexpected Party at [[Bag End (The Shire)]], [[Gandalf the Grey]] placed [[Thrór's Map & Silver Key]] onto the table beside [[Bilbo Baggins]]'s supper dishes."
           }
         },
         {
@@ -7777,14 +8373,32 @@
             "lineStyle": "solid",
             "thickness": 2,
             "direction": "forward",
-            "publicNotes": "\"Stand by the grey stone when the thrush knocks...\"",
+            "publicNotes": "\"Stand by the grey stone when the thrush knocks, and the setting sun with the last light of Durin's Day will shine upon the key-hole.\"",
+            "dmNotes": "[[Elrond]] read these silver runes under a crescent midsummer moon — the exact key that unlocked [[The Lonely Mountain (Erebor)|Erebor]]'s five-foot secret door.",
             "waypoints": [
               {
                 "id": "wp-elrond-map",
                 "x": 386,
                 "y": 158
               }
-            ]
+            ],
+            "loreCallouts": {
+              "public": {
+                "visible": true,
+                "offsetX": 145,
+                "offsetY": -295,
+                "width": 320,
+                "height": 150,
+                "tetherParentAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.25
+                }
+              }
+            }
           }
         },
         {
@@ -7800,7 +8414,8 @@
             "color": "#ef4444",
             "lineStyle": "solid",
             "thickness": 3,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Wise elf-lord and loremaster of [[Rivendell (Last Homely House)]], healer of weary travelers and reader of ancient runes and Gondolin-blades."
           }
         },
         {
@@ -7816,7 +8431,9 @@
             "color": "#ef4444",
             "lineStyle": "solid",
             "thickness": 3,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Enormous chieftain of [[Goblin-town (Misty Mountains)]] until [[Gandalf the Grey]] struck him down in a flash of white light beside the cavern fire.",
+            "dmNotes": "Word of his death by *Glamdring* (the \"Beater\") sparked fury from [[Northern Threat: Mount Gundabad|the northern peaks]] to the Grey Mountains."
           }
         },
         {
@@ -7832,7 +8449,8 @@
             "color": "#64748b",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Far beneath the shouting roots of [[Goblin-town (Misty Mountains)]], [[Gollum]] paddled his slimy flat-boat around a cold subterranean lake feeding on blind fish and stray goblins."
           }
         },
         {
@@ -7848,7 +8466,19 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Returning an old debt to [[Gandalf the Grey]], the Lord of [[The Great Eagles]] flew the Company off the burning pine-slopes safely toward [[Beorn]]'s Carrock.",
+            "waypoints": [
+              {
+                "id": "wp-eagles-beorn",
+                "x": 1432,
+                "y": 14
+              }
+            ],
+            "labelPos": {
+              "x": 0,
+              "y": 2
+            }
           }
         },
         {
@@ -7867,6 +8497,7 @@
             "direction": "forward",
             "publicNotes": "Outwitted in the riddle-game beneath the Misty Mountains.",
             "partyNotes": "Gollum screamed \"Thief! Baggins! We hates it forever!\" as Bilbo fled invisible.",
+            "dmNotes": "Worn for centuries until its will stirred anew — slipping from [[Gollum]]'s fingers straight into [[Bilbo Baggins]]'s path near the roots of the mountain.",
             "waypoints": [
               {
                 "id": "wp-gollum-ring-1",
@@ -7899,11 +8530,12 @@
             "lineStyle": "solid",
             "thickness": 2,
             "direction": "forward",
+            "publicNotes": "Deep woodland glades and pillared caves beneath the Forest River where [[Wood-elves of Mirkwood]] feasted by starlight before marching east with [[Thranduil (Elvenking)]].",
             "waypoints": [
               {
                 "id": "wp-mirkwood-elves",
-                "x": 1845,
-                "y": 200
+                "x": 1852,
+                "y": 205
               }
             ]
           }
@@ -7923,6 +8555,7 @@
             "thickness": 2,
             "direction": "forward",
             "isPlayerCreated": true,
+            "publicNotes": "At the eaves of [[Mirkwood & Elvenking's Halls]], [[Gandalf the Grey]] spurred his white horse south with a stern warning not to leave the Elf-path.",
             "partyNotes": "Why ride south right when we needed our wizard most?"
           }
         },
@@ -7998,7 +8631,19 @@
             "color": "#ef4444",
             "lineStyle": "solid",
             "thickness": 3,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "[[Thranduil (Elvenking)]] led a swift spear-host out of [[Mirkwood & Elvenking's Halls]], bringing famine-relief to Long Lake before marching north to [[Siege of the Lonely Mountain|Erebor]].",
+            "waypoints": [
+              {
+                "id": "wp-thranduil-elves",
+                "x": 2280,
+                "y": -36
+              }
+            ],
+            "labelPos": {
+              "x": 8,
+              "y": -4
+            }
           }
         },
         {
@@ -8014,7 +8659,8 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "none"
+            "direction": "none",
+            "publicNotes": "Elven spearmen and Dale bowmen share watch-fires across the ruined market-square, bound by gratitude after [[Thranduil (Elvenking)]] fed the survivors of [[Ruins of Lake-town (Esgaroth)|Esgaroth]]."
           }
         },
         {
@@ -8031,7 +8677,7 @@
             "lineStyle": "dashed",
             "thickness": 2,
             "direction": "forward",
-            "publicNotes": "Guided by the old thrush to the hollow above Smaug's left breast.",
+            "publicNotes": "Standing knee-deep in freezing water as Esgaroth burned, [[Bard the Bowman]] heard the old thrush's secret and loosed Girion's Black Arrow into [[Smaug the Golden]]'s bare left breast.",
             "waypoints": [
               {
                 "id": "wp-bard-smaug",
@@ -8055,6 +8701,7 @@
             "lineStyle": "dashed",
             "thickness": 2,
             "direction": "forward",
+            "publicNotes": "Descending like a tempest of green fire, [[Smaug the Golden]] torched the wooden bridges and market halls of [[Ruins of Lake-town (Esgaroth)]] before crashing down upon the town itself.",
             "waypoints": [
               {
                 "id": "wp-smaug-lake",
@@ -8078,10 +8725,11 @@
             "lineStyle": "solid",
             "thickness": 3,
             "direction": "forward",
+            "publicNotes": "By right of Girion's blood and the dragon-slaying deed, the townsfolk proclaimed [[Bard the Bowman]] captain of [[Men of Lake-town]] above the scheming [[Master of Lake-town]].",
             "waypoints": [
               {
                 "id": "wp-bard-men",
-                "x": 2322,
+                "x": 2290,
                 "y": 455
               }
             ]
@@ -8100,7 +8748,8 @@
             "color": "#64748b",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Homeless fishers, guardsmen, and merchants displaced from [[Ruins of Lake-town (Esgaroth)]] into lakeside relief huts before winter closes Long Lake in ice."
           }
         },
         {
@@ -8117,6 +8766,7 @@
             "lineStyle": "solid",
             "thickness": 3,
             "direction": "forward",
+            "publicNotes": "Refusing to abdicate after the blaze, the [[Master of Lake-town]] stays behind at Long Lake claiming trade rebuilding requires a cool political head.",
             "partyNotes": "Tried to row away with his gold while Bard defended the bridges!"
           }
         },
@@ -8136,9 +8786,10 @@
             "direction": "forward",
             "publicNotes": "Slipped down a rope from the Front Gate invisible to offer his fourteenth share for peace.",
             "partyNotes": "Riskiest—and noblest—burglary of the entire campaign!",
+            "dmNotes": "Left [[Thorin & Company]] believing he took his normal turn on watch so neither guard nor ally could stay his hand.",
             "labelPos": {
-              "x": 0,
-              "y": 32
+              "x": -14,
+              "y": 24
             }
           }
         },
@@ -8155,7 +8806,14 @@
             "color": "#64748b",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "[[Bilbo Baggins]] slips [[Bilbo's \"Magic\" Ring|his golden ring]] onto a finger whenever scouts, spiders, or watching sentries bar his path — even sneaking past Bombur on watch.",
+            "partyNotes": "Only [[Gandalf the Grey]] and [[Balin]] suspect how cleanly the burglar vanishes at will.",
+            "dmNotes": "Secretly bound to [[The Necromancer (Dol Guldur)]]; every slide onto Bilbo's finger deepens his private burden.",
+            "labelPos": {
+              "x": -48,
+              "y": 20
+            }
           }
         },
         {
@@ -8171,7 +8829,19 @@
             "color": "#64748b",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Even small hobbit burglars wear princely elf-mail and First Age Gondolin steel as dawn breaks over Dale.",
+            "waypoints": [
+              {
+                "id": "wp-bilbo-sting",
+                "x": 2685,
+                "y": 966
+              }
+            ],
+            "labelPos": {
+              "x": 6,
+              "y": 0
+            }
           }
         },
         {
@@ -8188,6 +8858,7 @@
             "lineStyle": "solid",
             "thickness": 3,
             "direction": "forward",
+            "publicNotes": "Inside the Great Gate of [[The Lonely Mountain (Erebor)]], [[Thorin Oakenshield]] directed dwarven stonemasons to stack a thick dry-stone barricade crowned with shields and spears.",
             "labelPorts": [
               {
                 "id": "lp-front-gate",
@@ -8215,6 +8886,7 @@
             "lineStyle": "solid",
             "thickness": 2,
             "direction": "forward",
+            "publicNotes": "Perched upon the stony western crags of [[The Lonely Mountain (Erebor)]], ancient [[Roäc the Raven]] carries swift winged messages while urging peace over treasure.",
             "waypoints": [
               {
                 "id": "wp-roac-erebor",
@@ -8237,7 +8909,12 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Manning the stone parapet and arched gate-porch of [[The Lonely Mountain (Erebor)]], [[Thorin & Company]] keep watchfires burning night and day against the Dale camp.",
+            "labelPos": {
+              "x": 58,
+              "y": 28
+            }
           }
         },
         {
@@ -8253,7 +8930,8 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Architect of [[Thorin & Company]]'s quest from the doorstep of Bag End to the doorstep of Erebor — and soon their herald of warning on the field."
           }
         },
         {
@@ -8270,6 +8948,7 @@
             "lineStyle": "solid",
             "thickness": 2,
             "direction": "forward",
+            "publicNotes": "[[Thorin Oakenshield]] placed a gleaming elven hauberk of *mithril*-steel from Erebor's royal armory upon [[Bilbo Baggins]] as earnest of [[Thorin & Company]]'s bond.",
             "labelPos": {
               "x": -24,
               "y": 0
@@ -8289,7 +8968,9 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "none"
+            "direction": "none",
+            "publicNotes": "Silver-bearded look-out man of [[Thorin & Company]], steady counsel in the dark and faithful steward of dwarven memory.",
+            "dmNotes": "Later leads an ill-fated expedition to Moria — his lifelong loyalty never wavers."
           }
         },
         {
@@ -8305,7 +8986,8 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "none"
+            "direction": "none",
+            "publicNotes": "Sharpest eyes and swiftest boots of [[Thorin & Company]], scouting the crags, river-fords, and upper ledges of Erebor ahead of their elder kin."
           }
         }
       ]
@@ -8316,40 +8998,40 @@
       "id": "bm-shire-rivendell",
       "label": "The Shire & Rivendell",
       "centerX": 385,
-      "centerY": 370,
-      "zoom": 0.94,
+      "centerY": 285,
+      "zoom": 0.86,
       "playerVisible": true
     },
     {
       "id": "bm-misty-beorn",
       "label": "Misty Mts & Beorn",
-      "centerX": 1380,
-      "centerY": 455,
-      "zoom": 0.82,
+      "centerX": 1420,
+      "centerY": 500,
+      "zoom": 0.68,
       "playerVisible": true
     },
     {
       "id": "bm-mirkwood-laketown",
       "label": "Mirkwood & Lake-town",
-      "centerX": 2050,
-      "centerY": 560,
-      "zoom": 0.72,
+      "centerX": 2070,
+      "centerY": 445,
+      "zoom": 0.64,
       "playerVisible": true
     },
     {
       "id": "bm-siege-erebor",
       "label": "Siege of Erebor",
-      "centerX": 3120,
-      "centerY": 600,
-      "zoom": 0.7,
+      "centerX": 3320,
+      "centerY": 675,
+      "zoom": 0.6,
       "playerVisible": true
     },
     {
       "id": "bm-northern-shadow",
       "label": "Northern Shadow Muster",
-      "centerX": 3340,
-      "centerY": -120,
-      "zoom": 0.88,
+      "centerX": 3120,
+      "centerY": -65,
+      "zoom": 0.74,
       "playerVisible": false
     }
   ],
@@ -8383,6 +9065,25 @@
             "portrait": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIj4gPGRlZnM+IDxyYWRpYWxHcmFkaWVudCBpZD0iYmdTaGlyZSIgY3g9IjUwJSIgY3k9IjQyJSIgcj0iNjAlIj4gPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzNhN2Q0NCIvPiA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMxNDM2MjIiLz4gPC9yYWRpYWxHcmFkaWVudD4gPC9kZWZzPiA8Y2lyY2xlIGN4PSI2MCIgY3k9IjYwIiByPSI1OCIgZmlsbD0idXJsKCNiZ1NoaXJlKSIgc3Ryb2tlPSIjZDRhMzczIiBzdHJva2Utd2lkdGg9IjQiLz4gPCEtLSBIaWxsIHR1cmYgYXJjaCAtLT4gPHBhdGggZD0iTTEyIDg4IFE2MCAxMiAxMDggODggWiIgZmlsbD0iIzFlNGQyYiIgc3Ryb2tlPSIjODRhOThjIiBzdHJva2Utd2lkdGg9IjEuNSIvPiA8IS0tIEJyaWNrIGZyYW1lIC0tPiA8Y2lyY2xlIGN4PSI2MCIgY3k9IjY0IiByPSIyOSIgZmlsbD0iI2E0NGEzZiIgc3Ryb2tlPSIjZjZiZDYwIiBzdHJva2Utd2lkdGg9IjIiLz4gPCEtLSBJY29uaWMgZW1lcmFsZCBCYWcgRW5kIHJvdW5kIGRvb3IgLS0+IDxjaXJjbGUgY3g9IjYwIiBjeT0iNjQiIHI9IjI0IiBmaWxsPSIjMmQ2YTRmIiBzdHJva2U9IiNiN2U0YzciIHN0cm9rZS13aWR0aD0iMiIvPiA8bGluZSB4MT0iNDgiIHkxPSI0MyIgeDI9IjQ4IiB5Mj0iODUiIHN0cm9rZT0iIzFiNDMzMiIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4gPGxpbmUgeDE9IjYwIiB5MT0iNDAiIHgyPSI2MCIgeTI9Ijg4IiBzdHJva2U9IiMxYjQzMzIiIHN0cm9rZS13aWR0aD0iMS41Ii8+IDxsaW5lIHgxPSI3MiIgeTE9IjQzIiB4Mj0iNzIiIHkyPSI4NSIgc3Ryb2tlPSIjMWI0MzMyIiBzdHJva2Utd2lkdGg9IjEuNSIvPiA8IS0tIENlbnRlcmVkIGJyYXNzIGRvb3Jrbm9iIC0tPiA8Y2lyY2xlIGN4PSI2MCIgY3k9IjY0IiByPSI0LjUiIGZpbGw9IiNmZmQxNjYiIHN0cm9rZT0iIzdmNGYyNCIgc3Ryb2tlLXdpZHRoPSIxLjMiLz4gPCEtLSBUd2luIFJpdmVuZGVsbCBzdGFycyBhYm92ZSB0aGUgaGlsbCAtLT4gPHBvbHlnb24gcG9pbnRzPSI2MCwxMiA2Mi41LDE5IDY5LjUsMTkgNjQsMjMuNSA2NiwzMC41IDYwLDI2IDU0LDMwLjUgNTYsMjMuNSA1MC41LDE5IDU3LjUsMTkiIGZpbGw9IiNmZWYzYzciLz4gPC9zdmc+",
             "groupIcon": "Compass",
             "groupSubtitle": "Tooks & Bagginses",
+            "loreCallouts": {
+              "public": {
+                "visible": true,
+                "offsetX": 25,
+                "offsetY": -150,
+                "width": 310,
+                "height": 118,
+                "tetherParentAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight",
+                "tetherLineStyle": "solid"
+              }
+            },
             "publicNotes": "The quiet Hobbit-hole and morning seed-cakes Bilbo left behind on [[Bag End (The Shire)]]."
           }
         },
@@ -8430,6 +9131,23 @@
               "Scroll"
             ],
             "partyNotes": "Still tucked inside his coat lining beneath the mithril mail-coat.",
+            "loreCallouts": {
+              "party": {
+                "visible": true,
+                "offsetX": -42,
+                "offsetY": 225,
+                "width": 340,
+                "height": 120,
+                "tetherParentAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                }
+              }
+            },
             "publicNotes": "Signed letter from [[Thorin Oakenshield]] promising one-fourteenth of net profit — left on the mantelpiece in haste without a single pocket-handkerchief!"
           }
         },
@@ -8736,6 +9454,25 @@
             "dmNotes": "Though blinded by gold-lust tonight, the sight of [[Goblins of the North]] and [[Wild Wargs of the North]] overrunning Dale will break his madness—he will charge forth crying *\"To me! O my kinsfolk!\"* in a heroic final stand.",
             "partyNotes": "Refuses to part with a single coin while armed hosts camp in Dale; even [[Balin]] and [[Fíli & Kíli]] walk on eggshells around him right now.",
             "bgColor": "#fef3c7",
+            "loreCallouts": {
+              "pov": {
+                "visible": true,
+                "offsetX": -25,
+                "offsetY": 185,
+                "width": 300,
+                "height": 132,
+                "tetherParentAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight",
+                "tetherLineStyle": "solid"
+              }
+            },
             "publicNotes": "Self-proclaimed King under the Mountain, grandson of Thrór. Clad in royal mail inside [[The Lonely Mountain (Erebor)]], consumed by fierce dragon-sickness over the hoard and searching obsessively for [[The Arkenstone of Thráin]] while awaiting [[Dáin Ironfoot]]."
           }
         }
@@ -8754,7 +9491,8 @@
             "color": "#10b981",
             "lineStyle": "dotted",
             "thickness": 2,
-            "direction": "reverse"
+            "direction": "reverse",
+            "publicNotes": "Whenever rain beats against stone or goblins howl in the dark, [[Bilbo Baggins|Bilbo]] dreams of his copper kettle whistling over the hob in [[Bag End (The Shire)]]."
           }
         },
         {
@@ -8770,7 +9508,8 @@
             "color": "#d97706",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Punctual arrival at the Green Dragon Inn bound [[Bilbo Baggins]] to the burglar's wage: cash on delivery, fourteen days after the end of the expedition, or funeral expenses."
           }
         },
         {
@@ -8786,7 +9525,8 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "[[Gandalf the Grey]] scratched the burglar's rune upon Bilbo's green round door, seeing Tookish bravery slumbering behind comfortable Shire manners."
           }
         },
         {
@@ -8802,7 +9542,8 @@
             "color": "#64748b",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Small-forged elf-mail of *mithril* hidden beneath his ragged hobbit tweed gives [[Bilbo Baggins|Bilbo]] quiet confidence when approaching angry camps."
           }
         },
         {
@@ -8819,6 +9560,7 @@
             "lineStyle": "dashed",
             "thickness": 2,
             "direction": "forward",
+            "publicNotes": "Even after slipping past giant spiders and elven guards, [[Bilbo Baggins]] withheld the secret of [[Bilbo's \"Magic\" Ring]] from the Company until Mirkwood.",
             "waypoints": [
               {
                 "id": "wp-sbilbo-ring",
@@ -8841,7 +9583,8 @@
             "color": "#8b5cf6",
             "lineStyle": "dashed",
             "thickness": 2.5,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Claiming [[The Arkenstone of Thráin]] in lieu of all other treasure, Bilbo stowed its pale heart-fire inside his pack while dragonsmoke drifted across the cavern."
           }
         },
         {
@@ -8857,7 +9600,8 @@
             "color": "#3b82f6",
             "lineStyle": "solid",
             "thickness": 2.5,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Delivered in the chill mist of [[Bard the Bowman]]'s camp tent as proof of goodwill — asking only that bloodshed before the Gate be stopped."
           }
         },
         {
@@ -8873,7 +9617,25 @@
             "color": "#ef4444",
             "lineStyle": "dashed",
             "thickness": 2,
-            "direction": "reverse"
+            "direction": "reverse",
+            "publicNotes": "Every dwarf ransacked the dark hoard by torchlight on [[Thorin Oakenshield]]'s command, never dreaming their burglar carried [[The Arkenstone of Thráin]] down the rope.",
+            "loreCallouts": {
+              "public": {
+                "visible": true,
+                "offsetX": 165,
+                "offsetY": -255,
+                "width": 310,
+                "height": 142,
+                "tetherParentAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.25
+                }
+              }
+            }
           }
         }
       ]
@@ -9029,6 +9791,35 @@
                 "showLabel": true
               }
             ],
+            "loreCallouts": {
+              "dm": {
+                "visible": true,
+                "offsetX": -32,
+                "offsetY": 190,
+                "width": 335,
+                "height": 172,
+                "customPorts": [
+                  {
+                    "id": "cp-ring-lore-weight",
+                    "side": "right",
+                    "offset": 0.5,
+                    "label": "Shadow Pull",
+                    "color": "#a855f7",
+                    "visibility": "public",
+                    "showLabel": true
+                  }
+                ],
+                "tetherParentAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight"
+              }
+            },
             "publicNotes": "Plain golden ring found on the cold tunnel floor near [[Gollum]]'s lake, rendering [[Bilbo Baggins]] completely invisible save for a faint shadow in full noon sun."
           }
         },
@@ -9078,8 +9869,8 @@
           "id": "sb-ring-weight",
           "type": "entity",
           "position": {
-            "x": 1095,
-            "y": 495
+            "x": 1135,
+            "y": 525
           },
           "data": {
             "label": "Cold Weight in the Pocket",
@@ -9108,7 +9899,8 @@
             "color": "#8b5cf6",
             "lineStyle": "dashed",
             "thickness": 2,
-            "direction": "bidirectional"
+            "direction": "bidirectional",
+            "dmNotes": "Cornered beside the icy lake, [[Gollum]] staked the path out of Goblin-town against Bilbo's strange question in [[Riddles in the Dark]]."
           }
         },
         {
@@ -9124,7 +9916,8 @@
             "color": "#38bdf8",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "dmNotes": "Even as [[Bilbo's \"Magic\" Ring]] shrank to fit a hobbit's cold finger, it quietly expanded and slipped from Gollum when it wished to be found."
           }
         },
         {
@@ -9140,7 +9933,8 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "dmNotes": "Sparing [[Gollum]] in [[Bilbo's Pity in the Dark]] binds Hobbit and fallen Stoor together until the Cracks of Doom sixty-odd years hence."
           }
         },
         {
@@ -9156,7 +9950,8 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "dmNotes": "Because Bilbo began his ownership with mercy rather than murder, [[Bilbo's \"Magic\" Ring]] takes far longer to corrupt his spirit."
           }
         },
         {
@@ -9173,13 +9968,33 @@
             "lineStyle": "dashed",
             "thickness": 2.5,
             "direction": "bidirectional",
+            "dmNotes": "Forged in secret fire to command all Great Rings: as [[The Necromancer (Dol Guldur)]] rises again, his One Ring feels the distant pull of its true Master.",
             "waypoints": [
               {
                 "id": "wp-sring-master",
                 "x": 960,
                 "y": 205
               }
-            ]
+            ],
+            "loreCallouts": {
+              "dm": {
+                "visible": true,
+                "offsetX": 115,
+                "offsetY": -258,
+                "width": 320,
+                "height": 146,
+                "tetherParentAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.25
+                },
+                "tetherPathStyle": "straight",
+                "tetherLineStyle": "solid"
+              }
+            }
           }
         },
         {
@@ -9187,7 +10002,7 @@
           "type": "dndEdge",
           "source": "sb-ring-core",
           "target": "sb-ring-weight",
-          "sourceHandle": "cp-ring-master",
+          "sourceHandle": "cp-ring-lore-weight",
           "targetHandle": "l",
           "data": {
             "label": "Clings to Bearer",
@@ -9196,13 +10011,8 @@
             "lineStyle": "dashed",
             "thickness": 2,
             "direction": "forward",
-            "waypoints": [
-              {
-                "id": "wp-sring-weight",
-                "x": 955,
-                "y": 450
-              }
-            ]
+            "dmNotes": "Wired visually from the DM Lore Box's custom Shadow Pull port while remaining entity-true to [[Bilbo's \"Magic\" Ring]]: [[Cold Weight in the Pocket]] whispers whenever danger threatens.",
+            "sourceLoreSection": "dm"
           }
         }
       ]
@@ -9237,7 +10047,25 @@
             "portrait": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIj4gPGRlZnM+IDxyYWRpYWxHcmFkaWVudCBpZD0iYmdEb2wiIGN4PSI1MCUiIGN5PSI0NiUiIHI9IjU4JSI+IDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM0YzFkOTUiLz4gPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMGYwNzIwIi8+IDwvcmFkaWFsR3JhZGllbnQ+IDwvZGVmcz4gPGNpcmNsZSBjeD0iNjAiIGN5PSI2MCIgcj0iNTgiIGZpbGw9InVybCgjYmdEb2wpIiBzdHJva2U9IiNhNzhiZmEiIHN0cm9rZS13aWR0aD0iMy41Ii8+IDwhLS0gRGFyayBUb3dlciBTcGlyZSAtLT4gPHBvbHlnb24gcG9pbnRzPSI0NCwxMDQgNTEsNDQgNjAsMzQgNjksNDQgNzYsMTA0IiBmaWxsPSIjMWUxYjRiIiBzdHJva2U9IiM3YzNhZWQiIHN0cm9rZS13aWR0aD0iMS44Ii8+IDwhLS0gVW5zZWVuIFNsaXQgRW1iZXIgLS0+IDxlbGxpcHNlIGN4PSI2MCIgY3k9IjY0IiByeD0iMTQiIHJ5PSI3IiBmaWxsPSIjZWY0NDQ0IiBvcGFjaXR5PSIwLjg4Ii8+IDxyZWN0IHg9IjU4IiB5PSI1NyIgd2lkdGg9IjQiIGhlaWdodD0iMTQiIHJ4PSIyIiBmaWxsPSIjMTExODI3Ii8+IDwhLS0gU2lsdmVyIFN0YXJsaWdodCBvZiB0aGUgV2hpdGUgQ291bmNpbCAtLT4gPHBvbHlnb24gcG9pbnRzPSI2MCwxMiA2MywyNCA3NSwyNyA2MywzMCA2MCw0MiA1NywzMCA0NSwyNyA1NywyNCIgZmlsbD0iI2UwZjJmZSIvPiA8L3N2Zz4=",
             "groupIcon": "Sparkles",
             "groupSubtitle": "Hidden Strike in the South",
-            "publicNotes": ""
+            "loreCallouts": {
+              "public": {
+                "visible": true,
+                "offsetX": -15,
+                "offsetY": -165,
+                "width": 310,
+                "height": 140,
+                "tetherParentAnchor": {
+                  "side": "left",
+                  "offset": 0.2
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.25
+                },
+                "tetherLineStyle": "solid"
+              }
+            },
+            "publicNotes": "Secret gathering of [[Lady Galadriel]], [[Gandalf the Grey]], [[Elrond]], and [[Saruman the White]] marshalling strength behind the northern expedition."
           }
         },
         {
@@ -9260,6 +10088,7 @@
             "groupHeaderAlign": "center",
             "groupIcon": "Skull",
             "groupSubtitle": "Hill of Sorcery",
+            "dmNotes": "Dark stronghold in southern Mirkwood held by [[The Necromancer (Dol Guldur)]]; where [[Thráin II in the Dungeons]] perished clutching [[Thrór's Map & Silver Key]].",
             "publicNotes": ""
           }
         },
@@ -9453,6 +10282,25 @@
               "Skull"
             ],
             "dmNotes": "Mad and dying in the pits of Dol Guldur, Thorin’s father entrusted [[Thrór's Map & Silver Key]] to Gandalf.",
+            "loreCallouts": {
+              "dm": {
+                "visible": true,
+                "offsetX": 410,
+                "offsetY": -18,
+                "width": 335,
+                "height": 132,
+                "tetherParentAnchor": {
+                  "side": "right",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "left",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight",
+                "tetherLineStyle": "solid"
+              }
+            },
             "publicNotes": ""
           }
         },
@@ -9500,7 +10348,8 @@
             "color": "#38bdf8",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "none"
+            "direction": "none",
+            "dmNotes": "[[Lady Galadriel]] backed [[Gandalf the Grey]]'s urgent plea to strike southern Mirkwood while [[Thorin Oakenshield]] crossed Wilderland."
           }
         },
         {
@@ -9516,7 +10365,8 @@
             "color": "#38bdf8",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "none"
+            "direction": "none",
+            "dmNotes": "Bearers of Nenya and Vilya united their quiet counsel beside Narya's keeper at [[The White Council]]."
           }
         },
         {
@@ -9533,6 +10383,7 @@
             "lineStyle": "dashed",
             "thickness": 2,
             "direction": "forward",
+            "dmNotes": "[[Saruman the White]] delayed action for years while quietly searching the Gladden Fields for [[Bilbo's \"Magic\" Ring|the Ruling Ring]].",
             "labelPos": {
               "x": -35,
               "y": 10
@@ -9552,7 +10403,32 @@
             "color": "#ef4444",
             "lineStyle": "solid",
             "thickness": 3,
-            "direction": "forward"
+            "direction": "forward",
+            "dmNotes": "Marshalling ancient light and ring-lore, [[The White Council]] forced [[The Necromancer (Dol Guldur)]] to abandon Mirkwood—though he merely retreated by prior design toward Mordor.",
+            "loreCallouts": {
+              "dm": {
+                "visible": true,
+                "offsetX": -35,
+                "offsetY": -395,
+                "width": 315,
+                "height": 146,
+                "tetherParentAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.45
+                },
+                "tetherWaypoints": [
+                  {
+                    "id": "tw-sgan-1",
+                    "dx": 115,
+                    "dy": -140
+                  }
+                ]
+              }
+            }
           }
         },
         {
@@ -9568,7 +10444,8 @@
             "color": "#8b5cf6",
             "lineStyle": "dashed",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "dmNotes": "Tortured in [[Fortress of Dol Guldur]], [[Thráin II in the Dungeons]] lost the last of the Seven Rings before [[Gandalf the Grey]] slipped through in disguise."
           }
         },
         {
@@ -9584,7 +10461,8 @@
             "color": "#d97706",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "dmNotes": "Fevered and blind in darkness, [[Thráin II in the Dungeons|Thráin II]] forgot even his own name, remembering only that [[Thrór's Map & Silver Key]] belonged to his son."
           }
         }
       ]
@@ -9674,6 +10552,25 @@
             },
             "dmNotes": "Though blinded by gold-lust tonight, the sight of [[Goblins of the North]] and [[Wild Wargs of the North]] overrunning Dale will break his madness—he will charge forth crying *\"To me! O my kinsfolk!\"* in a heroic final stand.",
             "partyNotes": "Refuses to part with a single coin while armed hosts camp in Dale; even [[Balin]] and [[Fíli & Kíli]] walk on eggshells around him right now.",
+            "loreCallouts": {
+              "pov": {
+                "visible": true,
+                "offsetX": -435,
+                "offsetY": -55,
+                "width": 315,
+                "height": 140,
+                "tetherParentAnchor": {
+                  "side": "left",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "right",
+                  "offset": 0.82
+                },
+                "tetherPathStyle": "straight",
+                "tetherLineStyle": "solid"
+              }
+            },
             "publicNotes": "Self-proclaimed King under the Mountain, grandson of Thrór. Clad in royal mail inside [[The Lonely Mountain (Erebor)]], consumed by fierce dragon-sickness over the hoard and searching obsessively for [[The Arkenstone of Thráin]] while awaiting [[Dáin Ironfoot]]."
           }
         },
@@ -9816,6 +10713,24 @@
               "AlertTriangle"
             ],
             "dmNotes": "Smaug’s brooding curse poisons Thorin’s mind: when [[Bilbo Baggins]] confesses giving away [[The Arkenstone of Thráin]], Thorin nearly hurls him from the Gate before [[Gandalf the Grey]] intervenes.",
+            "loreCallouts": {
+              "dm": {
+                "visible": true,
+                "offsetX": -42,
+                "offsetY": 165,
+                "width": 365,
+                "height": 150,
+                "tetherParentAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight"
+              }
+            },
             "publicNotes": ""
           }
         }
@@ -9835,7 +10750,8 @@
             "lineStyle": "solid",
             "pathStyle": "straight",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Upon his doomed march toward Moria, [[King Thrór under Mountain]] pressed the Ring and ancient map-key of Erebor into [[Thráin II (Lost Father)]]’s hand."
           }
         },
         {
@@ -9853,6 +10769,7 @@
             "pathStyle": "straight",
             "thickness": 2.5,
             "direction": "forward",
+            "publicNotes": "Missing in the dark years of wandering, [[Thráin II (Lost Father)]] left [[Thorin Oakenshield]] crowned in exile as King of Durin’s Folk.",
             "waypoints": [
               {
                 "id": "wp-stho-heir",
@@ -9876,7 +10793,39 @@
             "lineStyle": "solid",
             "pathStyle": "straight",
             "thickness": 3,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Reclaiming the deep halls of [[The Lonely Mountain (Erebor)]], [[Thorin Oakenshield]] sealed the Front Gate with stone walls and refused parley beneath foreign banners.",
+            "loreCallouts": {
+              "public": {
+                "visible": true,
+                "offsetX": 340,
+                "offsetY": -260,
+                "width": 315,
+                "height": 140,
+                "tetherParentAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.25
+                },
+                "tetherPathStyle": "straight",
+                "tetherLineStyle": "solid",
+                "tetherWaypoints": [
+                  {
+                    "id": "tw-stho-1",
+                    "dx": 91,
+                    "dy": -85
+                  },
+                  {
+                    "id": "tw-stho-2",
+                    "dx": 418,
+                    "dy": -85
+                  }
+                ]
+              }
+            }
           }
         },
         {
@@ -9893,7 +10842,8 @@
             "lineStyle": "solid",
             "pathStyle": "straight",
             "thickness": 2,
-            "direction": "none"
+            "direction": "none",
+            "publicNotes": "Youngest of the Company and next in the line of Durin, [[Fíli & Kíli]] never quailed beneath dragon-shadow or siege-watch."
           }
         },
         {
@@ -9910,7 +10860,8 @@
             "lineStyle": "solid",
             "pathStyle": "straight",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Swift ravens of Ravenhill carried Thorin’s urgent seal to [[Dáin Ironfoot]] in the Iron Hills: come with steel to break the blockade."
           }
         },
         {
@@ -9929,11 +10880,12 @@
             "thickness": 2,
             "direction": "forward",
             "isHidden": true,
+            "dmNotes": "Until the Battle of Five Armies shatters the spell of dragon-sickness, greed turns [[Thorin Oakenshield]] suspicious even toward [[Bilbo Baggins]].",
             "waypoints": [
               {
                 "id": "wp-stho-madness",
-                "x": 1005,
-                "y": 505
+                "x": 985,
+                "y": 535
               }
             ]
           }
@@ -10024,6 +10976,31 @@
               "AlertTriangle"
             ],
             "dmNotes": "One bare unarmored patch amidst Smaug’s diamond waistcoat—spied by Bilbo’s sharp eyes while boasting.",
+            "loreCallouts": {
+              "dm": {
+                "visible": true,
+                "offsetX": -480,
+                "offsetY": 195,
+                "width": 325,
+                "height": 122,
+                "tetherParentAnchor": {
+                  "side": "left",
+                  "offset": 0.65
+                },
+                "tetherBoxAnchor": {
+                  "side": "right",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight",
+                "tetherWaypoints": [
+                  {
+                    "id": "tw-smaug-patch",
+                    "dx": -95,
+                    "dy": 210
+                  }
+                ]
+              }
+            },
             "publicNotes": ""
           }
         },
@@ -10139,7 +11116,25 @@
             "color": "#ef4444",
             "lineStyle": "dashed",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "dmNotes": "Counting every chalice across his vast bed of gold, [[Smaug the Golden]] missed the [[Stolen Two-Handled Cup]] within minutes and blasted the mountainside in flame.",
+            "loreCallouts": {
+              "dm": {
+                "visible": true,
+                "offsetX": -150,
+                "offsetY": -185,
+                "width": 315,
+                "height": 142,
+                "tetherParentAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.45
+                }
+              }
+            }
           }
         },
         {
@@ -10155,7 +11150,8 @@
             "color": "#dc2626",
             "lineStyle": "dashed",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "dmNotes": "Flattered by a hobbit's riddles, [[Smaug the Golden]] rolled high to display his jewel-encrusted belly — revealing the [[Bare Hollow of Left Breast]]."
           }
         },
         {
@@ -10172,6 +11168,7 @@
             "lineStyle": "solid",
             "thickness": 3,
             "direction": "reverse",
+            "dmNotes": "With the moon rising behind burning towers, [[Bard the Bowman]] drew his great yew bow to his ear and buried the Black Arrow deep inside the [[Bare Hollow of Left Breast]].",
             "labelPorts": [
               {
                 "id": "source",
@@ -10197,7 +11194,8 @@
             "color": "#3b82f6",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "dmNotes": "Perched directly upon [[Bard the Bowman]]'s shoulder amid the ash, the [[Old Thrush of Erebor]] translated Bilbo's secret in the forgotten speech of Dale."
           }
         },
         {
@@ -10214,6 +11212,7 @@
             "lineStyle": "dashed",
             "thickness": 2,
             "direction": "forward",
+            "dmNotes": "With a screech that split the night, [[Smaug the Golden]] dropped like a shooting star onto [[Ruins of Lake-town (Esgaroth)]], quenching his fire forever in freezing waters.",
             "waypoints": [
               {
                 "id": "wp-smaug-lake",
@@ -10252,7 +11251,7 @@
             "groupHeaderAlign": "left",
             "groupIcon": "Anchor",
             "groupSubtitle": "Survivors on Long Lake",
-            "publicNotes": ""
+            "publicNotes": "Wind-chilled lakeside camp beside charred pilings where [[Bard the Bowman]] rallied the homeless folk of [[Ruins of Lake-town (Esgaroth)]]."
           }
         },
         {
@@ -10354,6 +11353,24 @@
             "dmNotes": "Already succumbing to dragon-sickness from afar; if given reconstruction gold after the battle, he will abscond into the wild and perish of starvation.",
             "partyNotes": "Do NOT let any chest of gold pass directly into this man's hands—he only cares about tolls and saving his title from [[Bard the Bowman]].",
             "bgColor": "#fef9c3",
+            "loreCallouts": {
+              "dm": {
+                "visible": true,
+                "offsetX": -20,
+                "offsetY": 255,
+                "width": 315,
+                "height": 146,
+                "tetherParentAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight"
+              }
+            },
             "publicNotes": "Calculating merchant-magistrate of [[Ruins of Lake-town (Esgaroth)]]. Tried to flee in his gilded boat during [[Smaug the Golden]]'s attack, then redirected the crowd's anger toward [[Thorin & Company]] to save his own skin."
           }
         },
@@ -10373,6 +11390,25 @@
               "Crosshair",
               "Trophy"
             ],
+            "loreCallouts": {
+              "public": {
+                "visible": true,
+                "offsetX": -15,
+                "offsetY": 255,
+                "width": 315,
+                "height": 140,
+                "tetherParentAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight",
+                "tetherLineStyle": "solid"
+              }
+            },
             "publicNotes": "Forged in Dale under Thrór; recovered from the Great Dragon’s chest where Smaug plunged into Long Lake."
           }
         },
@@ -10518,7 +11554,15 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "After rescuing elders from frozen pilings of [[Ruins of Lake-town (Esgaroth)]], [[Men of Lake-town]] assembled armor and spears under Dale banners.",
+            "waypoints": [
+              {
+                "id": "wp-sbard-rallied",
+                "x": 500,
+                "y": 282
+              }
+            ]
           }
         },
         {
@@ -10534,7 +11578,8 @@
             "color": "#64748b",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Passed down from Girion Lord of Dale: the one iron-feathered arrow that never failed [[Bard the Bowman]]'s draw."
           }
         },
         {
@@ -10550,7 +11595,8 @@
             "color": "#ef4444",
             "lineStyle": "solid",
             "thickness": 2.5,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Crowds beside the charred shore cheered *\"King Bard!\"*, begging Girion's heir to lead [[Men of Lake-town]] north toward the Mountain."
           }
         },
         {
@@ -10566,7 +11612,16 @@
             "color": "#ef4444",
             "lineStyle": "dashed",
             "thickness": 2,
-            "direction": "reverse"
+            "direction": "reverse",
+            "publicNotes": "Clinging to ledgers and gilded barges, the [[Master of Lake-town]] deftly turned common grief against the dwarves to save his own skin.",
+            "dmNotes": "Wait until aftermath — when entrusted with gold from Dale to rebuild Esgaroth, he steals the Dragon-sickness hoard and dies in the Waste!",
+            "waypoints": [
+              {
+                "id": "wp-sbard-scorn",
+                "x": 715,
+                "y": 342
+              }
+            ]
           }
         },
         {
@@ -10582,7 +11637,15 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2.5,
-            "direction": "none"
+            "direction": "none",
+            "publicNotes": "Having received grain, tents, and skilled elven wrights from [[Thranduil (Elvenking)]], [[Bard the Bowman]] swore fair counsel beside the woodland spears.",
+            "waypoints": [
+              {
+                "id": "wp-sbard-pact",
+                "x": 1410,
+                "y": 205
+              }
+            ]
           }
         },
         {
@@ -10598,7 +11661,25 @@
             "color": "#3b82f6",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Resting inside an embroidered velvet scrip at [[Bard the Bowman]]'s side, [[The Arkenstone of Thráin]] is worth a king's ransom at sunrise parley.",
+            "loreCallouts": {
+              "public": {
+                "visible": true,
+                "offsetX": -255,
+                "offsetY": 165,
+                "width": 315,
+                "height": 138,
+                "tetherParentAnchor": {
+                  "side": "bottom",
+                  "offset": 0.35
+                },
+                "tetherBoxAnchor": {
+                  "side": "top",
+                  "offset": 0.65
+                }
+              }
+            }
           }
         }
       ]
@@ -10636,6 +11717,7 @@
             "groupBannerPosition": "top",
             "groupIcon": "Crown",
             "groupSubtitle": "Northern Mirkwood",
+            "dmNotes": "Deep beech-pillared caverns guarded by enchanted woodland gates and Forest River water-locks under [[Thranduil (Elvenking)]].",
             "publicNotes": ""
           }
         },
@@ -10756,7 +11838,7 @@
           "id": "sb-thr-gems",
           "type": "entity",
           "position": {
-            "x": 1150,
+            "x": 1235,
             "y": 295
           },
           "data": {
@@ -10768,6 +11850,25 @@
               "Scale"
             ],
             "dmNotes": "Starlight gems fashioned for Thranduil by ancient dwarves—never fully paid back, fueling distrust between Elf and Dwarf.",
+            "loreCallouts": {
+              "dm": {
+                "visible": true,
+                "offsetX": -30,
+                "offsetY": -200,
+                "width": 310,
+                "height": 140,
+                "tetherParentAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight",
+                "tetherLineStyle": "solid"
+              }
+            },
             "publicNotes": ""
           }
         },
@@ -10775,7 +11876,7 @@
           "id": "sb-thr-barrels",
           "type": "entity",
           "position": {
-            "x": 1150,
+            "x": 1235,
             "y": 520
           },
           "data": {
@@ -10805,7 +11906,8 @@
             "color": "#ef4444",
             "lineStyle": "dashed",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "dmNotes": "Held in separate dark cells after refusing to reveal their true errand inside Mirkwood to [[Thranduil (Elvenking)]]."
           }
         },
         {
@@ -10821,7 +11923,8 @@
             "color": "#ef4444",
             "lineStyle": "solid",
             "thickness": 3,
-            "direction": "forward"
+            "direction": "forward",
+            "dmNotes": "Turning south toward Esgaroth first to bring autumn relief before marching up the River Running with [[Wood-elves of Mirkwood]]."
           }
         },
         {
@@ -10837,7 +11940,8 @@
             "color": "#3b82f6",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "dmNotes": "White jewels of starlight silver withheld in Erebor's old treasury shape [[Thranduil (Elvenking)]]'s claim — alongside his deep love of old silver."
           }
         },
         {
@@ -10854,13 +11958,32 @@
             "lineStyle": "dotted",
             "thickness": 2,
             "direction": "forward",
+            "dmNotes": "[[Galion's Empty Wine Barrels]] tumbled straight through the trapdoor cellar-stream while an invisible burglar clung atop the corks.",
             "waypoints": [
               {
                 "id": "wp-sthr-barrels",
-                "x": 1020,
+                "x": 1060,
                 "y": 650
               }
-            ]
+            ],
+            "loreCallouts": {
+              "dm": {
+                "visible": true,
+                "offsetX": 165,
+                "offsetY": 85,
+                "width": 315,
+                "height": 138,
+                "tetherParentAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "top",
+                  "offset": 0.35
+                },
+                "tetherLineStyle": "dotted"
+              }
+            }
           }
         }
       ]
@@ -10897,6 +12020,25 @@
             "groupBannerCoverage": 100,
             "groupBannerFit": "cover",
             "groupBannerPosition": "center",
+            "loreCallouts": {
+              "public": {
+                "visible": true,
+                "offsetX": 495,
+                "offsetY": 550,
+                "width": 325,
+                "height": 136,
+                "tetherParentAnchor": {
+                  "side": "bottom",
+                  "offset": 0.81
+                },
+                "tetherBoxAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherPathStyle": "straight",
+                "tetherLineStyle": "solid"
+              }
+            },
             "publicNotes": "Lakeside camp where starving survivors of [[Ruins of Lake-town (Esgaroth)]] shelter in newly built timber huts aided by [[Wood-elves of Mirkwood]]."
           }
         },
@@ -10952,6 +12094,24 @@
               "TreePine",
               "Heart"
             ],
+            "partyNotes": "Smells like pine shavings and warm oat-bread — [[Bard the Bowman]] insisted women and wounded elders receive winter huts first.",
+            "loreCallouts": {
+              "party": {
+                "visible": true,
+                "offsetX": 30,
+                "offsetY": 210,
+                "width": 358,
+                "height": 132,
+                "tetherParentAnchor": {
+                  "side": "bottom",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                }
+              }
+            },
             "publicNotes": "Warm timber huts and grain stores erected by elven wrights sent ahead by [[Thranduil (Elvenking)]] to shelter Lake-town elders and children before winter snows."
           }
         },
@@ -11099,7 +12259,8 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Rescued by boat and raft out of blackened reeds, homeless families moved inside [[Elven Relief Tents & Carpenters]] along the northern shore."
           }
         },
         {
@@ -11115,7 +12276,8 @@
             "color": "#10b981",
             "lineStyle": "solid",
             "thickness": 2,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Pole-boats manned by [[Lake-town Bargemen & Raft-elves]] glide day and night bringing salt-fish and dried corn from woodland stores."
           }
         },
         {
@@ -11131,7 +12293,8 @@
             "color": "#ef4444",
             "lineStyle": "dashed",
             "thickness": 2,
-            "direction": "reverse"
+            "direction": "reverse",
+            "publicNotes": "Quietly diverting winter stores around his private pavilion, the [[Master of Lake-town]] complains loudly of dwarven promises while counting gold."
           }
         },
         {
@@ -11147,7 +12310,33 @@
             "color": "#ef4444",
             "lineStyle": "solid",
             "thickness": 2.5,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Routing spare timber, salted rations, and winter pelts from [[Lake-town Bargemen & Raft-elves]] before the Long Lake freezes solid.",
+            "waypoints": [
+              {
+                "id": "wp-sdale-bard-supplies",
+                "x": 942,
+                "y": 120
+              }
+            ],
+            "loreCallouts": {
+              "public": {
+                "visible": true,
+                "offsetX": 145,
+                "offsetY": -175,
+                "width": 320,
+                "height": 136,
+                "tetherParentAnchor": {
+                  "side": "top",
+                  "offset": 0.5
+                },
+                "tetherBoxAnchor": {
+                  "side": "bottom",
+                  "offset": 0.28
+                },
+                "tetherPathStyle": "straight"
+              }
+            }
           }
         },
         {
@@ -11163,7 +12352,8 @@
             "color": "#ef4444",
             "lineStyle": "solid",
             "thickness": 3,
-            "direction": "forward"
+            "direction": "forward",
+            "publicNotes": "Two hundred tall bowmen and spears form up behind [[Bard the Bowman]] leaving elders and carpenters guarding [[Long Lake Relief Shore]]."
           }
         },
         {
@@ -11180,6 +12370,7 @@
             "lineStyle": "solid",
             "thickness": 2,
             "direction": "forward",
+            "publicNotes": "Sentries walk the lakeside palisades guarding kin at [[Ruins of Lake-town (Esgaroth)]] against river-wolves while the main host marches north.",
             "waypoints": [
               {
                 "id": "wp-sdale-men-shore-1",

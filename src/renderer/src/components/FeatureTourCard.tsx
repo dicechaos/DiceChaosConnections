@@ -160,7 +160,7 @@ export default function FeatureTourCard({
       title: '5. 2nd-Screen TV & Campaign Dossiers',
       Icon: Share2,
       description:
-        'Pop out a live Player Screen for a second monitor or TV (right-click any card to Spotlight it), sync player Theory Pins via Player .json, or export an Obsidian Vault, PDF Campaign Bible, or theme-stamped PNG.',
+        'Pop out a live Player Screen for a second monitor or TV (right-click any card to Spotlight it), sync player Theory Pins via Player .dcmind, or export an Obsidian Vault, PDF Campaign Bible, or theme-stamped PNG.',
       actionLabel: 'Open Share & Dossiers',
       isActiveState: false,
       onAction: onOpenShareDossiers

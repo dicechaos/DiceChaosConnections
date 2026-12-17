@@ -1,23 +1,36 @@
 import { SubMapDocument } from '../types'
 import {
   BARON_TOKEN_ART,
+  BLIND_WALK_BANNER_ART,
+  CALADAN_ATREIDES_BANNER_ART,
+  CHANI_TOKEN_ART,
   EMPEROR_TOKEN_ART,
   FREMEN_DESERT_BANNER_ART,
+  GIEDI_PRIME_BANNER_ART,
+  HAYT_TOKEN_ART,
+  IRULAN_TOKEN_ART,
   JESSICA_TOKEN_ART,
   PAUL_TOKEN_ART,
   SHAI_HULUD_BANNER_ART,
   STILGAR_TOKEN_ART
 } from './duneArt'
+import { DUNE_MESSIAH_SUB_MAPS } from './duneSubMapsMessiah'
 
 /**
- * 7 Canonized Nested Sub-Maps for Dune (Book 1, 1965):
- *   1. Paul Atreides (Player-Visible · Dark Arcane · Radial Command & Prescience Web)
- *      1b. Level-2 Inception inside Paul's map: The Terrible Purpose (Private · Dark Arcane · Branching Vision Tree)
- *   2. Lady Jessica (Private DM-Only · Dark Arcane · Dual-Column Bene Gesserit & Secret Lineage Web)
- *   3. Baron Vladimir Harkonnen (Private DM-Only · Detective Corkboard · Red-String Conspiracy Board w/ Meta-Links)
- *   4. Dr. Wellington Yueh (Private DM-Only · Modern Studio · Symmetrical Straight-Line Tactical Schematic)
- *   5. Stilgar (Player-Visible · Parchment & Ink · Sietch Tabr Hierarchy & Desert Ecology w/ Sub-Groups)
- *   6. Padishah Emperor Shaddam IV (Player-Visible · Modern Studio · Equilateral Imperium Power Triad)
+ * 17 Canonized Nested Sub-Maps for Dune: Chronicles of Muad'Dib (Dune & Messiah):
+ *   Book I Upgraded + Level 2 & Level 3 Inception:
+ *     1.  Paul Atreides / Emperor Muad'Dib (Player-Visible · Dark Arcane)
+ *     1b. Level-2 Inception: Prescient Nexus — The Terrible Purpose (Private · Dark Arcane)
+ *     1c. Level-3 Inception: The Blind Walk & Birth of the Twins (Private · Parchment & Ink)
+ *     2.  Lady Jessica (Private · Dark Arcane)
+ *     3.  Baron Vladimir Harkonnen — Kanly & Ghost in Alia (Private · Detective Corkboard)
+ *     4.  Dr. Wellington Yueh (Private · Modern Studio)
+ *     5.  Stilgar — Sietch Tabr & Guardianship (Player-Visible · Parchment & Ink)
+ *     6.  Padishah Emperor Shaddam IV — Exile & Fall (Player-Visible · Modern Studio)
+ *   Dune Messiah Character POVs (5) & Group Nested Maps (4) imported from duneSubMapsMessiah.ts:
+ *     7.  Princess Irulan Corrino (Corkboard)   10. Alia Atreides (Arcane)
+ *     8.  Chani (Parchment)                    11. Scytale (Corkboard)
+ *     9.  Hayt / Duncan Ghola (Modern)        +4 Group Nested Maps (Atreides, Arrakeen, Wallach IX, Tleilax/Guild)
  */
 export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
   // ==========================================================================
@@ -35,7 +48,7 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
         type: 'entity',
         position: { x: 860, y: 460 },
         data: {
-          label: "Paul Atreides (Muad'Dib)",
+          label: "Emperor Paul Muad'Dib",
           entityType: 'PC',
           linkedEntityId: 'dune-paul',
           shape: 'oval',
@@ -45,17 +58,40 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           bgColor: '#0f172a',
           statusIcons: ['Crown', 'Eye', 'Sparkles'],
           povNotes:
-            'Every path forward splits between revenge for [[Duke Leto Atreides]] and the wildfire fanaticism of [[The Terrible Purpose (Jihad Vision)]].',
+            'Every path forward splits between avenging [[Duke Leto Atreides]], saving [[Chani (Sayyadina)|Chani]], and escaping the wildfire fanaticism of [[The Terrible Purpose (Jihad Vision)]].',
+          loreCallouts: {
+            pov: {
+              visible: true,
+              offsetX: -395,
+              offsetY: -220,
+              width: 340,
+              height: 145,
+              tetherParentAnchor: { side: 'left', offset: 0.25 },
+              tetherBoxAnchor: { side: 'right', offset: 0.6 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dashed'
+            }
+          },
           customPorts: [
             {
               id: 'cp-paul-vision',
               side: 'right',
-              offset: 0.5,
+              offset: 0.35,
               label: 'Prescience',
               shape: 'diamond',
               color: '#38bdf8',
               visibility: 'public',
               showLabel: true
+            },
+            {
+              id: 'cp-paul-hayt',
+              side: 'right',
+              offset: 0.78,
+              label: 'Ghola Gift',
+              shape: 'ring',
+              color: '#2dd4bf',
+              visibility: 'dm',
+              showLabel: false
             },
             {
               id: 'cp-paul-blood',
@@ -216,10 +252,38 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           statusIcons: ['Eye', 'Flame', 'Hourglass'],
           subMapId: 'sub-dune-jihad-vision',
           publicNotes:
-            'A terrifying nexus of future timelines: Fremen legions sweeping across the Known Universe under the green-and-black Atreides banner.',
+            'A terrifying nexus of future timelines: Fremen legions sweeping across sixty-one billion lives beneath the green Atreides banner.\n— Princess Irulan, Manual of Muad’Dib',
           dmNotes:
-            'Hosts a Level-2 Private Inception sub-map breaking down every prescient branch and blind spot (including [[Count Hasimir Fenring]]).',
+            'Hosts a Level-2 Private Inception sub-map breaking down prescient branches, blind spots ([[Count Hasimir Fenring]]), and leading onward to Level-3 [[The Blind Walk & Birth of the Twins]].',
+          loreCallouts: {
+            public: {
+              visible: true,
+              offsetX: 310,
+              offsetY: -15,
+              width: 345,
+              height: 145,
+              tetherParentAnchor: { side: 'right', offset: 0.5 },
+              tetherBoxAnchor: { side: 'left', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'solid'
+            }
+          },
           dndFields: { questStatus: 'Active' }
+        }
+      },
+      {
+        id: 'sp-paul-hayt',
+        type: 'entity',
+        position: { x: 1620, y: 145 },
+        data: {
+          label: 'Hayt (Duncan Idaho Ghola)',
+          entityType: 'NPC',
+          linkedEntityId: 'dune-hayt',
+          shape: 'default',
+          portrait: HAYT_TOKEN_ART,
+          portraitMode: 'token',
+          povNotes:
+            'A Tleilaxu resurrection of [[Duncan Idaho (Book I)|Duncan Idaho]] sent to fracture my prescient stillness — yet his silver eyes anchor my humanity.'
         }
       }
     ],
@@ -404,6 +468,22 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           direction: 'forward',
           thickness: 2
         }
+      },
+      {
+        id: 'spe-hayt-paul',
+        type: 'dndEdge',
+        source: 'sp-paul-hayt',
+        target: 'sp-paul-core',
+        sourceHandle: 'l',
+        targetHandle: 'cp-paul-hayt',
+        data: {
+          label: 'Ghola Gift & Broken Trigger',
+          preset: 'Secret Plot',
+          color: '#2dd4bf',
+          lineStyle: 'dashed',
+          direction: 'bidirectional',
+          thickness: 2
+        }
       }
     ]
   },
@@ -427,7 +507,21 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           shape: 'arch',
           bgColor: '#3b0764',
           statusIcons: ['Eye', 'Hourglass'],
-          publicNotes: 'The storm-shrouded point where thousands of futures converge around [[Battle of Arrakeen]].',
+          publicNotes: 'The storm-shrouded point where thousands of futures converge around [[Battle of Arrakeen (Ascension)|Battle of Arrakeen]].\n— Princess Irulan, Analysis: The Arrakeen Crisis',
+          dmNotes: 'Every sight-line of the Golden Lion Throne converges toward a single terrible exit: sacrificing eyes and crown in [[The Blind Walk & Birth of the Twins]].',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: -120,
+              offsetY: 165,
+              width: 345,
+              height: 145,
+              tetherParentAnchor: { side: 'bottom', offset: 0.5 },
+              tetherBoxAnchor: { side: 'top', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'dashed'
+            }
+          },
           customPorts: [
             {
               id: 'cp-nex-top',
@@ -495,7 +589,20 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           bgColor: '#312e81',
           statusIcons: ['HelpCircle', 'Eye'],
           dmNotes:
-            'Prescience goes opaque around fellow genetic anomalies—Paul cannot see [[Count Hasimir Fenring]] until they stand face to face.'
+            'Prescience goes opaque around fellow genetic anomalies—Paul cannot see [[Count Hasimir Fenring]] or rooms cloaked by [[Guild Navigator Edric]] until they stand face to face.',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: -120,
+              offsetY: 175,
+              width: 345,
+              height: 140,
+              tetherParentAnchor: { side: 'bottom', offset: 0.35 },
+              tetherBoxAnchor: { side: 'top', offset: 0.5 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dashed'
+            }
+          }
         }
       },
       {
@@ -518,11 +625,31 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
         data: {
           label: 'Count Hasimir Fenring',
           entityType: 'NPC',
-          linkedEntityId: 'dune-fenring',
           shape: 'default',
           statusIcons: ['Crosshair', 'Eye'],
           povNotes:
             'A near-Kwisatz Haderach who recognizes Paul as a kindred soul and quietly refuses the Emperor’s kill order.'
+        }
+      },
+      // LEVEL-3 INCEPTION BRIDGE -> sub-dune-blind-walk
+      {
+        id: 'sj-blind-walk-gate',
+        type: 'entity',
+        position: { x: 1030, y: 690 },
+        data: {
+          label: 'The Blind Walk & Birth of the Twins',
+          entityType: 'Event',
+          linkedEntityId: 'dune-blind-walk',
+          subMapId: 'sub-dune-blind-walk',
+          shape: 'default',
+          entityWidth: 260,
+          entityHeight: 185,
+          portrait: BLIND_WALK_BANNER_ART,
+          portraitMode: 'card',
+          statusIcons: ['Footprints', 'Crown', 'Eye'],
+          isHidden: true,
+          dmNotes:
+            'Level-3 Inception Bridge: Once [[The Stone Burner]] burns away his flesh-sight, Paul follows the last clean golden thread — birthing [[Leto II & Ghanima]] and walking blind into the open desert.'
         }
       }
     ],
@@ -606,6 +733,22 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           direction: 'forward',
           thickness: 2
         }
+      },
+      {
+        id: 'sje-6-level3',
+        type: 'dndEdge',
+        source: 'sj-blind-spot',
+        target: 'sj-blind-walk-gate',
+        sourceHandle: 'b',
+        targetHandle: 'l',
+        data: {
+          label: 'Prescient Exit — Refused Godhood',
+          preset: 'Prophecy / Vision',
+          color: '#f59e0b',
+          lineStyle: 'dashed',
+          direction: 'forward',
+          thickness: 2.5
+        }
       }
     ]
   },
@@ -677,7 +820,22 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           portraitMode: 'token',
           bgColor: '#450a0a',
           povNotes:
-            'Hidden biological father—neither he nor I knew until Paul uncovered the genetic truth in his desert awakening!'
+            'Hidden biological father—neither he nor I knew until Paul uncovered the genetic truth in his desert awakening!',
+          dmNotes:
+            'In the sealed Sisterhood archive, this single Harkonnen blood-knot explains both Muad’Dib’s existence and the terrifying shadow haunting [[Alia Atreides (Imperial Regent)|Alia]] years later.',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: -15,
+              offsetY: 165,
+              width: 345,
+              height: 145,
+              tetherParentAnchor: { side: 'bottom', offset: 0.5 },
+              tetherBoxAnchor: { side: 'top', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'dashed'
+            }
+          }
         }
       },
       // Right Column — Defiance, Love & Fremen Reverend Motherhood
@@ -733,7 +891,20 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           bgColor: '#1e3a8a',
           statusIcons: ['Droplet', 'Sparkles'],
           publicNotes:
-            'Passed the Other Memory of [[Sietch Tabr]] into Jessica when she survived the Spice Agony.'
+            'Passed the Other Memory of [[Sietch Tabr]] into Jessica when she survived the Spice Agony.\n— Princess Irulan, Chronicles of the Desert',
+          loreCallouts: {
+            public: {
+              visible: true,
+              offsetX: 0,
+              offsetY: 155,
+              width: 340,
+              height: 135,
+              tetherParentAnchor: { side: 'bottom', offset: 0.5 },
+              tetherBoxAnchor: { side: 'top', offset: 0.5 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'solid'
+            }
+          }
         }
       }
     ],
@@ -875,7 +1046,22 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           portraitMode: 'token',
           bgColor: '#450a0a',
           baseScale: 1.06,
-          povNotes: 'Plans within plans: destroy Atreides, drain Rabban, crown Feyd-Rautha as savior.'
+          povNotes: 'Plans within plans: destroy Atreides, drain Rabban, crown Feyd-Rautha as savior.',
+          dmNotes:
+            'Though slain by four-year-old [[Alia Atreides (Imperial Regent)|Alia]]’s gom jabbar at Arrakeen, the Baron’s cunning ego lingers like poison inside her pre-born Other Memory.\n— Irulan’s Sealed Confession',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: -10,
+              offsetY: -185,
+              width: 350,
+              height: 145,
+              tetherParentAnchor: { side: 'top', offset: 0.5 },
+              tetherBoxAnchor: { side: 'bottom', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'dashed'
+            }
+          }
         }
       },
       {
@@ -899,7 +1085,6 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
         data: {
           label: 'Piter de Vries',
           entityType: 'NPC',
-          linkedEntityId: 'dune-piter',
           shape: 'sticky',
           povNotes: 'Twisted Mentat architect of the Arrakeen trap; expendable—slain by Leto’s tooth.'
         }
@@ -915,7 +1100,20 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           bgColor: '#7f1d1d',
           statusIcons: ['Flame', 'Skull'],
           dmNotes:
-            'House shields dropped from within; artillery seals Atreides troops in caves; Duke Leto captured alive.'
+            'House shields dropped from within; artillery seals Atreides troops in caves; Duke Leto captured alive.',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: -430,
+              offsetY: 120,
+              width: 340,
+              height: 135,
+              tetherParentAnchor: { side: 'left', offset: 0.7 },
+              tetherBoxAnchor: { side: 'top', offset: 0.6 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dashed'
+            }
+          }
         }
       },
       {
@@ -1122,7 +1320,20 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           bgColor: '#3b0764',
           statusIcons: ['Heart', 'Lock'],
           dmNotes:
-            'Bene Gesserit wife tortured by [[Baron Vladimir Harkonnen]]—the sole lever able to crack Suk Imperial Conditioning.'
+            'Bene Gesserit wife tortured by [[Baron Vladimir Harkonnen]]—the sole lever able to crack Suk Imperial Conditioning.\n— Irulan’s Sealed Dossier',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: -405,
+              offsetY: -10,
+              width: 345,
+              height: 135,
+              tetherParentAnchor: { side: 'left', offset: 0.5 },
+              tetherBoxAnchor: { side: 'right', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'dashed'
+            }
+          }
         }
       },
       // Left Interior Group — The Forced Betrayal
@@ -1142,6 +1353,11 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           groupBorderStyle: 'dashed',
           groupShape: 'sharp',
           groupIcon: 'AlertTriangle',
+          portrait: GIEDI_PRIME_BANNER_ART,
+          groupPortraitMode: 'banner',
+          groupBannerCoverage: 100,
+          groupBannerFit: 'cover',
+          groupBannerPosition: 'center',
           groupSubtitle: 'Delivered to Baron Harkonnen'
         }
       },
@@ -1162,6 +1378,11 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           groupBorderStyle: 'solid',
           groupShape: 'beveled',
           groupIcon: 'Key',
+          portrait: CALADAN_ATREIDES_BANNER_ART,
+          groupPortraitMode: 'banner',
+          groupBannerCoverage: 100,
+          groupBannerFit: 'cover',
+          groupBannerPosition: 'center',
           groupSubtitle: 'Secret Vengeance & Escape'
         }
       },
@@ -1220,7 +1441,22 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           shape: 'sticky',
           statusIcons: ['Skull', 'Key'],
           povNotes:
-            'False molar filled with lethal gas capsule—"Remember the tooth!" Kills [[Piter de Vries]], narrowly misses Baron.'
+            'False molar filled with lethal gas capsule—"Remember the tooth!" Kills [[Piter de Vries]], narrowly misses Baron.',
+          dmNotes:
+            'Imperial historians speak gently of Wellington Yueh only in whispers; my father kept his secret dossier burned.\n— Princess Irulan, In My Father’s House',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: 395,
+              offsetY: -15,
+              width: 345,
+              height: 145,
+              tetherParentAnchor: { side: 'right', offset: 0.5 },
+              tetherBoxAnchor: { side: 'left', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'dashed'
+            }
+          }
         }
       },
       {
@@ -1379,6 +1615,9 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           groupIcon: 'Tent',
           portrait: FREMEN_DESERT_BANNER_ART,
           groupPortraitMode: 'banner',
+          groupBannerCoverage: 100,
+          groupBannerFit: 'cover',
+          groupBannerPosition: 'center',
           groupSubtitle: 'Water Discipline & Naib Leadership'
         }
       },
@@ -1399,6 +1638,11 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           groupBorderStyle: 'solid',
           groupShape: 'arch',
           groupIcon: 'Compass',
+          portrait: SHAI_HULUD_BANNER_ART,
+          groupPortraitMode: 'banner',
+          groupBannerCoverage: 100,
+          groupBannerFit: 'cover',
+          groupBannerPosition: 'center',
           groupSubtitle: "Liet-Kynes's Ecological Dream"
         }
       },
@@ -1415,7 +1659,25 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           shape: 'oval',
           portrait: STILGAR_TOKEN_ART,
           portraitMode: 'token',
-          povNotes: 'Naib of Sietch Tabr—water belongs to the tribe, and every Fremen blade serves Arrakis.'
+          povNotes:
+            'Naib of Sietch Tabr—water belongs to the tribe, and every Fremen blade guards Arrakis and Muad’Dib’s true desert household.',
+          dmNotes:
+            'Secret Vow: When [[Emperor Paul Muad\'Dib|Usul]] vanished blind into the erg, Stilgar swore before [[Alia Atreides (Imperial Regent)|Alia]] to shield [[Leto II & Ghanima]] with every knife in the Sietch.',
+          publicNotes:
+            'Of all Fremen naibs, Stilgar alone remembered both the water-law of the desert and the weight of an emperor’s sorrow.\n— Princess Irulan, Chronicles of the Desert',
+          loreCallouts: {
+            public: {
+              visible: true,
+              offsetX: -60,
+              offsetY: -265,
+              width: 345,
+              height: 145,
+              tetherParentAnchor: { side: 'top', offset: 0.5 },
+              tetherBoxAnchor: { side: 'bottom', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'solid'
+            }
+          }
         }
       },
       {
@@ -1443,6 +1705,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           linkedEntityId: 'dune-chani',
           groupId: 'sst-grp-tribe',
           shape: 'oval',
+          portrait: CHANI_TOKEN_ART,
+          portraitMode: 'token',
           povNotes: 'My niece, daughter of [[Dr. Liet-Kynes]], fierce Fedaykin fighter.'
         }
       },
@@ -1471,7 +1735,22 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           shape: 'arch',
           statusIcons: ['Droplet', 'Mountain'],
           publicNotes:
-            'Millions of decaliters saved across generations to one day transform Arrakis into a green world.'
+            'Millions of decaliters saved across generations to one day transform Arrakis into a green world.',
+          partyNotes:
+            'Twelve years into the Jihad, old Fremen weep quietly as grass spreads over rock and [[Shai-Hulud (Great Makers)|the Great Makers]] flee deeper toward the sterile southern erg.',
+          loreCallouts: {
+            party: {
+              visible: true,
+              offsetX: -20,
+              offsetY: 185,
+              width: 355,
+              height: 145,
+              tetherParentAnchor: { side: 'bottom', offset: 0.5 },
+              tetherBoxAnchor: { side: 'top', offset: 0.5 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dotted'
+            }
+          }
         }
       },
       // Ecology Members
@@ -1708,7 +1987,22 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           portraitMode: 'token',
           bgColor: '#451a03',
           baseScale: 1.08,
-          povNotes: 'Eighty-first Padishah Emperor of House Corrino—obsessed with eliminating any rival to Sardaukar supremacy.'
+          povNotes: 'Eighty-first Padishah Emperor of House Corrino—confined to golden exile upon [[Salusa Secundus]] after Muad’Dib claimed my daughter and my throne.',
+          publicNotes:
+            'My father spent his final years pacing the marble balconies of Salusa Secundus, watching his Sardaukar reduced to brass-parade bodyguards.\n— Princess Irulan, In My Father’s House',
+          loreCallouts: {
+            public: {
+              visible: true,
+              offsetX: 345,
+              offsetY: -95,
+              width: 350,
+              height: 145,
+              tetherParentAnchor: { side: 'right', offset: 0.45 },
+              tetherBoxAnchor: { side: 'left', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'solid'
+            }
+          }
         }
       },
       // Inner Court — Irulan & Fenring
@@ -1721,6 +2015,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           entityType: 'NPC',
           linkedEntityId: 'dune-irulan',
           shape: 'oval',
+          portrait: IRULAN_TOKEN_ART,
+          portraitMode: 'token',
           povNotes: 'Eldest daughter and Bene Gesserit scholar; key to any legitimate claim upon the Golden Lion Throne.'
         }
       },
@@ -1731,7 +2027,6 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
         data: {
           label: 'Count Hasimir Fenring',
           entityType: 'NPC',
-          linkedEntityId: 'dune-fenring',
           shape: 'default',
           povNotes: 'Closest confidant and deadliest Imperial assassin; former Imperial Agent on Arrakis.'
         }
@@ -1788,7 +2083,20 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           bgColor: '#7f1d1d',
           statusIcons: ['Eye', 'AlertTriangle'],
           dmNotes:
-            'If the Landsraad discovers Shaddam lent Sardaukar to [[Baron Vladimir Harkonnen]], the Great Houses will revolt.'
+            'If the Landsraad discovers Shaddam lent Sardaukar to [[Baron Vladimir Harkonnen]], the Great Houses will revolt.',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: -50,
+              offsetY: 365,
+              width: 340,
+              height: 135,
+              tetherParentAnchor: { side: 'bottom', offset: 0.2 },
+              tetherBoxAnchor: { side: 'top', offset: 0.5 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dashed'
+            }
+          }
         }
       }
     ],
@@ -1940,5 +2248,6 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
         }
       }
     ]
-  }
+  },
+  ...DUNE_MESSIAH_SUB_MAPS
 }

@@ -4,15 +4,22 @@ import {
   CustomPerimeterPort,
   CustomPortShape,
   CustomPortSize,
+  LoreCalloutConfig,
+  LoreSectionKey,
   PerimeterSide
 } from '../../types'
 import { useStore } from '../../store/useStore'
 import { normalizeHexColor } from '../../utils/colorUtils'
+import { getMeasuredEdgeLabelSize } from '../../utils/edgeLabelMetrics'
 import {
+  buildEdgeLoreCalloutBorderGeometry,
+  buildLoreCalloutBorderGeometry,
   buildNodeBorderGeometry,
   formatPerimeterAnchorDescription,
+  getDefaultLoreBoxPortStyleForId,
   getDefaultPortStyleForId,
   projectPointToNodePerimeter,
+  resolveActiveLoreBoxPorts,
   resolveActivePerimeterPorts,
   resolveNodeLocalCustomPortStyle,
   resolvePortDisplayName,
@@ -20,6 +27,7 @@ import {
   sanitizeCustomPortSize,
   sanitizeCustomPortVisibility
 } from '../../utils/graphPipeline'
+import { getEdgeIdFromProxyParentId, isEdgeProxyParentId } from '../../utils/loreCalloutUtils'
 
 export function sideToFlowPosition(side: PerimeterSide): Position {
   switch (side) {
@@ -132,6 +140,7 @@ interface CustomPerimeterHandlesProps {
   isReadOnly: boolean
   isLocked: boolean
   isGroup?: boolean
+  loreTarget?: { parentId: string; section: LoreSectionKey }
 }
 
 function CustomPerimeterHandlesComponent({
@@ -145,7 +154,8 @@ function CustomPerimeterHandlesComponent({
   selected,
   isReadOnly,
   isLocked,
-  isGroup = false
+  isGroup = false,
+  loreTarget
 }: CustomPerimeterHandlesProps) {
   const { screenToFlowPosition } = useReactFlow()
   const updateNodeInternals = useUpdateNodeInternals()
@@ -202,6 +212,58 @@ function CustomPerimeterHandlesComponent({
       if (!hasMoved && distPx < 3) return
 
       const st = useStore.getState()
+      if (loreTarget) {
+        const hideSecrets = st.isPlayerView || st.campaignEdition === 'player'
+        let geom: ReturnType<typeof buildLoreCalloutBorderGeometry> = null
+        let cfg: LoreCalloutConfig | null | undefined = null
+        if (isEdgeProxyParentId(loreTarget.parentId)) {
+          const parentEdge = st.edges.find(
+            (ed) => ed.id === getEdgeIdFromProxyParentId(loreTarget.parentId)
+          )
+          cfg = parentEdge?.data?.loreCallouts?.[loreTarget.section] || null
+          geom = parentEdge
+            ? buildEdgeLoreCalloutBorderGeometry(
+                parentEdge,
+                loreTarget.section,
+                st.nodes,
+                st.edges,
+                {
+                  hideSecrets,
+                  getLabelSize: getMeasuredEdgeLabelSize
+                }
+              )
+            : null
+        } else {
+          const parentNode = st.nodes.find((n) => n.id === loreTarget.parentId)
+          cfg = parentNode?.data?.loreCallouts?.[loreTarget.section] || null
+          geom = parentNode ? buildLoreCalloutBorderGeometry(parentNode, loreTarget.section) : null
+        }
+        if (!geom || !cfg) return
+        if (!hasMoved) {
+          hasMoved = true
+          st.pushHistory(true)
+        }
+        const flowPos = screenToFlowPosition({
+          x: moveEvent.clientX,
+          y: moveEvent.clientY
+        })
+        const proj = projectPointToNodePerimeter(flowPos.x, flowPos.y, geom, {
+          customPorts: resolveActiveLoreBoxPorts(cfg),
+          excludePortId: port.id,
+          magneticSnap: !moveEvent.shiftKey
+        })
+        latestSide = proj.side
+        latestOffset = proj.offset
+        st.updateLoreBoxPort(
+          loreTarget.parentId,
+          loreTarget.section,
+          port.id,
+          { side: proj.side, offset: proj.offset },
+          false
+        )
+        return
+      }
+
       const currentNode = st.nodes.find((n) => n.id === nodeId)
       if (!currentNode) return
 
@@ -239,7 +301,11 @@ function CustomPerimeterHandlesComponent({
       const displayLabel = resolvePortDisplayName(port)
       if (!hasMoved) {
         if (!isQuickDeleteChord) return
-        useStore.getState().removeCustomPort(nodeId, port.id)
+        if (loreTarget) {
+          useStore.getState().removeLoreBoxPort(loreTarget.parentId, loreTarget.section, port.id)
+        } else {
+          useStore.getState().removeCustomPort(nodeId, port.id)
+        }
         requestAnimationFrame(() => updateNodeInternals(nodeId))
         window.dispatchEvent(
           new CustomEvent('dcc:announce', {
@@ -310,7 +376,9 @@ function CustomPerimeterHandlesComponent({
         const displayName = resolvePortDisplayName(port, portIdx)
         const desc = formatPerimeterAnchorDescription(port, displayName)
         const isBeingDragged = draggingPortId === port.id
-        const defaults = getDefaultPortStyleForId(port.id, isGroup)
+        const defaults = loreTarget
+          ? getDefaultLoreBoxPortStyleForId(port.id)
+          : getDefaultPortStyleForId(port.id, isGroup)
         const shape = sanitizeCustomPortShape(port.shape, defaults.shape)
         const size = sanitizeCustomPortSize(port.size, defaults.size)
         const visibility = sanitizeCustomPortVisibility(port.visibility, defaults.visibility)
@@ -407,7 +475,10 @@ function CustomPerimeterHandlesComponent({
                       nodeId,
                       portId: port.id,
                       screenX: e.clientX,
-                      screenY: e.clientY
+                      screenY: e.clientY,
+                      ...(loreTarget
+                        ? { loreParentId: loreTarget.parentId, loreSection: loreTarget.section }
+                        : {})
                     }
                   })
                 )
@@ -474,9 +545,29 @@ function CustomPerimeterHandlesComponent({
                     e.preventDefault()
                     e.stopPropagation()
                     const st = useStore.getState()
-                    const owner = st.nodes.find((n) => n.id === nodeId)
-                    if (st.campaignEdition === 'player' && !owner?.data?.isPlayerCreated) return
-                    st.removeCustomPort(nodeId, port.id)
+                    if (loreTarget) {
+                      const isCreator = isEdgeProxyParentId(loreTarget.parentId)
+                        ? Boolean(
+                            st.edges.find(
+                              (ed) => ed.id === getEdgeIdFromProxyParentId(loreTarget.parentId)
+                            )?.data?.isPlayerCreated
+                          )
+                        : Boolean(
+                            st.nodes.find((n) => n.id === loreTarget.parentId)?.data?.isPlayerCreated
+                          )
+                      if (
+                        st.campaignEdition === 'player' &&
+                        loreTarget.section !== 'party' &&
+                        !isCreator
+                      ) {
+                        return
+                      }
+                      st.removeLoreBoxPort(loreTarget.parentId, loreTarget.section, port.id)
+                    } else {
+                      const owner = st.nodes.find((n) => n.id === nodeId)
+                      if (st.campaignEdition === 'player' && !owner?.data?.isPlayerCreated) return
+                      st.removeCustomPort(nodeId, port.id)
+                    }
                     requestAnimationFrame(() => updateNodeInternals(nodeId))
                     window.dispatchEvent(
                       new CustomEvent('dcc:announce', {
@@ -505,7 +596,10 @@ function CustomPerimeterHandlesComponent({
                           portId: port.id,
                           screenX,
                           screenY,
-                          focusName: true
+                          focusName: true,
+                          ...(loreTarget
+                            ? { loreParentId: loreTarget.parentId, loreSection: loreTarget.section }
+                            : {})
                         }
                       })
                     )
@@ -520,7 +614,10 @@ function CustomPerimeterHandlesComponent({
                           portId: port.id,
                           screenX: e.clientX,
                           screenY: e.clientY,
-                          focusName: false
+                          focusName: false,
+                          ...(loreTarget
+                            ? { loreParentId: loreTarget.parentId, loreSection: loreTarget.section }
+                            : {})
                         }
                       })
                     )

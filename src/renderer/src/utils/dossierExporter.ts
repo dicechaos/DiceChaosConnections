@@ -15,7 +15,7 @@ import {
   cleanSubMapsRegistry
 } from './campaignSerializer'
 import { sanitizeCampaignForPlayers } from './playerSanitizer'
-import { AccessibleMapEntry, collectAccessibleMaps } from './subMapPipeline'
+import { AccessibleMapEntry, collectAccessibleMaps, getNodeSubMapIds } from './subMapPipeline'
 import {
   BacklinkItem,
   computeGlobalEntityBacklinks,
@@ -304,8 +304,8 @@ function prepareDossierModel(rawInput: DossierSourceInput, scope: DossierScope):
         Boolean(n.data.groupSubtitle?.trim()) ||
         Boolean(n.data.statusIcons && n.data.statusIcons.length > 0) ||
         collectEntityMetaPairs(n, scope).length > 0
-      const hasSubMap = Boolean(
-        n.data.subMapId && accessibleSubMaps.some((sm) => sm.mapId === n.data.subMapId)
+      const hasSubMap = getNodeSubMapIds(n.data).some((smId) =>
+        accessibleSubMaps.some((sm) => sm.mapId === smId)
       )
       return hasMembers || hasNotes || hasRelations || hasMeta || hasSubMap
     })
@@ -897,9 +897,15 @@ export function generateObsidianVaultEntries(
         }
       }
 
-      if (d.subMapId && subMapMocStemById.has(d.subMapId)) {
-        const mocStem = subMapMocStemById.get(d.subMapId)!
-        body.push('', '## Nested Sub-Map', `- Open nested map: [[${mocStem}]]`)
+      const accessibleOwnedStems = getNodeSubMapIds(d)
+        .filter((smId) => subMapMocStemById.has(smId))
+        .map((smId) => subMapMocStemById.get(smId)!)
+      if (accessibleOwnedStems.length > 0) {
+        body.push(
+          '',
+          accessibleOwnedStems.length === 1 ? '## Nested Sub-Map' : '## Nested Sub-Maps',
+          ...accessibleOwnedStems.map((mocStem) => `- Open nested map: [[${mocStem}]]`)
+        )
       }
 
       entries.push({
@@ -1031,8 +1037,15 @@ export function generateObsidianVaultEntries(
             )
           }
         }
-        if (sd.subMapId && subMapMocStemById.has(sd.subMapId)) {
-          body.push('', '## Nested Sub-Map', `- Open nested map: [[${subMapMocStemById.get(sd.subMapId)!}]]`)
+        const accessibleChildStems = getNodeSubMapIds(sd)
+          .filter((smId) => subMapMocStemById.has(smId))
+          .map((smId) => subMapMocStemById.get(smId)!)
+        if (accessibleChildStems.length > 0) {
+          body.push(
+            '',
+            accessibleChildStems.length === 1 ? '## Nested Sub-Map' : '## Nested Sub-Maps',
+            ...accessibleChildStems.map((mocStem) => `- Open nested map: [[${mocStem}]]`)
+          )
         }
         entries.push({
           relativePath: `${smFolder}/${stem}.md`,

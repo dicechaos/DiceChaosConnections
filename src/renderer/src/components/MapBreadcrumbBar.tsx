@@ -1,7 +1,10 @@
+import { useRef, useState } from 'react'
 import { MapStackFrame, SubMapDocument } from '../types'
 import { availableIcons } from '../utils/icons'
+import SubMapPickerPopover, { SubMapPickerItem } from './SubMapPickerPopover'
 import {
   ArrowLeft,
+  ChevronDown,
   ChevronRight,
   EyeOff,
   FolderKanban,
@@ -20,7 +23,10 @@ interface MapBreadcrumbBarProps {
   canEdit: boolean
   isPlayerScreenOpen?: boolean
   isMaskedByHiddenOwner?: boolean
+  siblingSubMaps?: SubMapPickerItem[]
   onNavigateDepth: (depth: number) => void
+  onSwitchSiblingSubMap?: (subMapId: string) => void
+  onCreateSiblingSubMap?: () => void
   onToggleVisibility?: () => void
   onImportUpdate?: () => void
   onExportSubMap?: () => void
@@ -34,15 +40,24 @@ export default function MapBreadcrumbBar({
   canEdit,
   isPlayerScreenOpen = false,
   isMaskedByHiddenOwner = false,
+  siblingSubMaps = [],
   onNavigateDepth,
+  onSwitchSiblingSubMap,
+  onCreateSiblingSubMap,
   onToggleVisibility,
   onImportUpdate,
   onExportSubMap,
   onSyncMapToPlayerScreen
 }: MapBreadcrumbBarProps) {
+  const [siblingPickerAnchor, setSiblingPickerAnchor] = useState<DOMRect | null>(null)
+  const siblingBtnRef = useRef<HTMLButtonElement>(null)
+
   if (activeMapStack.length === 0 || !activeSubMap) return null
 
   const isPublic = Boolean(activeSubMap.playerVisible)
+  const topFrame = activeMapStack[activeMapStack.length - 1]
+  const hasMultipleSiblings = siblingSubMaps.length > 1 && Boolean(onSwitchSiblingSubMap)
+  const activeSiblingIdx = siblingSubMaps.findIndex((s) => s.id === activeSubMap.id)
 
   return (
     <nav
@@ -99,6 +114,46 @@ export default function MapBreadcrumbBar({
                         ? (frame.ownerGroupIcon && availableIcons[frame.ownerGroupIcon]) ||
                           FolderKanban
                         : null
+                    if (hasMultipleSiblings) {
+                      return (
+                        <button
+                          ref={siblingBtnRef}
+                          type="button"
+                          aria-current="page"
+                          aria-haspopup="menu"
+                          aria-expanded={Boolean(siblingPickerAnchor)}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            const rect = (siblingBtnRef.current || e.currentTarget).getBoundingClientRect()
+                            setSiblingPickerAnchor((prev) => (prev ? null : rect))
+                          }}
+                          title={`${customTitle || defaultTitle} — Click to switch between ${siblingSubMaps.length} nested maps on ${frame.ownerLabel}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-600/15 hover:bg-sky-600/25 dark:bg-sky-500/20 dark:hover:bg-sky-500/30 border border-sky-500/45 text-sky-800 dark:text-sky-200 font-bold truncate max-w-80 transition-colors cursor-pointer"
+                        >
+                          {OwnerGroupIcon ? (
+                            <OwnerGroupIcon
+                              size={11}
+                              className="shrink-0 text-amber-600 dark:text-amber-400"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Layers
+                              size={11}
+                              className="shrink-0 text-sky-600 dark:text-sky-400"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className="truncate">{pillLabel}</span>
+                          <span className="text-[10px] font-semibold opacity-75 shrink-0">
+                            ({activeSubMap.nodes.length})
+                          </span>
+                          <span className="px-1 rounded bg-sky-500/20 text-[9px] font-extrabold shrink-0">
+                            {activeSiblingIdx >= 0 ? activeSiblingIdx + 1 : 1}/{siblingSubMaps.length}
+                          </span>
+                          <ChevronDown size={11} className="shrink-0 opacity-80" aria-hidden="true" />
+                        </button>
+                      )
+                    }
                     return (
                       <span
                         aria-current="page"
@@ -139,6 +194,19 @@ export default function MapBreadcrumbBar({
           })}
         </ol>
       </div>
+
+      <SubMapPickerPopover
+        open={Boolean(siblingPickerAnchor)}
+        anchorRect={siblingPickerAnchor}
+        ownerLabel={topFrame.ownerLabel}
+        items={siblingSubMaps}
+        activeSubMapId={activeSubMap.id}
+        hideSecrets={!canEdit}
+        canCreate={canEdit && Boolean(onCreateSiblingSubMap)}
+        onSelect={(smId) => onSwitchSiblingSubMap?.(smId)}
+        onCreateBlank={onCreateSiblingSubMap}
+        onClose={() => setSiblingPickerAnchor(null)}
+      />
 
       {/* Right: Privacy Toggle, Player TV Sync & Standalone Import/Export */}
       <div className="flex items-center gap-1.5 shrink-0">
@@ -217,7 +285,7 @@ export default function MapBreadcrumbBar({
           <button
             type="button"
             onClick={onImportUpdate}
-            title="Import or merge an updated .json file into this nested map"
+            title="Import or merge an updated .dcmind / .json file into this nested map"
             className="px-2 py-0.5 min-h-6 rounded-md bg-slate-200/80 dark:bg-[#172342] hover:bg-slate-200 dark:hover:bg-[#1f2e54] text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
           >
             <Upload size={11} aria-hidden="true" />
@@ -229,11 +297,11 @@ export default function MapBreadcrumbBar({
           <button
             type="button"
             onClick={onExportSubMap}
-            title="Export this nested map as a standalone .json file"
+            title="Export this nested map as a standalone .dcmind file"
             className="px-2 py-0.5 min-h-6 rounded-md bg-slate-200/80 dark:bg-[#172342] hover:bg-slate-200 dark:hover:bg-[#1f2e54] text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
           >
             <Download size={11} aria-hidden="true" />
-            <span className="hidden md:inline">Export .json</span>
+            <span className="hidden md:inline">Export .dcmind</span>
           </button>
         )}
       </div>

@@ -13,6 +13,8 @@ interface RichLoreViewProps {
   activeMapId?: string | null
   onNavigateGlobal?: (target: { nodeId: string; mapPath: MapStackFrame[] }) => void
   emptyText?: string
+  paperLightSurface?: boolean
+  compact?: boolean
 }
 
 function renderInlineFormatting(
@@ -22,7 +24,8 @@ function renderInlineFormatting(
   onNavigateToNode?: (nodeId: string) => void,
   globalNodes?: GlobalNodeRef[],
   activeMapId?: string | null,
-  onNavigateGlobal?: (target: { nodeId: string; mapPath: MapStackFrame[] }) => void
+  onNavigateGlobal?: (target: { nodeId: string; mapPath: MapStackFrame[] }) => void,
+  paperLightSurface = false
 ): ReactNode[] {
   // Tokenize [[Wiki Links]], **bold**, *italic*, and `code`
   const tokenRegex = /(\[\[[^\]]+\]\]|\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g
@@ -51,10 +54,18 @@ function renderInlineFormatting(
                   ? `Jump to ${ref.node.data.label} (${ref.mapId === null ? 'Overmap' : `in ${ref.mapLabel}`})`
                   : `Jump to ${ref.node.data.label}`
               }
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-blue-50 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-700/60 hover:bg-blue-100 dark:hover:bg-blue-800/60 text-xs font-semibold transition-colors align-baseline cursor-pointer"
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded border text-xs font-semibold transition-colors align-baseline cursor-pointer ${
+                paperLightSurface
+                  ? 'bg-blue-100/90 text-blue-800 border-blue-300 hover:bg-blue-200/80'
+                  : 'bg-blue-50 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-700/60 hover:bg-blue-100 dark:hover:bg-blue-800/60'
+              }`}
             >
               {isOtherMap ? (
-                <Layers size={10} aria-hidden="true" className="text-sky-500 dark:text-sky-300" />
+                <Layers
+                  size={10}
+                  aria-hidden="true"
+                  className={paperLightSurface ? 'text-sky-700' : 'text-sky-500 dark:text-sky-300'}
+                />
               ) : (
                 <Link2 size={11} aria-hidden="true" />
               )}
@@ -82,7 +93,11 @@ function renderInlineFormatting(
             type="button"
             onClick={() => onNavigateToNode?.(matchedNode.id)}
             title={`Jump to ${matchedNode.data.label}`}
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-blue-50 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-700/60 hover:bg-blue-100 dark:hover:bg-blue-800/60 text-xs font-semibold transition-colors align-baseline cursor-pointer"
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded border text-xs font-semibold transition-colors align-baseline cursor-pointer ${
+              paperLightSurface
+                ? 'bg-blue-100/90 text-blue-800 border-blue-300 hover:bg-blue-200/80'
+                : 'bg-blue-50 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-700/60 hover:bg-blue-100 dark:hover:bg-blue-800/60'
+            }`}
           >
             <Link2 size={11} aria-hidden="true" />
             <span>{displayText}</span>
@@ -92,7 +107,11 @@ function renderInlineFormatting(
       return (
         <span
           key={idx}
-          className="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-700/60 text-slate-700 dark:text-slate-300 text-xs font-medium"
+          className={`px-1 py-0.5 rounded text-xs font-medium ${
+            paperLightSurface
+              ? 'bg-stone-200/80 text-stone-800'
+              : 'bg-slate-100 dark:bg-slate-700/60 text-slate-700 dark:text-slate-300'
+          }`}
         >
           {displayText}
         </span>
@@ -101,7 +120,10 @@ function renderInlineFormatting(
 
     if (part.startsWith('**') && part.endsWith('**')) {
       return (
-        <strong key={idx} className="font-bold text-slate-900 dark:text-slate-100">
+        <strong
+          key={idx}
+          className={paperLightSurface ? 'font-bold text-stone-950' : 'font-bold text-slate-900 dark:text-slate-100'}
+        >
           {part.slice(2, -2)}
         </strong>
       )
@@ -119,7 +141,11 @@ function renderInlineFormatting(
       return (
         <code
           key={idx}
-          className="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-900 font-mono text-xs text-amber-700 dark:text-amber-300"
+          className={`px-1 py-0.5 rounded font-mono text-xs ${
+            paperLightSurface
+              ? 'bg-amber-100/90 text-amber-900'
+              : 'bg-slate-100 dark:bg-slate-900 text-amber-700 dark:text-amber-300'
+          }`}
         >
           {part.slice(1, -1)}
         </code>
@@ -138,16 +164,30 @@ export function RichLoreView({
   globalNodes,
   activeMapId = null,
   onNavigateGlobal,
-  emptyText = 'No notes recorded.'
+  emptyText = 'No notes recorded.',
+  paperLightSurface = false,
+  compact = false
 }: RichLoreViewProps) {
   if (!text || !text.trim()) {
-    return <p className="text-xs text-slate-400 dark:text-slate-500 italic">{emptyText}</p>
+    return (
+      <p
+        className={`text-xs italic ${
+          paperLightSurface ? 'text-stone-500' : 'text-slate-400 dark:text-slate-500'
+        }`}
+      >
+        {emptyText}
+      </p>
+    )
   }
 
   const lines = text.split('\n')
 
   return (
-    <div className="flex flex-col gap-1.5 text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+    <div
+      className={`flex flex-col ${compact ? 'gap-1 text-xs' : 'gap-1.5 text-sm'} leading-relaxed ${
+        paperLightSurface ? 'text-stone-900' : 'text-slate-700 dark:text-slate-200'
+      }`}
+    >
       {lines.map((rawLine, i) => {
         const trimmed = rawLine.trim()
         if (!trimmed) {
@@ -155,24 +195,33 @@ export function RichLoreView({
         }
         if (trimmed.startsWith('### ')) {
           return (
-            <h4 key={i} className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mt-1">
-              {renderInlineFormatting(trimmed.slice(4), nodes, isPlayerView, onNavigateToNode, globalNodes, activeMapId, onNavigateGlobal)}
+            <h4
+              key={i}
+              className={`text-xs font-bold uppercase tracking-wider mt-1 ${
+                paperLightSurface ? 'text-stone-700' : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {renderInlineFormatting(trimmed.slice(4), nodes, isPlayerView, onNavigateToNode, globalNodes, activeMapId, onNavigateGlobal, paperLightSurface)}
             </h4>
           )
         }
         if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
           return (
             <div key={i} className="flex items-start gap-2 pl-1">
-              <span className="text-slate-400 select-none mt-0.5">•</span>
+              <span
+                className={`${paperLightSurface ? 'text-stone-500' : 'text-slate-400'} select-none mt-0.5`}
+              >
+                •
+              </span>
               <span className="flex-1">
-                {renderInlineFormatting(trimmed.slice(2), nodes, isPlayerView, onNavigateToNode, globalNodes, activeMapId, onNavigateGlobal)}
+                {renderInlineFormatting(trimmed.slice(2), nodes, isPlayerView, onNavigateToNode, globalNodes, activeMapId, onNavigateGlobal, paperLightSurface)}
               </span>
             </div>
           )
         }
         return (
           <p key={i} className="whitespace-pre-wrap">
-            {renderInlineFormatting(rawLine, nodes, isPlayerView, onNavigateToNode, globalNodes, activeMapId, onNavigateGlobal)}
+            {renderInlineFormatting(rawLine, nodes, isPlayerView, onNavigateToNode, globalNodes, activeMapId, onNavigateGlobal, paperLightSurface)}
           </p>
         )
       })}

@@ -1,3 +1,5 @@
+import { Position, getBezierPath } from '@xyflow/react'
+import { line as d3Line, curveCatmullRom, curveLinear } from 'd3-shape'
 import {
   BuiltinPortId,
   CanvasTheme,
@@ -13,12 +15,62 @@ import {
   DragSnapSize,
   EntityNodeData,
   LabelBuiltinPortId,
+  LoreCalloutConfig,
+  LoreSectionKey,
   PerimeterAnchor,
   PerimeterSide
 } from '../types'
 import { computeEdgeMarkerMetrics } from '../components/edges/SharedEdgeMarkers'
 import { normalizeHexColor } from './colorUtils'
 import { resolveEdgeFilterKey } from './edgeFilters'
+import {
+  ALL_LORE_SECTIONS,
+  clampPerimeterOffset,
+  getDefaultLoreBoxPortStyleForId,
+  getEdgeIdFromProxyParentId,
+  getEdgeLoreSectionText,
+  getLoreBoxBuiltinPortSpec,
+  getLoreSectionText,
+  hasModifiedLoreBoxBuiltinPorts,
+  isEdgeLoreCalloutVisible,
+  isEdgeProxyParentId,
+  isLoreBoxBuiltinPortId,
+  isLoreBoxBuiltinPortModified,
+  isLoreCalloutVisible,
+  LORE_EDGE_SECTIONS,
+  makeLoreNodeId,
+  makeLoreTetherId,
+  parseLoreNodeId,
+  PERIMETER_MAX_OFFSET,
+  PERIMETER_MIN_OFFSET,
+  resolveActiveLoreBoxPorts,
+  resolveCanonicalEndpointId,
+  resolveLoreBoxPerimeterPorts,
+  resolveLoreCalloutDimensions,
+  sanitizeCustomPortShape,
+  sanitizeCustomPortSize,
+  sanitizeCustomPortVisibility,
+  sanitizeLoreBoxPorts,
+  sanitizePerimeterSide
+} from './loreCalloutUtils'
+
+export {
+  clampPerimeterOffset,
+  getDefaultLoreBoxPortStyleForId,
+  getLoreBoxBuiltinPortSpec,
+  hasModifiedLoreBoxBuiltinPorts,
+  isLoreBoxBuiltinPortId,
+  isLoreBoxBuiltinPortModified,
+  PERIMETER_MAX_OFFSET,
+  PERIMETER_MIN_OFFSET,
+  resolveActiveLoreBoxPorts,
+  resolveLoreBoxPerimeterPorts,
+  sanitizeCustomPortShape,
+  sanitizeCustomPortSize,
+  sanitizeCustomPortVisibility,
+  sanitizeLoreBoxPorts,
+  sanitizePerimeterSide
+}
 
 /**
  * Expands `proxy-<edgeId>` endpoints to their parent edge's endpoints so hop-distance traversal
@@ -254,12 +306,21 @@ export function computeVisibleGraph(params: {
   lazyEdgeProxies?: boolean
   /** Optional lookup returning live DOM-measured edge label pill sizes */
   getLabelSize?: (edgeId: string) => { width: number; height: number } | undefined
+  /** Currently selected pinned Lore Box ID (`lore::<parentId>::<section>`) */
+  selectedLoreBoxId?: string | null
+  /** Currently selected pinned Lore Box leader line ID (`tether::lore::<parentId>::<section>`) */
+  selectedLoreTetherId?: string | null
+  /** True when inside a nested Sub-Map (unlocks POV Notes callout visibility) */
+  isSubMap?: boolean
+  /** When true (Player Handout Edition), only Party Notes Lore Boxes can be dragged/resized/edited */
+  isPlayerEdition?: boolean
 }): {
   displayNodes: DndNode[]
   displayEdges: DndEdge[]
   finalNodes: DndNode[]
   finalEdges: DndEdge[]
   renderedNodes: any[]
+  renderedEdges: any[]
   selectedNode: DndNode | undefined
   selectedEdge: DndEdge | undefined
   selectedNodes: DndNode[]
@@ -276,7 +337,11 @@ export function computeVisibleGraph(params: {
     degreeMode,
     searchQuery,
     lazyEdgeProxies = false,
-    getLabelSize
+    getLabelSize,
+    selectedLoreBoxId = null,
+    selectedLoreTetherId = null,
+    isSubMap = false,
+    isPlayerEdition = false
   } = params
 
   // 1. Filter visible entity & group region nodes
@@ -483,12 +548,160 @@ export function computeVisibleGraph(params: {
     zIndex: e.selected ? 1001 : 1000
   }))
 
-  // 6. Build Proxy Nodes for labeled edges so edge-to-label links anchor accurately.
-  //    Uses O(1) Map lookup + optional `lazyEdgeProxies` mode that omits unused invisible proxy nodes
-  //    during normal pan/zoom (mounting them on-demand when an edge is selected, has attached sub-edges,
-  //    or when the user starts dragging a connection wire).
+  // 6. Synthesize Pinned Lore Callout Boxes + selectable Tether lines from parent entities, groups,
+  //    AND connection edges, while projecting relationship endpoints onto visible boxes.
+  const loreNodes: any[] = []
+  const tetherEdges: any[] = []
+  const visibleLoreNodeIds = new Set<string>()
+  const finalNodeById = new Map<string, DndNode>(finalNodes.map((n) => [n.id, n]))
+  const edgesWithLoreSet = new Set<string>()
+  for (const edge of finalEdges) {
+    if (LORE_EDGE_SECTIONS.some((sec) => isEdgeLoreCalloutVisible(edge, sec, hideSecrets))) {
+      edgesWithLoreSet.add(edge.id)
+    }
+  }
+
+  const pushLoreCalloutAndTether = (params: {
+    parentId: string
+    parentLabel: string
+    parentIsGroup?: boolean
+    parentIsEdge?: boolean
+    parentOriginX: number
+    parentOriginY: number
+    parentLocked: boolean
+    isHiddenParent: boolean
+    isSearchFaded: boolean
+    isDegreeFaded: boolean
+    section: LoreSectionKey
+    cfg: LoreCalloutConfig
+    text: string
+  }) => {
+    const {
+      parentId,
+      parentLabel,
+      parentIsGroup = false,
+      parentIsEdge = false,
+      parentOriginX,
+      parentOriginY,
+      parentLocked,
+      isHiddenParent,
+      isSearchFaded,
+      isDegreeFaded,
+      section,
+      cfg,
+      text
+    } = params
+    const loreId = makeLoreNodeId(parentId, section)
+    const tetherId = makeLoreTetherId(parentId, section)
+    const { width: boxW, height: boxH } = resolveLoreCalloutDimensions(cfg)
+    const isSelectedLore = selectedLoreBoxId === loreId
+    const isSelectedTether = selectedLoreTetherId === tetherId
+    const canDragLore = !parentLocked && (!isPlayerEdition || section === 'party')
+    const showTether = cfg.showTether !== false
+
+    visibleLoreNodeIds.add(loreId)
+    loreNodes.push({
+      id: loreId,
+      type: 'loreCallout',
+      position: {
+        x: parentOriginX + cfg.offsetX,
+        y: parentOriginY + cfg.offsetY
+      },
+      width: boxW,
+      height: boxH,
+      initialWidth: boxW,
+      initialHeight: boxH,
+      measured: { width: boxW, height: boxH },
+      selected: isSelectedLore,
+      draggable: canDragLore,
+      selectable: true,
+      zIndex: isSelectedLore ? 2500 : 2050,
+      data: {
+        parentId,
+        parentLabel,
+        parentIsGroup,
+        parentIsEdge,
+        section,
+        text,
+        width: boxW,
+        height: boxH,
+        showTether,
+        customPorts: cfg.customPorts,
+        isParentLocked: parentLocked,
+        isHiddenParent,
+        isSearchFaded,
+        isDegreeFaded
+      },
+      style: {
+        width: boxW,
+        height: boxH,
+        zIndex: isSelectedLore ? 2500 : 2050
+      }
+    })
+
+    if (showTether) {
+      tetherEdges.push({
+        id: tetherId,
+        type: 'loreTether',
+        source: parentId,
+        target: loreId,
+        selectable: true,
+        focusable: true,
+        deletable: false,
+        selected: isSelectedTether,
+        zIndex: isSelectedTether ? 1050 : 999,
+        data: {
+          parentId,
+          parentIsEdge,
+          section,
+          isParentLocked: parentLocked,
+          isFaded: isSearchFaded || isDegreeFaded,
+          tetherParentAnchor: cfg.tetherParentAnchor,
+          tetherParentPortId: cfg.tetherParentPortId,
+          tetherBoxAnchor: cfg.tetherBoxAnchor,
+          tetherBoxPortId: cfg.tetherBoxPortId,
+          tetherPathStyle: cfg.tetherPathStyle,
+          tetherLineStyle: cfg.tetherLineStyle,
+          tetherWaypoints: cfg.tetherWaypoints
+        }
+      })
+    }
+  }
+
+  for (const parent of finalNodes) {
+    if (!parent.data?.loreCallouts) continue
+    const parentLocked = isNodeEffectivelyLocked(parent, finalNodeById)
+    const parentIsGroup = parent.type === 'groupRegion' || Boolean(parent.data?.isGroup)
+    const parentLabel = parent.data?.label || (parentIsGroup ? 'Group' : 'Entity')
+
+    for (const section of ALL_LORE_SECTIONS) {
+      if (!isLoreCalloutVisible(parent, section, hideSecrets, isSubMap)) continue
+      const cfg = parent.data.loreCallouts[section]
+      if (!cfg) continue
+      pushLoreCalloutAndTether({
+        parentId: parent.id,
+        parentLabel,
+        parentIsGroup,
+        parentOriginX: parent.position.x,
+        parentOriginY: parent.position.y,
+        parentLocked,
+        isHiddenParent: Boolean(parent.data.isHidden),
+        isSearchFaded: Boolean(parent.data.isSearchFaded),
+        isDegreeFaded: Boolean(parent.data.isDegreeFaded),
+        section,
+        cfg,
+        text: getLoreSectionText(parent.data, section)
+      })
+    }
+  }
+
+  // 7. Build Proxy Nodes for labeled edges & edges with pinned Connection Lore Boxes
   const proxyNodes: any[] = []
   const nodeAndProxyById = new Map<string, any>(finalNodes.map((n) => [n.id, n]))
+  const edgeLabelBoxById = new Map<
+    string,
+    { x: number; y: number; width: number; height: number; cx: number; cy: number }
+  >()
 
   let requiredProxyEdgeIds: Set<string> | null = null
   if (lazyEdgeProxies) {
@@ -502,6 +715,9 @@ export function computeVisibleGraph(params: {
       if (parent.source.startsWith('proxy-')) markProxyChain(parent.source.slice(6))
       if (parent.target.startsWith('proxy-')) markProxyChain(parent.target.slice(6))
     }
+    for (const edgeId of edgesWithLoreSet) {
+      markProxyChain(edgeId)
+    }
     for (const e of finalEdges) {
       if (e.selected && e.data?.label) {
         markProxyChain(e.id)
@@ -514,19 +730,24 @@ export function computeVisibleGraph(params: {
   }
 
   for (const e of finalEdges) {
-    if (!e.data?.label) continue
+    const hasLabelText = Boolean(e.data?.label?.trim())
+    const hasEdgeLore = edgesWithLoreSet.has(e.id)
+    if (!hasLabelText && !hasEdgeLore) continue
     if (requiredProxyEdgeIds && !requiredProxyEdgeIds.has(e.id)) continue
 
     const box = resolveEdgeLabelBox(e, finalNodes, finalEdges, {
       hideSecrets,
       getLabelSize
     })
-    const activeLabelPorts = resolveActiveEdgeLabelPorts(e.data)
+    edgeLabelBoxById.set(e.id, box)
+
+    const isInvisibleAnchor = !hasLabelText
+    const activeLabelPorts = isInvisibleAnchor ? [] : resolveActiveEdgeLabelPorts(e.data)
     const labelGeom: NodeBorderGeometryInput = {
       positionAbsolute: { x: 0, y: 0 },
       width: box.width,
       height: box.height,
-      shape: 'label-pill',
+      shape: isInvisibleAnchor ? 'box' : 'label-pill',
       scaleFactor: 1
     }
     const handles = activeLabelPorts.map((port) => {
@@ -553,28 +774,90 @@ export function computeVisibleGraph(params: {
       handles,
       data: {
         edgeId: e.id,
-        label: e.data.label,
-        color: e.data.color,
+        label: e.data?.label,
+        color: e.data?.color,
         selected: e.selected,
-        labelPorts: e.data.labelPorts,
-        isPlayerCreated: e.data.isPlayerCreated,
-        isHidden: e.data.isHidden
+        labelPorts: e.data?.labelPorts,
+        isPlayerCreated: e.data?.isPlayerCreated,
+        isHidden: e.data?.isHidden,
+        isInvisibleAnchor
       },
       selectable: false,
       draggable: false,
-      zIndex: 9000,
-      style: { width: box.width, height: box.height, zIndex: 9000, pointerEvents: 'none' }
+      zIndex: isInvisibleAnchor ? 900 : 9000,
+      style: {
+        width: box.width,
+        height: box.height,
+        zIndex: isInvisibleAnchor ? 900 : 9000,
+        pointerEvents: 'none'
+      }
     }
     proxyNodes.push(proxyNode)
     nodeAndProxyById.set(proxyNode.id, proxyNode)
   }
+
+  for (const edge of finalEdges) {
+    if (!edgesWithLoreSet.has(edge.id) || !edge.data?.loreCallouts) continue
+    const box =
+      edgeLabelBoxById.get(edge.id) ||
+      resolveEdgeLabelBox(edge, finalNodes, finalEdges, {
+        hideSecrets,
+        getLabelSize
+      })
+    const srcLabel =
+      finalNodeById.get(edge.source)?.data?.label ||
+      (edge.source.startsWith('proxy-') ? 'Label' : 'Entity')
+    const tgtLabel =
+      finalNodeById.get(edge.target)?.data?.label ||
+      (edge.target.startsWith('proxy-') ? 'Label' : 'Entity')
+    const parentLabel = edge.data.label?.trim() || `${srcLabel} → ${tgtLabel}`
+    const proxyParentId = `proxy-${edge.id}`
+
+    for (const section of LORE_EDGE_SECTIONS) {
+      if (!isEdgeLoreCalloutVisible(edge, section, hideSecrets)) continue
+      const cfg = edge.data.loreCallouts[section]
+      if (!cfg) continue
+      pushLoreCalloutAndTether({
+        parentId: proxyParentId,
+        parentLabel,
+        parentIsEdge: true,
+        parentOriginX: box.x,
+        parentOriginY: box.y,
+        parentLocked: isPlayerEdition && section !== 'party' && !edge.data.isPlayerCreated,
+        isHiddenParent: Boolean(edge.data.isHidden),
+        isSearchFaded: Boolean(edge.data.isSearchFaded),
+        isDegreeFaded: Boolean(edge.data.isDegreeFaded),
+        section,
+        cfg,
+        text: getEdgeLoreSectionText(edge.data, section)
+      })
+    }
+  }
+
+  const projectedEdges = finalEdges.map((e) => {
+    const srcLoreId = e.data?.sourceLoreSection
+      ? makeLoreNodeId(e.source, e.data.sourceLoreSection)
+      : null
+    const tgtLoreId = e.data?.targetLoreSection
+      ? makeLoreNodeId(e.target, e.data.targetLoreSection)
+      : null
+    const nextSource = srcLoreId && visibleLoreNodeIds.has(srcLoreId) ? srcLoreId : e.source
+    const nextTarget = tgtLoreId && visibleLoreNodeIds.has(tgtLoreId) ? tgtLoreId : e.target
+    if (nextSource === e.source && nextTarget === e.target) return e
+    return {
+      ...e,
+      source: nextSource,
+      target: nextTarget
+    }
+  })
 
   return {
     displayNodes,
     displayEdges,
     finalNodes,
     finalEdges,
-    renderedNodes: [...finalNodes, ...proxyNodes],
+    renderedNodes: [...finalNodes, ...loreNodes, ...proxyNodes],
+    renderedEdges: [...tetherEdges, ...projectedEdges],
     selectedNode,
     selectedEdge,
     selectedNodes,
@@ -704,8 +987,26 @@ export function resolveEdgeLabelBox(
   const sourceOutset = showMarkerStart ? arrowOutsetPx : -1.2
   const targetOutset = showMarkerEnd ? arrowOutsetPx : -1.2
 
-  const src = resolveEdgeEndpointWithSide(edge, 'source', nodes, edges, depth, options?.getLabelSize, sourceOutset)
-  const tgt = resolveEdgeEndpointWithSide(edge, 'target', nodes, edges, depth, options?.getLabelSize, targetOutset)
+  const src = resolveEdgeEndpointWithSide(
+    edge,
+    'source',
+    nodes,
+    edges,
+    depth,
+    options?.getLabelSize,
+    sourceOutset,
+    hideSecrets
+  )
+  const tgt = resolveEdgeEndpointWithSide(
+    edge,
+    'target',
+    nodes,
+    edges,
+    depth,
+    options?.getLabelSize,
+    targetOutset,
+    hideSecrets
+  )
 
   const waypoints = edge.data?.waypoints || []
   let midX = 0
@@ -722,8 +1023,11 @@ export function resolveEdgeLabelBox(
 
   const cx = midX + (edge.data?.labelPos?.x || 0)
   const cy = midY + (edge.data?.labelPos?.y || 0)
-  const measured = options?.getLabelSize?.(edge.id)
-  const { width, height } = measured || estimateEdgeLabelPillSize(edge.data, hideSecrets)
+  const hasLabelText = Boolean(edge.data?.label?.trim())
+  const measured = hasLabelText ? options?.getLabelSize?.(edge.id) : undefined
+  const { width, height } = hasLabelText
+    ? measured || estimateEdgeLabelPillSize(edge.data, hideSecrets)
+    : { width: 12, height: 12 }
   return {
     x: cx - width / 2,
     y: cy - height / 2,
@@ -738,13 +1042,44 @@ export function resolveEdgeEndpointCenter(
   endpointId: string,
   nodes: DndNode[],
   edges: DndEdge[],
-  depth = 0
+  depth = 0,
+  hideSecrets = false
 ): { x: number; y: number } {
   if (endpointId.startsWith('proxy-') && depth < 5) {
     const parentEdge = edges.find((e) => e.id === endpointId.slice(6))
     if (parentEdge) {
       const box = resolveEdgeLabelBox(parentEdge, nodes, edges, { depth: depth + 1 })
       return { x: box.cx, y: box.cy }
+    }
+  }
+
+  const parsedLore = parseLoreNodeId(endpointId)
+  if (parsedLore) {
+    if (isEdgeProxyParentId(parsedLore.parentId) && depth < 5) {
+      const parentEdge = edges.find((e) => e.id === getEdgeIdFromProxyParentId(parsedLore.parentId))
+      if (parentEdge && !(hideSecrets && parsedLore.section === 'dm')) {
+        const geom = buildEdgeLoreCalloutBorderGeometry(parentEdge, parsedLore.section, nodes, edges, {
+          hideSecrets,
+          depth: depth + 1
+        })
+        if (geom) {
+          return {
+            x: geom.positionAbsolute.x + geom.width / 2,
+            y: geom.positionAbsolute.y + geom.height / 2
+          }
+        }
+      }
+    } else {
+      const parent = nodes.find((n) => n.id === parsedLore.parentId)
+      if (parent) {
+        const geom = buildLoreCalloutBorderGeometry(parent, parsedLore.section)
+        if (geom) {
+          return {
+            x: geom.positionAbsolute.x + geom.width / 2,
+            y: geom.positionAbsolute.y + geom.height / 2
+          }
+        }
+      }
     }
   }
 
@@ -1320,30 +1655,11 @@ export const PERIMETER_SIDE_LABELS: Record<PerimeterSide, string> = {
   left: 'Left'
 }
 
-export const PERIMETER_MIN_OFFSET = 0.05
-export const PERIMETER_MAX_OFFSET = 0.95
-
 export const STANDARD_SIDE_HANDLE_ID: Record<PerimeterSide, 't' | 'r' | 'b' | 'l'> = {
   top: 't',
   right: 'r',
   bottom: 'b',
   left: 'l'
-}
-
-export function clampPerimeterOffset(offset: number): number {
-  if (!Number.isFinite(offset)) return 0.5
-  const clamped = Math.max(PERIMETER_MIN_OFFSET, Math.min(PERIMETER_MAX_OFFSET, offset))
-  return Math.round(clamped * 10000) / 10000
-}
-
-export function sanitizePerimeterSide(
-  side: unknown,
-  fallback: PerimeterSide = 'top'
-): PerimeterSide {
-  if (side === 'top' || side === 'right' || side === 'bottom' || side === 'left') {
-    return side
-  }
-  return fallback
 }
 
 export interface BuiltinPortSpec {
@@ -1447,7 +1763,10 @@ export function getDefaultLabelPortStyleForId(id: string): {
 
 export function resolvePortDisplayName(port: CustomPerimeterPort, customIndex?: number): string {
   if (port.label?.trim()) return port.label.trim()
-  const spec = getBuiltinPortSpec(port.id) || getLabelBuiltinPortSpec(port.id)
+  const spec =
+    getBuiltinPortSpec(port.id) ||
+    getLabelBuiltinPortSpec(port.id) ||
+    getLoreBoxBuiltinPortSpec(port.id)
   if (spec) return spec.defaultLabel
   return customIndex !== undefined ? `Point ${customIndex + 1}` : 'Custom Point'
 }
@@ -1484,43 +1803,6 @@ export const CUSTOM_PORT_VISIBILITY_LABELS: Record<CustomPortVisibility, string>
   dm: 'DM Studio',
   hover: 'Hover Only',
   public: 'Public Map'
-}
-
-export function sanitizeCustomPortShape(
-  val: unknown,
-  fallback: CustomPortShape = 'diamond'
-): CustomPortShape {
-  if (
-    val === 'diamond' ||
-    val === 'circle' ||
-    val === 'ring' ||
-    val === 'square' ||
-    val === 'pill' ||
-    val === 'none'
-  ) {
-    return val
-  }
-  return fallback
-}
-
-export function sanitizeCustomPortSize(
-  val: unknown,
-  fallback: CustomPortSize = 'md'
-): CustomPortSize {
-  if (val === 'sm' || val === 'md' || val === 'lg') {
-    return val
-  }
-  return fallback
-}
-
-export function sanitizeCustomPortVisibility(
-  val: unknown,
-  fallback: CustomPortVisibility = 'dm'
-): CustomPortVisibility {
-  if (val === 'dm' || val === 'hover' || val === 'public') {
-    return val
-  }
-  return fallback
 }
 
 export function isBuiltinPortModified(
@@ -1778,13 +2060,21 @@ export function resolveEffectiveEdgePerimeterAnchor(params: {
   explicitAnchor?: PerimeterAnchor | null
   nodeData?: Partial<EntityNodeData>
   edgeLabelData?: Partial<DndEdgeData>
+  loreCalloutConfig?: Partial<LoreCalloutConfig> | null
   fallbackSide?: PerimeterSide
 }): {
   anchor: PerimeterAnchor
   customPort?: CustomPerimeterPort
   isExplicitOrCustom: boolean
 } {
-  const { handleId, explicitAnchor, nodeData, edgeLabelData, fallbackSide = 'right' } = params
+  const {
+    handleId,
+    explicitAnchor,
+    nodeData,
+    edgeLabelData,
+    loreCalloutConfig,
+    fallbackSide = 'right'
+  } = params
 
   // 1. Explicit per-edge freeform anchors take priority over carrier handles ('t' | 'r' | 'b' | 'l')
   if (
@@ -1801,7 +2091,31 @@ export function resolveEffectiveEdgePerimeterAnchor(params: {
     }
   }
 
-  // 2a. Match against edge label perimeter ports when targeting a `proxy-<edgeId>` label pill
+  // 2a. Match against Lore Callout Box perimeter ports when attached to a visible Lore Box
+  if (loreCalloutConfig) {
+    const boxPorts = resolveLoreBoxPerimeterPorts(loreCalloutConfig)
+    const matchedPort = handleId
+      ? boxPorts.find((p) => p.id === handleId && !p.disabled)
+      : undefined
+    if (matchedPort) {
+      const spec = getLoreBoxBuiltinPortSpec(matchedPort.id)
+      const isMovedBuiltin = Boolean(
+        spec &&
+          (matchedPort.side !== spec.side ||
+            Math.abs(matchedPort.offset - spec.offset) > 0.0005)
+      )
+      return {
+        anchor: {
+          side: sanitizePerimeterSide(matchedPort.side, fallbackSide),
+          offset: clampPerimeterOffset(matchedPort.offset)
+        },
+        customPort: matchedPort,
+        isExplicitOrCustom: !spec || isMovedBuiltin
+      }
+    }
+  }
+
+  // 2b. Match against edge label perimeter ports when targeting a `proxy-<edgeId>` label pill
   if (edgeLabelData) {
     const labelPorts = resolveEdgeLabelPerimeterPorts(edgeLabelData)
     const fallbackPortId = fallbackSide === 'right' ? 'source' : 'target'
@@ -2201,24 +2515,337 @@ export function buildEdgeProxyBorderGeometry(
   }
 }
 
-export function resolveEdgeEndpointWithSide(
+export function buildLoreCalloutBorderGeometry(
+  parentNode: DndNode,
+  section: LoreSectionKey
+): NodeBorderGeometryInput | null {
+  const cfg = parentNode.data?.loreCallouts?.[section]
+  if (!cfg) return null
+  const { width, height } = resolveLoreCalloutDimensions(cfg)
+  return {
+    positionAbsolute: {
+      x: parentNode.position.x + cfg.offsetX,
+      y: parentNode.position.y + cfg.offsetY
+    },
+    width,
+    height,
+    shape: 'box',
+    scaleFactor: 1
+  }
+}
+
+export function buildEdgeLoreCalloutBorderGeometry(
+  parentEdge: DndEdge,
+  section: LoreSectionKey,
+  nodes: DndNode[],
+  edges: DndEdge[],
+  options?: {
+    hideSecrets?: boolean
+    getLabelSize?: (edgeId: string) => { width: number; height: number } | undefined
+    depth?: number
+  }
+): NodeBorderGeometryInput | null {
+  const cfg = parentEdge.data?.loreCallouts?.[section]
+  if (!cfg) return null
+  const box = resolveEdgeLabelBox(parentEdge, nodes, edges, options)
+  const { width, height } = resolveLoreCalloutDimensions(cfg)
+  return {
+    positionAbsolute: {
+      x: box.x + cfg.offsetX,
+      y: box.y + cfg.offsetY
+    },
+    width,
+    height,
+    shape: 'box',
+    scaleFactor: 1
+  }
+}
+
+function toFlowPositionSide(side: PerimeterSide): Position {
+  if (side === 'top') return Position.Top
+  if (side === 'right') return Position.Right
+  if (side === 'left') return Position.Left
+  return Position.Bottom
+}
+
+/**
+ * Resolves full render & interaction geometry for any Lore Box leader line (`LoreTetherEdge`),
+ * supporting Auto vs. Locked vs. Port-Snapped endpoints on Entities, Groups, and Connections,
+ * parent-relative bend anchors (`dx, dy`), and Smooth Curve vs. Straight Line routing.
+ */
+export function resolveLoreTetherGeometry(params: {
+  parentNode?: DndNode
+  parentEdge?: DndEdge
+  section: LoreSectionKey
+  nodes: DndNode[]
+  edges: DndEdge[]
+  hideSecrets?: boolean
+  getLabelSize?: (edgeId: string) => { width: number; height: number } | undefined
+  liveParentPos?: { x: number; y: number }
+  liveBoxPos?: { x: number; y: number }
+}): {
+  cfg: LoreCalloutConfig
+  originX: number
+  originY: number
+  parentGeom: NodeBorderGeometryInput
+  boxGeom: NodeBorderGeometryInput
+  parentAnchor: PerimeterAnchor
+  boxAnchor: PerimeterAnchor
+  startPt: { x: number; y: number; side: PerimeterSide }
+  endPt: { x: number; y: number; side: PerimeterSide }
+  isParentLocked: boolean
+  isBoxLocked: boolean
+  canMoveParentEndpoint: boolean
+  parentPort?: CustomPerimeterPort
+  boxPort?: CustomPerimeterPort
+  absWaypoints: Array<{ id: string; x: number; y: number }>
+  pathD: string
+} | null {
+  const {
+    parentNode,
+    parentEdge,
+    section,
+    nodes,
+    edges,
+    hideSecrets = false,
+    getLabelSize,
+    liveParentPos,
+    liveBoxPos
+  } = params
+
+  const cfg = parentNode?.data?.loreCallouts?.[section] || parentEdge?.data?.loreCallouts?.[section]
+  if (!cfg) return null
+
+  let originX = 0
+  let originY = 0
+  let parentGeom: NodeBorderGeometryInput
+  let canMoveParentEndpoint = true
+  let parentPorts: CustomPerimeterPort[] = []
+
+  if (parentNode) {
+    const baseGeom = buildNodeBorderGeometry(parentNode, edges)
+    originX = liveParentPos ? liveParentPos.x : baseGeom.positionAbsolute.x
+    originY = liveParentPos ? liveParentPos.y : baseGeom.positionAbsolute.y
+    parentGeom = {
+      ...baseGeom,
+      positionAbsolute: { x: originX, y: originY }
+    }
+    const isGroup = parentNode.type === 'groupRegion' || Boolean(parentNode.data?.isGroup)
+    parentPorts = resolveActivePerimeterPorts(parentNode.data, isGroup)
+  } else if (parentEdge) {
+    const labelBox = resolveEdgeLabelBox(parentEdge, nodes, edges, { hideSecrets, getLabelSize })
+    originX = liveParentPos ? liveParentPos.x : labelBox.x
+    originY = liveParentPos ? liveParentPos.y : labelBox.y
+    const hasLabel = Boolean(parentEdge.data?.label?.trim())
+    canMoveParentEndpoint = hasLabel
+    parentGeom = {
+      positionAbsolute: { x: originX, y: originY },
+      width: labelBox.width,
+      height: labelBox.height,
+      shape: hasLabel ? 'label-pill' : 'box',
+      scaleFactor: 1
+    }
+    parentPorts = hasLabel ? resolveActiveEdgeLabelPorts(parentEdge.data) : []
+  } else {
+    return null
+  }
+
+  const { width: boxW, height: boxH } = resolveLoreCalloutDimensions(cfg)
+  const boxX = liveBoxPos ? liveBoxPos.x : originX + cfg.offsetX
+  const boxY = liveBoxPos ? liveBoxPos.y : originY + cfg.offsetY
+  const boxGeom: NodeBorderGeometryInput = {
+    positionAbsolute: { x: boxX, y: boxY },
+    width: boxW,
+    height: boxH,
+    shape: 'box',
+    scaleFactor: 1
+  }
+  const boxPorts = resolveActiveLoreBoxPorts(cfg)
+
+  const absWaypoints = (cfg.tetherWaypoints || []).map((w) => ({
+    id: w.id,
+    x: originX + w.dx,
+    y: originY + w.dy
+  }))
+
+  const parentCenter = {
+    x: parentGeom.positionAbsolute.x + parentGeom.width / 2,
+    y: parentGeom.positionAbsolute.y + parentGeom.height / 2
+  }
+  const boxCenter = {
+    x: boxGeom.positionAbsolute.x + boxGeom.width / 2,
+    y: boxGeom.positionAbsolute.y + boxGeom.height / 2
+  }
+
+  // Resolve Parent Endpoint
+  let startPt: { x: number; y: number; side: PerimeterSide }
+  let parentAnchor: PerimeterAnchor
+  let isParentLocked = false
+  let parentPort: CustomPerimeterPort | undefined
+
+  const matchedParentPort =
+    canMoveParentEndpoint && cfg.tetherParentPortId
+      ? parentPorts.find((p) => p.id === cfg.tetherParentPortId)
+      : undefined
+  if (!canMoveParentEndpoint) {
+    startPt = { x: parentCenter.x, y: parentCenter.y, side: 'right' }
+    parentAnchor = { side: 'right', offset: 0.5 }
+  } else if (matchedParentPort) {
+    isParentLocked = true
+    parentPort = matchedParentPort
+    parentAnchor = {
+      side: sanitizePerimeterSide(matchedParentPort.side, 'right'),
+      offset: clampPerimeterOffset(matchedParentPort.offset)
+    }
+    startPt = resolvePerimeterAnchorPoint(parentAnchor, parentGeom, 0)
+  } else if (cfg.tetherParentAnchor) {
+    isParentLocked = true
+    parentAnchor = {
+      side: sanitizePerimeterSide(cfg.tetherParentAnchor.side, 'right'),
+      offset: clampPerimeterOffset(cfg.tetherParentAnchor.offset)
+    }
+    startPt = resolvePerimeterAnchorPoint(parentAnchor, parentGeom, 0)
+  } else {
+    const refTarget = absWaypoints.length > 0 ? absWaypoints[0] : boxCenter
+    const proj = projectPointToNodePerimeter(refTarget.x, refTarget.y, parentGeom, {
+      magneticSnap: false
+    })
+    parentAnchor = { side: proj.side, offset: proj.offset }
+    startPt = { x: proj.x, y: proj.y, side: proj.side }
+  }
+
+  // Resolve Lore Box Endpoint
+  let endPt: { x: number; y: number; side: PerimeterSide }
+  let boxAnchor: PerimeterAnchor
+  let isBoxLocked = false
+  let boxPort: CustomPerimeterPort | undefined
+
+  const matchedBoxPort = cfg.tetherBoxPortId
+    ? boxPorts.find((p) => p.id === cfg.tetherBoxPortId)
+    : undefined
+  if (matchedBoxPort) {
+    isBoxLocked = true
+    boxPort = matchedBoxPort
+    boxAnchor = {
+      side: sanitizePerimeterSide(matchedBoxPort.side, 'left'),
+      offset: clampPerimeterOffset(matchedBoxPort.offset)
+    }
+    endPt = resolvePerimeterAnchorPoint(boxAnchor, boxGeom, 0)
+  } else if (cfg.tetherBoxAnchor) {
+    isBoxLocked = true
+    boxAnchor = {
+      side: sanitizePerimeterSide(cfg.tetherBoxAnchor.side, 'left'),
+      offset: clampPerimeterOffset(cfg.tetherBoxAnchor.offset)
+    }
+    endPt = resolvePerimeterAnchorPoint(boxAnchor, boxGeom, 0)
+  } else {
+    const refTarget =
+      absWaypoints.length > 0 ? absWaypoints[absWaypoints.length - 1] : parentCenter
+    const proj = projectPointToNodePerimeter(refTarget.x, refTarget.y, boxGeom, {
+      magneticSnap: false
+    })
+    boxAnchor = { side: proj.side, offset: proj.offset }
+    endPt = { x: proj.x, y: proj.y, side: proj.side }
+  }
+
+  const isStraight = cfg.tetherPathStyle === 'straight'
+  let pathD = ''
+  if (absWaypoints.length > 0) {
+    const pts: Array<[number, number]> = [
+      [startPt.x, startPt.y],
+      ...absWaypoints.map((w): [number, number] => [w.x, w.y]),
+      [endPt.x, endPt.y]
+    ]
+    pathD =
+      d3Line()
+        .x((d) => d[0])
+        .y((d) => d[1])
+        .curve(isStraight ? curveLinear : curveCatmullRom.alpha(0.5))(pts) || ''
+  } else if (isStraight) {
+    pathD = `M ${startPt.x} ${startPt.y} L ${endPt.x} ${endPt.y}`
+  } else if (isParentLocked || isBoxLocked) {
+    const [bPath] = getBezierPath({
+      sourceX: startPt.x,
+      sourceY: startPt.y,
+      sourcePosition: toFlowPositionSide(startPt.side),
+      targetX: endPt.x,
+      targetY: endPt.y,
+      targetPosition: toFlowPositionSide(endPt.side)
+    })
+    pathD = bPath
+  } else {
+    const dx = endPt.x - startPt.x
+    const dy = endPt.y - startPt.y
+    const isHorizontal = Math.abs(dx) >= Math.abs(dy)
+    const cx1 = isHorizontal ? startPt.x + dx * 0.42 : startPt.x
+    const cy1 = isHorizontal ? startPt.y : startPt.y + dy * 0.42
+    const cx2 = isHorizontal ? endPt.x - dx * 0.42 : endPt.x
+    const cy2 = isHorizontal ? endPt.y : endPt.y - dy * 0.42
+    pathD = `M ${startPt.x} ${startPt.y} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${endPt.x} ${endPt.y}`
+  }
+
+  return {
+    cfg,
+    originX,
+    originY,
+    parentGeom,
+    boxGeom,
+    parentAnchor,
+    boxAnchor,
+    startPt,
+    endPt,
+    isParentLocked,
+    isBoxLocked,
+    canMoveParentEndpoint,
+    parentPort,
+    boxPort,
+    absWaypoints,
+    pathD
+  }
+}
+
+function resolveEdgeEndpointWithSide(
   edge: DndEdge,
   which: 'source' | 'target',
   nodes: DndNode[],
   edges: DndEdge[],
   depth = 0,
   getLabelSize?: (edgeId: string) => { width: number; height: number } | undefined,
-  borderOutsetPx = 0
+  borderOutsetPx = 0,
+  hideSecrets = false
 ): { x: number; y: number; side: PerimeterSide } {
   const endpointId = which === 'source' ? edge.source : edge.target
   const handleId = which === 'source' ? edge.sourceHandle : edge.targetHandle
   const explicitAnchor = which === 'source' ? edge.data?.sourceAnchor : edge.data?.targetAnchor
   const fallbackSide: PerimeterSide = which === 'source' ? 'right' : 'left'
+  const loreSection = which === 'source' ? edge.data?.sourceLoreSection : edge.data?.targetLoreSection
 
   if (endpointId.startsWith('proxy-') && depth < 5) {
     const parentEdge = edges.find((e) => e.id === endpointId.slice(6))
     if (!parentEdge) return { x: 0, y: 0, side: fallbackSide }
+    const boxCfg = loreSection ? parentEdge.data?.loreCallouts?.[loreSection] : undefined
+    if (
+      loreSection &&
+      boxCfg?.visible &&
+      !(hideSecrets && (loreSection === 'dm' || parentEdge.data?.isHidden))
+    ) {
+      const loreGeom = buildEdgeLoreCalloutBorderGeometry(parentEdge, loreSection, nodes, edges, {
+        hideSecrets,
+        getLabelSize,
+        depth: depth + 1
+      })
+      if (loreGeom) {
+        const { anchor } = resolveEffectiveEdgePerimeterAnchor({
+          handleId,
+          explicitAnchor,
+          loreCalloutConfig: boxCfg,
+          fallbackSide
+        })
+        return resolvePerimeterAnchorPoint(anchor, loreGeom, borderOutsetPx)
+      }
+    }
     const geom = buildEdgeProxyBorderGeometry(parentEdge, nodes, edges, {
+      hideSecrets,
       getLabelSize,
       depth: depth + 1
     })
@@ -2231,8 +2858,63 @@ export function resolveEdgeEndpointWithSide(
     return resolvePerimeterAnchorPoint(anchor, geom, borderOutsetPx)
   }
 
+  const parsedLore = parseLoreNodeId(endpointId)
+  if (parsedLore) {
+    if (isEdgeProxyParentId(parsedLore.parentId) && depth < 5) {
+      const parentEdge = edges.find((e) => e.id === getEdgeIdFromProxyParentId(parsedLore.parentId))
+      const boxCfg = parentEdge?.data?.loreCallouts?.[parsedLore.section]
+      if (parentEdge && boxCfg && !(hideSecrets && parsedLore.section === 'dm')) {
+        const loreGeom = buildEdgeLoreCalloutBorderGeometry(
+          parentEdge,
+          parsedLore.section,
+          nodes,
+          edges,
+          { hideSecrets, getLabelSize, depth: depth + 1 }
+        )
+        if (loreGeom) {
+          const { anchor } = resolveEffectiveEdgePerimeterAnchor({
+            handleId,
+            explicitAnchor,
+            loreCalloutConfig: boxCfg,
+            fallbackSide
+          })
+          return resolvePerimeterAnchorPoint(anchor, loreGeom, borderOutsetPx)
+        }
+      }
+      return { x: 0, y: 0, side: fallbackSide }
+    }
+    const parent = nodes.find((n) => n.id === parsedLore.parentId)
+    if (parent && !(hideSecrets && parsedLore.section === 'dm')) {
+      const loreGeom = buildLoreCalloutBorderGeometry(parent, parsedLore.section)
+      if (loreGeom) {
+        const { anchor } = resolveEffectiveEdgePerimeterAnchor({
+          handleId,
+          explicitAnchor,
+          loreCalloutConfig: parent.data?.loreCallouts?.[parsedLore.section],
+          fallbackSide
+        })
+        return resolvePerimeterAnchorPoint(anchor, loreGeom, borderOutsetPx)
+      }
+    }
+    return { x: 0, y: 0, side: fallbackSide }
+  }
+
   const node = nodes.find((n) => n.id === endpointId)
   if (!node) return { x: 0, y: 0, side: fallbackSide }
+
+  const boxCfg = loreSection ? node.data?.loreCallouts?.[loreSection] : undefined
+  if (loreSection && boxCfg?.visible && !(hideSecrets && loreSection === 'dm')) {
+    const loreGeom = buildLoreCalloutBorderGeometry(node, loreSection)
+    if (loreGeom) {
+      const { anchor } = resolveEffectiveEdgePerimeterAnchor({
+        handleId,
+        explicitAnchor,
+        loreCalloutConfig: boxCfg,
+        fallbackSide
+      })
+      return resolvePerimeterAnchorPoint(anchor, loreGeom, borderOutsetPx)
+    }
+  }
 
   const geom = buildNodeBorderGeometry(node, edges)
   const { anchor } = resolveEffectiveEdgePerimeterAnchor({
@@ -2356,10 +3038,17 @@ export function collectDescendantProxyEdgeIds(edgeId: string, edges: DndEdge[]):
 export type ConnectableEndpointTarget =
   | { kind: 'node'; node: DndNode }
   | { kind: 'edge-label'; edge: DndEdge; proxyId: string }
+  | {
+      kind: 'lore-callout'
+      loreId: string
+      parentNode?: DndNode
+      parentEdge?: DndEdge
+      section: LoreSectionKey
+    }
 
 /**
- * Hit-tests `(flowX, flowY)` across Entity cards, Labeled Edge pills (`proxy-<edgeId>`), and Group borders
- * while preventing cyclic self/descendant label reconnections.
+ * Hit-tests `(flowX, flowY)` across Entity cards, Pinned Lore Callout Boxes (entities, groups, and edges),
+ * Labeled Edge pills (`proxy-<edgeId>`), and Group borders while preventing cyclic self/descendant loops.
  */
 export function findConnectableTargetAtPoint(
   flowX: number,
@@ -2371,19 +3060,75 @@ export function findConnectableTargetAtPoint(
     disallowId?: string
     draggingEdgeId?: string
     hideSecrets?: boolean
+    isSubMap?: boolean
     getLabelSize?: (edgeId: string) => { width: number; height: number } | undefined
   }
 ): ConnectableEndpointTarget | null {
   const hideSecrets = Boolean(options?.hideSecrets)
+  const isSubMap = Boolean(options?.isSubMap)
   const blockedEdgeIds = options?.draggingEdgeId
     ? collectDescendantProxyEdgeIds(options.draggingEdgeId, edges)
     : new Set<string>()
+  const canonicalDisallowId = options?.disallowId
+    ? resolveCanonicalEndpointId(options.disallowId)
+    : undefined
   const candidates = nodes.filter((n) => {
-    if ((n.type as string) === 'edgeProxy') return false
-    if (options?.disallowId && n.id === options.disallowId) return false
+    if ((n.type as string) === 'edgeProxy' || (n.type as string) === 'loreCallout') return false
+    if (canonicalDisallowId && n.id === canonicalDisallowId) return false
     if (hideSecrets && n.data?.isHidden) return false
     return true
   })
+
+  // 0a. Check visible Connection Lore Callout Boxes (`lore::proxy-<edgeId>::<section>`)
+  for (let i = edges.length - 1; i >= 0; i--) {
+    const edge = edges[i]
+    if (!edge.data?.loreCallouts) continue
+    if (hideSecrets && edge.data?.isHidden) continue
+    if (blockedEdgeIds.has(edge.id)) continue
+    const proxyId = `proxy-${edge.id}`
+    if (canonicalDisallowId === proxyId) continue
+    for (let sIdx = LORE_EDGE_SECTIONS.length - 1; sIdx >= 0; sIdx--) {
+      const section = LORE_EDGE_SECTIONS[sIdx]
+      if (!isEdgeLoreCalloutVisible(edge, section, hideSecrets)) continue
+      const loreId = makeLoreNodeId(proxyId, section)
+      if (loreId === options?.currentAttachmentId) continue
+      const geom = buildEdgeLoreCalloutBorderGeometry(edge, section, nodes, edges, {
+        hideSecrets,
+        getLabelSize: options?.getLabelSize
+      })
+      if (!geom) continue
+      const cx = geom.positionAbsolute.x + geom.width / 2
+      const cy = geom.positionAbsolute.y + geom.height / 2
+      if (
+        Math.abs(flowX - cx) <= geom.width / 2 + 12 &&
+        Math.abs(flowY - cy) <= geom.height / 2 + 12
+      ) {
+        return { kind: 'lore-callout', loreId, parentEdge: edge, section }
+      }
+    }
+  }
+
+  // 0b. Check visible Node/Group Pinned Lore Callout Boxes (excluding current lore host first so sliding works cleanly)
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const parent = candidates[i]
+    if (!parent.data?.loreCallouts) continue
+    for (let sIdx = ALL_LORE_SECTIONS.length - 1; sIdx >= 0; sIdx--) {
+      const section = ALL_LORE_SECTIONS[sIdx]
+      if (!isLoreCalloutVisible(parent, section, hideSecrets, isSubMap)) continue
+      const loreId = makeLoreNodeId(parent.id, section)
+      if (loreId === options?.currentAttachmentId) continue
+      const geom = buildLoreCalloutBorderGeometry(parent, section)
+      if (!geom) continue
+      const cx = geom.positionAbsolute.x + geom.width / 2
+      const cy = geom.positionAbsolute.y + geom.height / 2
+      if (
+        Math.abs(flowX - cx) <= geom.width / 2 + 12 &&
+        Math.abs(flowY - cy) <= geom.height / 2 + 12
+      ) {
+        return { kind: 'lore-callout', loreId, parentNode: parent, section }
+      }
+    }
+  }
 
   // 1. Check non-group entity cards (excluding current host first so sliding onto another card works cleanly)
   for (let i = candidates.length - 1; i >= 0; i--) {
@@ -2421,9 +3166,57 @@ export function findConnectableTargetAtPoint(
     }
   }
 
-  // 3. Check if still reasonably close to current attachment host (entity, group, or label proxy)
+  // 3. Check if still reasonably close to current attachment host (lore callout, entity, group, or label proxy)
   if (options?.currentAttachmentId) {
-    if (options.currentAttachmentId.startsWith('proxy-')) {
+    const currentLore = parseLoreNodeId(options.currentAttachmentId)
+    if (currentLore) {
+      if (isEdgeProxyParentId(currentLore.parentId)) {
+        const parentEdge = edges.find(
+          (e) => e.id === getEdgeIdFromProxyParentId(currentLore.parentId)
+        )
+        if (
+          parentEdge &&
+          !blockedEdgeIds.has(parentEdge.id) &&
+          !(hideSecrets && parentEdge.data?.isHidden) &&
+          isEdgeLoreCalloutVisible(parentEdge, currentLore.section, hideSecrets)
+        ) {
+          const geom = buildEdgeLoreCalloutBorderGeometry(
+            parentEdge,
+            currentLore.section,
+            nodes,
+            edges,
+            { hideSecrets, getLabelSize: options?.getLabelSize }
+          )
+          if (geom) {
+            const proj = projectPointToNodePerimeter(flowX, flowY, geom, { magneticSnap: false })
+            if (Math.hypot(flowX - proj.x, flowY - proj.y) <= 48) {
+              return {
+                kind: 'lore-callout',
+                loreId: options.currentAttachmentId,
+                parentEdge,
+                section: currentLore.section
+              }
+            }
+          }
+        }
+      } else {
+        const parent = candidates.find((n) => n.id === currentLore.parentId)
+        if (parent && isLoreCalloutVisible(parent, currentLore.section, hideSecrets, isSubMap)) {
+          const geom = buildLoreCalloutBorderGeometry(parent, currentLore.section)
+          if (geom) {
+            const proj = projectPointToNodePerimeter(flowX, flowY, geom, { magneticSnap: false })
+            if (Math.hypot(flowX - proj.x, flowY - proj.y) <= 48) {
+              return {
+                kind: 'lore-callout',
+                loreId: options.currentAttachmentId,
+                parentNode: parent,
+                section: currentLore.section
+              }
+            }
+          }
+        }
+      }
+    } else if (options.currentAttachmentId.startsWith('proxy-')) {
       const parentEdge = edges.find((e) => e.id === options.currentAttachmentId!.slice(6))
       if (parentEdge && parentEdge.data?.label && !blockedEdgeIds.has(parentEdge.id)) {
         const geom = buildEdgeProxyBorderGeometry(parentEdge, nodes, edges, {
@@ -2460,7 +3253,37 @@ export function findConnectableTargetAtPoint(
 
   // 5. Fallback to currentAttachmentId so dragging into open space smoothly orbits the current host
   if (options?.currentAttachmentId) {
-    if (options.currentAttachmentId.startsWith('proxy-')) {
+    const currentLore = parseLoreNodeId(options.currentAttachmentId)
+    if (currentLore) {
+      if (isEdgeProxyParentId(currentLore.parentId)) {
+        const parentEdge = edges.find(
+          (e) => e.id === getEdgeIdFromProxyParentId(currentLore.parentId)
+        )
+        if (
+          parentEdge &&
+          !blockedEdgeIds.has(parentEdge.id) &&
+          !(hideSecrets && parentEdge.data?.isHidden) &&
+          isEdgeLoreCalloutVisible(parentEdge, currentLore.section, hideSecrets)
+        ) {
+          return {
+            kind: 'lore-callout',
+            loreId: options.currentAttachmentId,
+            parentEdge,
+            section: currentLore.section
+          }
+        }
+      } else {
+        const parent = candidates.find((n) => n.id === currentLore.parentId)
+        if (parent && isLoreCalloutVisible(parent, currentLore.section, hideSecrets, isSubMap)) {
+          return {
+            kind: 'lore-callout',
+            loreId: options.currentAttachmentId,
+            parentNode: parent,
+            section: currentLore.section
+          }
+        }
+      }
+    } else if (options.currentAttachmentId.startsWith('proxy-')) {
       const parentEdge = edges.find((e) => e.id === options.currentAttachmentId!.slice(6))
       if (parentEdge && parentEdge.data?.label && !blockedEdgeIds.has(parentEdge.id)) {
         return { kind: 'edge-label', edge: parentEdge, proxyId: options.currentAttachmentId }

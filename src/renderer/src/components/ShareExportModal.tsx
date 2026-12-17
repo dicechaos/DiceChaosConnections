@@ -81,7 +81,7 @@ export default function ShareExportModal({
   const availableTabs = useMemo(() => {
     const list: Array<{ id: ShareTabId; label: string; Icon: any }> = []
     if (!isPlayerEdition) {
-      list.push({ id: 'playerJson', label: 'Player .json', Icon: ShieldCheck })
+      list.push({ id: 'playerJson', label: 'Player .dcmind', Icon: ShieldCheck })
     }
     list.push(
       { id: 'mergeNotes', label: 'Import Party Notes', Icon: GitMerge },
@@ -233,7 +233,7 @@ export default function ShareExportModal({
       if (res.success) {
         setFeedback({
           kind: 'success',
-          text: `Saved Spoiler-Free Player .json (${sanitizeStats.publicNodes} entities, ${sanitizeStats.publicEdges} connections). Your active DM file path is unchanged.`
+          text: `Saved Spoiler-Free Player .dcmind (${sanitizeStats.publicNodes} entities, ${sanitizeStats.publicEdges} connections). Your active DM file path is unchanged.`
         })
       } else if (res.error) {
         setFeedback({ kind: 'error', text: `Export failed: ${res.error}` })
@@ -276,7 +276,7 @@ export default function ShareExportModal({
     } catch (err: any) {
       setFeedback({
         kind: 'error',
-        text: `Could not read campaign JSON: ${err?.message || 'Invalid file format'}`
+        text: `Could not read campaign file: ${err?.message || 'Invalid file format'}`
       })
     } finally {
       setBusyAction(null)
@@ -419,7 +419,7 @@ export default function ShareExportModal({
             >
               <div className="flex flex-col gap-4 pt-1">
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Export a <strong>Spoiler-Free Player Conspiracy Edition (.json)</strong> file to
+                  Export a <strong>Spoiler-Free Player Conspiracy Edition (.dcmind)</strong> file to
                   send to your group. Players can explore known lore, add their own{' '}
                   <strong>Party Notes</strong>, and pin <strong>Theory Cards</strong> — with zero DM
                   secrets inside the file.
@@ -467,7 +467,7 @@ export default function ShareExportModal({
                     <span>
                       {busyAction === 'playerJson'
                         ? 'Exporting...'
-                        : 'Export Spoiler-Free Player .json'}
+                        : 'Export Spoiler-Free Player .dcmind'}
                     </span>
                   </button>
                 </div>
@@ -487,9 +487,9 @@ export default function ShareExportModal({
             <div className="flex flex-col gap-4 pt-1">
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 Keep player conspiracy notes alive across weekly sessions! Select any previous{' '}
-                <strong>Player .json</strong> file to merge its <strong>Party Notes</strong>,{' '}
-                <strong>Theory Pins</strong>, and <strong>Theory Links</strong> into your currently
-                open map.
+                <strong>Player .dcmind</strong> or legacy <strong>.json</strong> file to merge its{' '}
+                <strong>Party Notes</strong>, <strong>Theory Pins</strong>, and{' '}
+                <strong>Theory Links</strong> into your currently open map.
               </p>
 
               <div className="p-3 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60 text-xs text-indigo-950 dark:text-indigo-200 flex flex-col gap-1.5">
@@ -515,7 +515,7 @@ export default function ShareExportModal({
                   <span>
                     {busyAction === 'mergeNotes'
                       ? 'Merging...'
-                      : 'Select .json to Merge Party Notes'}
+                      : 'Select .dcmind / .json to Merge Party Notes'}
                   </span>
                 </button>
               </div>

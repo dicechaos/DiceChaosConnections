@@ -56,40 +56,40 @@ export const STARTER_CAMERA_BOOKMARKS: CameraBookmark[] = [
     id: 'bm-shire-rivendell',
     label: 'The Shire & Rivendell',
     centerX: 385,
-    centerY: 370,
-    zoom: 0.94,
+    centerY: 285,
+    zoom: 0.86,
     playerVisible: true
   },
   {
     id: 'bm-misty-beorn',
     label: 'Misty Mts & Beorn',
-    centerX: 1380,
-    centerY: 455,
-    zoom: 0.82,
+    centerX: 1420,
+    centerY: 500,
+    zoom: 0.68,
     playerVisible: true
   },
   {
     id: 'bm-mirkwood-laketown',
     label: 'Mirkwood & Lake-town',
-    centerX: 2050,
-    centerY: 560,
-    zoom: 0.72,
+    centerX: 2070,
+    centerY: 445,
+    zoom: 0.64,
     playerVisible: true
   },
   {
     id: 'bm-siege-erebor',
     label: 'Siege of Erebor',
-    centerX: 3120,
-    centerY: 600,
-    zoom: 0.7,
+    centerX: 3320,
+    centerY: 675,
+    zoom: 0.6,
     playerVisible: true
   },
   {
     id: 'bm-northern-shadow',
     label: 'Northern Shadow Muster',
-    centerX: 3340,
-    centerY: -120,
-    zoom: 0.88,
+    centerX: 3120,
+    centerY: -65,
+    zoom: 0.74,
     playerVisible: false
   }
 ]
@@ -281,7 +281,7 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'grp-hobbit-gundabad',
     type: 'groupRegion',
-    position: { x: 2775, y: -275 },
+    position: { x: 2775, y: -315 },
     data: {
       label: 'Northern Threat: Mount Gundabad',
       entityType: 'Group',
@@ -358,7 +358,20 @@ export const STARTER_NODES: DndNode[] = [
       publicNotes:
         'The beleaguered slopes of [[The Lonely Mountain (Erebor)]], where [[Thorin Oakenshield]] awaits [[Dáin Ironfoot]] across the [[Siege of the Lonely Mountain]].',
       dmNotes:
-        'Demonstrates the **Beveled Banner** group frame with sweeping full-bleed Lonely Mountain art (`100%` coverage), paired with distinct Fortified Gate card art inside.'
+        'At first goblin-horn across Ravenhill and the southern spurs, [[Thorin Oakenshield]] will tear down the stone gate-wall and lead [[Thorin & Company]] straight into the heart of the Dark Guard — shattering dragon-sickness at last.',
+      loreCallouts: {
+        dm: {
+          visible: true,
+          offsetX: 830,
+          offsetY: 880,
+          width: 325,
+          height: 158,
+          tetherParentAnchor: { side: 'bottom', offset: 0.83 },
+          tetherBoxAnchor: { side: 'bottom', offset: 0.5 },
+          tetherPathStyle: 'straight',
+          tetherLineStyle: 'dashed'
+        }
+      }
     }
   },
 
@@ -386,6 +399,19 @@ export const STARTER_NODES: DndNode[] = [
         rarity: 'Rare',
         attunement: false,
         holder: 'Thorin Oakenshield'
+      },
+      loreCallouts: {
+        public: {
+          visible: true,
+          offsetX: -52,
+          offsetY: -365,
+          width: 355,
+          height: 186,
+          tetherParentAnchor: { side: 'top', offset: 0.5 },
+          tetherBoxAnchor: { side: 'bottom', offset: 0.5 },
+          tetherPathStyle: 'straight',
+          tetherLineStyle: 'solid'
+        }
       }
     }
   },
@@ -1044,7 +1070,7 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-bolg',
     type: 'entity',
-    position: { x: 2815, y: -140 },
+    position: { x: 2815, y: -180 },
     data: {
       label: 'Bolg of the North',
       entityType: 'NPC',
@@ -1195,7 +1221,7 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-goblins-north',
     type: 'entity',
-    position: { x: 3235, y: -140 },
+    position: { x: 3235, y: -180 },
     data: {
       label: 'Goblins of the North',
       entityType: 'Army / Host',
@@ -1357,6 +1383,19 @@ export const STARTER_NODES: DndNode[] = [
         ac: '17',
         hp: '65',
         voiceCue: 'Kindly, grandfatherly burr; thoughtful sigh before hard truths'
+      },
+      loreCallouts: {
+        party: {
+          visible: true,
+          offsetX: -35,
+          offsetY: 185,
+          width: 315,
+          height: 128,
+          tetherParentAnchor: { side: 'bottom', offset: 0.5 },
+          tetherBoxAnchor: { side: 'top', offset: 0.5 },
+          tetherPathStyle: 'straight',
+          tetherLineStyle: 'dotted'
+        }
       }
     }
   },
@@ -1367,7 +1406,7 @@ export const STARTER_NODES: DndNode[] = [
   {
     id: 'node-wargs-north',
     type: 'entity',
-    position: { x: 3665, y: -140 },
+    position: { x: 3665, y: -180 },
     data: {
       label: 'Wild Wargs of the North',
       entityType: 'Army / Host',
@@ -1558,7 +1597,10 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#eab308',
       lineStyle: 'dotted',
       thickness: 2,
-      direction: 'forward'
+      direction: 'forward',
+      publicNotes:
+        "[[The Great Eagles]] carried the bruised Company from the pine-glade above [[Goblin-town (Misty Mountains)]] onto the rocky eyrie of the Carrock before walking south to [[Beorn]].",
+      labelPos: { x: 4, y: 12 }
     }
   },
   {
@@ -1574,7 +1616,9 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#eab308',
       lineStyle: 'dotted',
       thickness: 2,
-      direction: 'forward'
+      direction: 'forward',
+      publicNotes:
+        "Using ponies lent by [[Beorn]], the expedition reached the overgrown Elf-path gate of [[Mirkwood & Elvenking's Halls]], where [[Gandalf the Grey]] warned them never to stray off the trail."
     }
   },
   {
@@ -1591,7 +1635,10 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'dotted',
       thickness: 2,
       direction: 'forward',
-      publicNotes: 'Bilbo floated the dwarves down the Forest River into the Long Lake.',
+      publicNotes:
+        "[[Bilbo Baggins|Bilbo]] floated the thirteen imprisoned dwarves inside empty wine-casks down the Forest River out of [[Mirkwood & Elvenking's Halls]] into Long Lake.",
+      partyNotes:
+        'Half-drowned and bruised inside apple-casks, yet somehow every single barrel washed ashore below [[Ruins of Lake-town (Esgaroth)|Esgaroth]]!',
       waypoints: [{ id: 'wp-trail-5', x: 1865, y: 668 }]
     }
   },
@@ -1609,6 +1656,8 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'dotted',
       thickness: 2,
       direction: 'forward',
+      publicNotes:
+        'Rowed north from Lake-town up the Running River with ponies and provisions to camp on the western spur of [[The Lonely Mountain (Erebor)]].',
       waypoints: [
         { id: 'wp-trail-6a', x: 2295, y: 675 },
         { id: 'wp-trail-6b', x: 2740, y: 675 },
@@ -1634,7 +1683,9 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#64748b',
       lineStyle: 'solid',
       thickness: 2,
-      direction: 'forward'
+      direction: 'forward',
+      publicNotes:
+        "During the Unexpected Party at [[Bag End (The Shire)]], [[Gandalf the Grey]] placed [[Thrór's Map & Silver Key]] onto the table beside [[Bilbo Baggins]]'s supper dishes."
     }
   },
   {
@@ -1651,7 +1702,23 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'solid',
       thickness: 2,
       direction: 'forward',
-      publicNotes: '"Stand by the grey stone when the thrush knocks..."',
+      publicNotes:
+        '"Stand by the grey stone when the thrush knocks, and the setting sun with the last light of Durin\'s Day will shine upon the key-hole."',
+      dmNotes:
+        "[[Elrond]] read these silver runes under a crescent midsummer moon — the exact key that unlocked [[The Lonely Mountain (Erebor)|Erebor]]'s five-foot secret door.",
+      loreCallouts: {
+        public: {
+          visible: true,
+          offsetX: 145,
+          offsetY: -295,
+          width: 320,
+          height: 150,
+          tetherParentAnchor: { side: 'top', offset: 0.5 },
+          tetherBoxAnchor: { side: 'bottom', offset: 0.25 },
+          tetherPathStyle: 'curved',
+          tetherLineStyle: 'dashed'
+        }
+      },
       waypoints: [{ id: 'wp-elrond-map', x: 386, y: 158 }]
     }
   },
@@ -1668,7 +1735,9 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#ef4444',
       lineStyle: 'solid',
       thickness: 3,
-      direction: 'forward'
+      direction: 'forward',
+      publicNotes:
+        'Wise elf-lord and loremaster of [[Rivendell (Last Homely House)]], healer of weary travelers and reader of ancient runes and Gondolin-blades.'
     }
   },
   {
@@ -1684,7 +1753,11 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#ef4444',
       lineStyle: 'solid',
       thickness: 3,
-      direction: 'forward'
+      direction: 'forward',
+      publicNotes:
+        'Enormous chieftain of [[Goblin-town (Misty Mountains)]] until [[Gandalf the Grey]] struck him down in a flash of white light beside the cavern fire.',
+      dmNotes:
+        'Word of his death by *Glamdring* (the "Beater") sparked fury from [[Northern Threat: Mount Gundabad|the northern peaks]] to the Grey Mountains.'
     }
   },
   {
@@ -1700,7 +1773,9 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#64748b',
       lineStyle: 'solid',
       thickness: 2,
-      direction: 'forward'
+      direction: 'forward',
+      publicNotes:
+        'Far beneath the shouting roots of [[Goblin-town (Misty Mountains)]], [[Gollum]] paddled his slimy flat-boat around a cold subterranean lake feeding on blind fish and stray goblins.'
     }
   },
   {
@@ -1716,7 +1791,11 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#10b981',
       lineStyle: 'solid',
       thickness: 2,
-      direction: 'forward'
+      direction: 'forward',
+      publicNotes:
+        "Returning an old debt to [[Gandalf the Grey]], the Lord of [[The Great Eagles]] flew the Company off the burning pine-slopes safely toward [[Beorn]]'s Carrock.",
+      waypoints: [{ id: 'wp-eagles-beorn', x: 1432, y: 14 }],
+      labelPos: { x: 0, y: 2 }
     }
   },
   {
@@ -1735,6 +1814,8 @@ export const STARTER_EDGES: DndEdge[] = [
       direction: 'forward',
       publicNotes: 'Outwitted in the riddle-game beneath the Misty Mountains.',
       partyNotes: 'Gollum screamed "Thief! Baggins! We hates it forever!" as Bilbo fled invisible.',
+      dmNotes:
+        "Worn for centuries until its will stirred anew — slipping from [[Gollum]]'s fingers straight into [[Bilbo Baggins]]'s path near the roots of the mountain.",
       waypoints: [
         { id: 'wp-gollum-ring-1', x: 1265, y: 1225 },
         { id: 'wp-gollum-ring-2', x: 2245, y: 1225 }
@@ -1760,7 +1841,9 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'solid',
       thickness: 2,
       direction: 'forward',
-      waypoints: [{ id: 'wp-mirkwood-elves', x: 1845, y: 200 }]
+      publicNotes:
+        'Deep woodland glades and pillared caves beneath the Forest River where [[Wood-elves of Mirkwood]] feasted by starlight before marching east with [[Thranduil (Elvenking)]].',
+      waypoints: [{ id: 'wp-mirkwood-elves', x: 1852, y: 205 }]
     }
   },
   {
@@ -1778,6 +1861,8 @@ export const STARTER_EDGES: DndEdge[] = [
       thickness: 2,
       direction: 'forward',
       isPlayerCreated: true,
+      publicNotes:
+        "At the eaves of [[Mirkwood & Elvenking's Halls]], [[Gandalf the Grey]] spurred his white horse south with a stern warning not to leave the Elf-path.",
       partyNotes: 'Why ride south right when we needed our wizard most?'
     }
   },
@@ -1841,7 +1926,11 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#ef4444',
       lineStyle: 'solid',
       thickness: 3,
-      direction: 'forward'
+      direction: 'forward',
+      publicNotes:
+        "[[Thranduil (Elvenking)]] led a swift spear-host out of [[Mirkwood & Elvenking's Halls]], bringing famine-relief to Long Lake before marching north to [[Siege of the Lonely Mountain|Erebor]].",
+      waypoints: [{ id: 'wp-thranduil-elves', x: 2280, y: -36 }],
+      labelPos: { x: 8, y: -4 }
     }
   },
   {
@@ -1857,7 +1946,9 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#10b981',
       lineStyle: 'solid',
       thickness: 2,
-      direction: 'none'
+      direction: 'none',
+      publicNotes:
+        'Elven spearmen and Dale bowmen share watch-fires across the ruined market-square, bound by gratitude after [[Thranduil (Elvenking)]] fed the survivors of [[Ruins of Lake-town (Esgaroth)|Esgaroth]].'
     }
   },
   {
@@ -1874,7 +1965,8 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'dashed',
       thickness: 2,
       direction: 'forward',
-      publicNotes: "Guided by the old thrush to the hollow above Smaug's left breast.",
+      publicNotes:
+        "Standing knee-deep in freezing water as Esgaroth burned, [[Bard the Bowman]] heard the old thrush's secret and loosed Girion's Black Arrow into [[Smaug the Golden]]'s bare left breast.",
       waypoints: [{ id: 'wp-bard-smaug', x: 2290, y: 160 }]
     }
   },
@@ -1892,6 +1984,8 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'dashed',
       thickness: 2,
       direction: 'forward',
+      publicNotes:
+        'Descending like a tempest of green fire, [[Smaug the Golden]] torched the wooden bridges and market halls of [[Ruins of Lake-town (Esgaroth)]] before crashing down upon the town itself.',
       waypoints: [{ id: 'wp-smaug-lake', x: 2295, y: 626 }]
     }
   },
@@ -1909,7 +2003,9 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'solid',
       thickness: 3,
       direction: 'forward',
-      waypoints: [{ id: 'wp-bard-men', x: 2322, y: 455 }]
+      publicNotes:
+        "By right of Girion's blood and the dragon-slaying deed, the townsfolk proclaimed [[Bard the Bowman]] captain of [[Men of Lake-town]] above the scheming [[Master of Lake-town]].",
+      waypoints: [{ id: 'wp-bard-men', x: 2290, y: 455 }]
     }
   },
   {
@@ -1925,7 +2021,9 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#64748b',
       lineStyle: 'solid',
       thickness: 2,
-      direction: 'forward'
+      direction: 'forward',
+      publicNotes:
+        'Homeless fishers, guardsmen, and merchants displaced from [[Ruins of Lake-town (Esgaroth)]] into lakeside relief huts before winter closes Long Lake in ice.'
     }
   },
   {
@@ -1942,6 +2040,8 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'solid',
       thickness: 3,
       direction: 'forward',
+      publicNotes:
+        'Refusing to abdicate after the blaze, the [[Master of Lake-town]] stays behind at Long Lake claiming trade rebuilding requires a cool political head.',
       partyNotes: 'Tried to row away with his gold while Bard defended the bridges!'
     }
   },
@@ -1962,7 +2062,9 @@ export const STARTER_EDGES: DndEdge[] = [
       publicNotes:
         'Slipped down a rope from the Front Gate invisible to offer his fourteenth share for peace.',
       partyNotes: 'Riskiest—and noblest—burglary of the entire campaign!',
-      labelPos: { x: 0, y: 32 }
+      dmNotes:
+        'Left [[Thorin & Company]] believing he took his normal turn on watch so neither guard nor ally could stay his hand.',
+      labelPos: { x: -14, y: 24 }
     }
   },
   {
@@ -1978,7 +2080,9 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#8b5cf6',
       lineStyle: 'dashed',
       thickness: 2,
-      direction: 'forward'
+      direction: 'forward',
+      publicNotes:
+        '[[Bard the Bowman]] and [[Thranduil (Elvenking)]] now hold [[The Arkenstone of Thráin]] in trust until dawn parley, giving them the one treasure [[Thorin Oakenshield]] cannot ignore.'
     }
   },
   {
@@ -1994,7 +2098,14 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#64748b',
       lineStyle: 'solid',
       thickness: 2,
-      direction: 'forward'
+      direction: 'forward',
+      publicNotes:
+        '[[Bilbo Baggins]] slips [[Bilbo\'s "Magic" Ring|his golden ring]] onto a finger whenever scouts, spiders, or watching sentries bar his path — even sneaking past Bombur on watch.',
+      partyNotes:
+        'Only [[Gandalf the Grey]] and [[Balin]] suspect how cleanly the burglar vanishes at will.',
+      dmNotes:
+        "Secretly bound to [[The Necromancer (Dol Guldur)]]; every slide onto Bilbo's finger deepens his private burden.",
+      labelPos: { x: -48, y: 20 }
     }
   },
   {
@@ -2010,7 +2121,11 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#64748b',
       lineStyle: 'solid',
       thickness: 2,
-      direction: 'forward'
+      direction: 'forward',
+      publicNotes:
+        'Even small hobbit burglars wear princely elf-mail and First Age Gondolin steel as dawn breaks over Dale.',
+      waypoints: [{ id: 'wp-bilbo-sting', x: 2685, y: 966 }],
+      labelPos: { x: 6, y: 0 }
     }
   },
   {
@@ -2027,6 +2142,10 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'solid',
       thickness: 2,
       direction: 'none',
+      publicNotes:
+        "Emerging softly from the shadows beside the Dale watch-fires, [[Gandalf the Grey]] clapped a hand on [[Bilbo Baggins]]'s shoulder after the midnight handoff of [[The Arkenstone of Thráin]].",
+      partyNotes:
+        'Whatever storm is breaking at dawn, having [[Gandalf the Grey|Gandalf]] back beside Bilbo feels like half an army on its own.',
       waypoints: [{ id: 'wp-bilbo-gandalf', x: 2695, y: 712 }]
     }
   },
@@ -2048,7 +2167,11 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'dashed',
       thickness: 2,
       direction: 'forward',
-      waypoints: [{ id: 'wp-thranduil-siege', x: 2712, y: 158 }]
+      publicNotes:
+        'Silvan bowmen and spearmen hold the riverbanks before [[The Lonely Mountain (Erebor)]], demanding ancient white-gem heirlooms as well as winter aid for Dale.',
+      dmNotes:
+        '[[Thranduil (Elvenking)]] is fiercely reluctant to spill blood for gold: *"Long will I tarry, ere I begin this war for gold."* He will fight beside Dwarves at first goblin-horn.',
+      waypoints: [{ id: 'wp-thranduil-siege', x: 2684, y: 156 }]
     }
   },
   {
@@ -2064,7 +2187,9 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#3b82f6',
       lineStyle: 'solid',
       thickness: 2,
-      direction: 'forward'
+      direction: 'forward',
+      publicNotes:
+        "Speaking both as dragon-slayer and heir to Girion of Dale, [[Bard the Bowman]] claims one twelfth of [[The Lonely Mountain (Erebor)|Erebor]]'s hoard to rebuild both Dale and Esgaroth."
     }
   },
   {
@@ -2083,7 +2208,9 @@ export const STARTER_EDGES: DndEdge[] = [
       direction: 'bidirectional',
       waypoints: [{ id: 'wp-siege-thorin', x: 3165, y: 135 }],
       publicNotes:
-        'Thorin refuses to bargain while armed hosts camp at his gate; Bard refuses to withdraw while Lake-men starve.'
+        'Thorin refuses to bargain while armed hosts camp at his gate; Bard refuses to withdraw while Lake-men starve.',
+      dmNotes:
+        'At dawn parley [[Bard the Bowman]] holds aloft [[The Arkenstone of Thráin]], pushing [[Thorin Oakenshield]] to the brink of madness right before [[Dáin Ironfoot]] arrives.'
     }
   },
   {
@@ -2100,6 +2227,8 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'solid',
       thickness: 3,
       direction: 'forward',
+      publicNotes:
+        'Inside the Great Gate of [[The Lonely Mountain (Erebor)]], [[Thorin Oakenshield]] directed dwarven stonemasons to stack a thick dry-stone barricade crowned with shields and spears.',
       labelPorts: [
         {
           id: 'lp-front-gate',
@@ -2147,6 +2276,8 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'solid',
       thickness: 2,
       direction: 'forward',
+      publicNotes:
+        'Perched upon the stony western crags of [[The Lonely Mountain (Erebor)]], ancient [[Roäc the Raven]] carries swift winged messages while urging peace over treasure.',
       waypoints: [{ id: 'wp-roac-erebor', x: 3092, y: 380 }]
     }
   },
@@ -2163,7 +2294,12 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#10b981',
       lineStyle: 'solid',
       thickness: 2,
-      direction: 'forward'
+      direction: 'forward',
+      publicNotes:
+        "Dispatched by [[Roäc the Raven]]'s swift kin, messengers reached the Iron Hills summoning [[Dáin Ironfoot]] to relieve the Front Gate under arms.",
+      dmNotes:
+        "[[Thorin Oakenshield]] meant Dáin's army to break [[Bard the Bowman]]'s siege — unaware those five hundred heavy dwarves will soon hold the valley against [[Goblins of the North]].",
+      waypoints: [{ id: 'wp-thorin-dain', x: 3562, y: 132 }]
     }
   },
   {
@@ -2179,7 +2315,9 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#ef4444',
       lineStyle: 'solid',
       thickness: 3,
-      direction: 'forward'
+      direction: 'forward',
+      publicNotes:
+        'Marching nonstop with baggage-packs and grim iron resolve, [[Dáin Ironfoot]] leads five hundred armored veterans of [[Dwarves of the Iron Hills]].'
     }
   },
   {
@@ -2196,6 +2334,8 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'solid',
       thickness: 2,
       direction: 'forward',
+      publicNotes:
+        'Crossing the cold plains northeast of the Running River by night and grey dawn, [[Dwarves of the Iron Hills]] arrive before the eastern spur of [[The Lonely Mountain (Erebor)]].',
       waypoints: [{ id: 'wp-ironhills-erebor', x: 3610, y: 654 }]
     }
   },
@@ -2212,7 +2352,10 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#10b981',
       lineStyle: 'solid',
       thickness: 2,
-      direction: 'forward'
+      direction: 'forward',
+      publicNotes:
+        'Manning the stone parapet and arched gate-porch of [[The Lonely Mountain (Erebor)]], [[Thorin & Company]] keep watchfires burning night and day against the Dale camp.',
+      labelPos: { x: 58, y: 28 }
     }
   },
   {
@@ -2228,7 +2371,9 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#10b981',
       lineStyle: 'solid',
       thickness: 2,
-      direction: 'forward'
+      direction: 'forward',
+      publicNotes:
+        "Architect of [[Thorin & Company]]'s quest from the doorstep of Bag End to the doorstep of Erebor — and soon their herald of warning on the field."
     }
   },
   {
@@ -2245,6 +2390,8 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'solid',
       thickness: 2,
       direction: 'forward',
+      publicNotes:
+        "[[Thorin Oakenshield]] placed a gleaming elven hauberk of *mithril*-steel from Erebor's royal armory upon [[Bilbo Baggins]] as earnest of [[Thorin & Company]]'s bond.",
       labelPos: { x: -24, y: 0 }
     }
   },
@@ -2261,7 +2408,11 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#10b981',
       lineStyle: 'solid',
       thickness: 2,
-      direction: 'none'
+      direction: 'none',
+      publicNotes:
+        'Silver-bearded look-out man of [[Thorin & Company]], steady counsel in the dark and faithful steward of dwarven memory.',
+      dmNotes:
+        'Later leads an ill-fated expedition to Moria — his lifelong loyalty never wavers.'
     }
   },
   {
@@ -2277,7 +2428,9 @@ export const STARTER_EDGES: DndEdge[] = [
       color: '#10b981',
       lineStyle: 'solid',
       thickness: 2,
-      direction: 'none'
+      direction: 'none',
+      publicNotes:
+        'Sharpest eyes and swiftest boots of [[Thorin & Company]], scouting the crags, river-fords, and upper ledges of Erebor ahead of their elder kin.'
     }
   },
 
@@ -2317,7 +2470,7 @@ export const STARTER_EDGES: DndEdge[] = [
       thickness: 2,
       direction: 'bidirectional',
       isHidden: true,
-      waypoints: [{ id: 'wp-goblins-wargs', x: 3555, y: -188 }],
+      waypoints: [{ id: 'wp-goblins-wargs', x: 3555, y: -242 }],
       dmNotes: 'Goblins and Wild Wargs form the fourth and fifth armies of the coming battle.'
     }
   },
@@ -2336,6 +2489,7 @@ export const STARTER_EDGES: DndEdge[] = [
       thickness: 2,
       direction: 'forward',
       isHidden: true,
+      labelPos: { x: -34, y: -34 },
       dmNotes: 'Will force Bard, Thranduil, and Dáin to unite at the last possible moment!'
     }
   },
@@ -2353,7 +2507,10 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'dashed',
       thickness: 2,
       direction: 'forward',
-      isHidden: true
+      isHidden: true,
+      labelPos: { x: 10, y: -26 },
+      dmNotes:
+        "A screaming swarm of vanguard goblins and giant bats pours round the northern ridges straight toward [[Thorin Oakenshield]]'s gatehouse."
     }
   },
   {
@@ -2370,7 +2527,10 @@ export const STARTER_EDGES: DndEdge[] = [
       lineStyle: 'dashed',
       thickness: 2,
       direction: 'forward',
-      isHidden: true
+      isHidden: true,
+      labelPos: { x: 10, y: -26 },
+      dmNotes:
+        "Wolf-riders race along the eastern scree slopes beneath [[Wild Wargs of the North]] to slam into [[Dáin Ironfoot]]'s flank."
     }
   },
   {
@@ -2389,7 +2549,20 @@ export const STARTER_EDGES: DndEdge[] = [
       direction: 'forward',
       isHidden: true,
       dmNotes: "Eagles will arrive from the West alongside Beorn at the battle's darkest hour.",
-      waypoints: [{ id: 'wp-eagles-bolg', x: 1960, y: -155 }]
+      loreCallouts: {
+        dm: {
+          visible: true,
+          offsetX: -50,
+          offsetY: -165,
+          width: 320,
+          height: 142,
+          tetherParentAnchor: { side: 'top', offset: 0.5 },
+          tetherBoxAnchor: { side: 'bottom', offset: 0.5 },
+          tetherPathStyle: 'curved',
+          tetherLineStyle: 'dashed'
+        }
+      },
+      waypoints: [{ id: 'wp-eagles-bolg', x: 1960, y: -175 }]
     }
   },
   {
@@ -2409,8 +2582,8 @@ export const STARTER_EDGES: DndEdge[] = [
       isHidden: true,
       dmNotes: 'Beorn will carry the mortally wounded Thorin out of the fray and crush Bolg himself.',
       waypoints: [
-        { id: 'wp-beorn-bolg-1', x: 1815, y: -70 },
-        { id: 'wp-beorn-bolg-2', x: 2395, y: -75 }
+        { id: 'wp-beorn-bolg-1', x: 1815, y: -98 },
+        { id: 'wp-beorn-bolg-2', x: 2395, y: -102 }
       ]
     }
   },
@@ -2429,7 +2602,7 @@ export const STARTER_EDGES: DndEdge[] = [
       thickness: 2,
       direction: 'forward',
       isHidden: true,
-      labelPos: { x: 0, y: -12 },
+      labelPos: { x: 4, y: 0 },
       dmNotes:
         'Connects custom perimeter ports directly across Group Frames—showing macro campaign armies threatening the valley of Erebor.'
     }
@@ -2489,7 +2662,9 @@ const earlyThorinCompanyEdge: DndEdge = {
     color: '#ef4444',
     lineStyle: 'solid',
     thickness: 3,
-    direction: 'forward'
+    direction: 'forward',
+    publicNotes:
+      '[[Thorin Oakenshield]] leads the thirteen dwarves and [[Bilbo Baggins]] eastward under oak and storm toward Erebor.'
   }
 }
 
@@ -2507,6 +2682,8 @@ const earlyRivendellCampEdge: DndEdge = {
     lineStyle: 'solid',
     thickness: 2,
     direction: 'none',
+    publicNotes:
+      'Respite beneath the birch-trees of [[Rivendell (Last Homely House)]], where [[Elrond]] named *Glamdring* and *Orcrist* and unveiled the Moon-letters.',
     waypoints: [{ id: 'wp-s1-riv-gan', x: 1700, y: 900 }]
   }
 }
@@ -2643,6 +2820,8 @@ const session2 = buildSnapshotSubset(
         lineStyle: 'solid',
         thickness: 2,
         direction: 'forward',
+        publicNotes:
+          "Winning [[Beorn]]'s wary hospitality two pairs at a time, [[Gandalf the Grey]] secured ponies, honey-cakes, and wise counsel before the dark forest.",
         waypoints: [{ id: 'wp-s2-beorn-gan', x: 2560, y: 420 }]
       }
     }
@@ -2740,6 +2919,8 @@ const session3 = buildSnapshotSubset(
         lineStyle: 'solid',
         thickness: 2,
         direction: 'forward',
+        publicNotes:
+          'Grim-voiced captain of the eastern bridge company guarding [[Lake-town (Esgaroth)]] against fire and mountain rumor.',
         waypoints: [{ id: 'wp-s3-bard-lake', x: 2295, y: 600 }]
       }
     },
@@ -2757,6 +2938,8 @@ const session3 = buildSnapshotSubset(
         lineStyle: 'solid',
         thickness: 3,
         direction: 'forward',
+        publicNotes:
+          'Coiled atop mounds of gems and dwarven mail inside [[The Lonely Mountain (Erebor)]], [[Smaug the Golden]] awakens in wrath at the theft of a golden cup.',
         waypoints: [
           { id: 'wp-s3-smaug-erebor-1', x: 2530, y: 180 },
           { id: 'wp-s3-smaug-erebor-2', x: 2890, y: 260 }

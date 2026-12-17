@@ -1,10 +1,22 @@
 import { app, shell, BrowserWindow, ipcMain, dialog, nativeImage } from 'electron'
-import { join, basename, resolve, sep } from 'path'
+import { join, basename, resolve, sep, relative, dirname, extname } from 'path'
 import * as fs from 'fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import iconPng from '../../resources/icon.png?asset'
 import iconIco from '../../resources/icon.ico?asset'
 import { registerUpdaterIpc } from './updater'
+import {
+  AUTOSAVE_RECOVERY_FILENAME,
+  buildCampaignFileName,
+  buildSaveAsDefaultPath,
+  CAMPAIGN_OPEN_FILTERS,
+  CAMPAIGN_SAVE_FILTERS,
+  extractCampaignFileFromArgv,
+  isSupportedCampaignFilePath,
+  looksLikeCampaignPayload,
+  PLAYER_HANDOUT_SAVE_FILTERS,
+  sanitizeFileStem
+} from '../shared/campaignFileUtils'
 
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.dicechaos.connections')
@@ -24,6 +36,16 @@ let hasUnsavedChanges = false
 let activeCampaignPath: string | null = null
 let mainWindow: BrowserWindow | null = null
 let playerWindow: BrowserWindow | null = null
+let pendingExternalFilePath: string | null = extractCampaignFileFromArgv(
+  process.argv,
+  Boolean(process.defaultApp)
+)
+let pendingExternalAfterSavePath: string | null = null
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+if (!gotSingleInstanceLock) {
+  app.quit()
+}
 
 function writeFileAtomicSync(filePath: string, content: string): void {
   const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`
@@ -40,14 +62,95 @@ function writeFileAtomicSync(filePath: string, content: string): void {
   }
 }
 
-function sanitizeFileStem(name?: string, fallback = 'campaign'): string {
-  const cleaned = (name || '')
-    .trim()
-    .replace(/[<>:"/\\|?*\x00-\x1F]+/g, '-')
-    .replace(/\s+/g, ' ')
-    .replace(/^\.+|\.+$/g, '')
-    .trim()
-  return cleaned || fallback
+function readValidatedCampaignFile(filePath: string): {
+  success: boolean
+  data?: string
+  filePath?: string
+  campaignTitle?: string
+  error?: string
+} {
+  try {
+    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+      return { success: false, error: 'Campaign file was not found.' }
+    }
+    const data = fs.readFileSync(filePath, 'utf-8')
+    const parsed = JSON.parse(data)
+    if (!looksLikeCampaignPayload(parsed)) {
+      return { success: false, error: 'Selected file is not a valid Dice Chaos mind map.' }
+    }
+    const title =
+      typeof parsed?.campaignTitle === 'string' && parsed.campaignTitle.trim()
+        ? parsed.campaignTitle.trim()
+        : undefined
+    return { success: true, data, filePath, campaignTitle: title }
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to read campaign file.' }
+  }
+}
+
+async function dispatchExternalFileToWindow(filePath: string): Promise<void> {
+  if (!isSupportedCampaignFilePath(filePath)) return
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isLoading()) {
+    pendingExternalFilePath = filePath
+    return
+  }
+
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.focus()
+
+  if (hasUnsavedChanges) {
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'question',
+      buttons: ['Save and Open', 'Open Without Saving', 'Cancel'],
+      defaultId: 0,
+      cancelId: 2,
+      title: 'Unsaved Campaign Changes',
+      message: `You have unsaved changes. Save before opening "${basename(filePath)}"?`
+    })
+    if (response === 2) return
+    if (response === 0) {
+      pendingExternalAfterSavePath = filePath
+      mainWindow.webContents.send('trigger-save-before-external-open')
+      return
+    }
+  }
+
+  const readRes = readValidatedCampaignFile(filePath)
+  if (!readRes.success || !readRes.data) {
+    await dialog.showMessageBox(mainWindow, {
+      type: 'error',
+      title: 'Could Not Open Mind Map',
+      message: readRes.error || `Failed to open "${basename(filePath)}".`
+    })
+    return
+  }
+
+  activeCampaignPath = filePath
+  hasUnsavedChanges = false
+  updateWindowTitle(mainWindow, readRes.campaignTitle)
+  mainWindow.webContents.send('campaign:externalFileOpened', {
+    data: readRes.data,
+    filePath
+  })
+}
+
+if (gotSingleInstanceLock) {
+  app.on('open-file', (event, filePath) => {
+    event.preventDefault()
+    if (!isSupportedCampaignFilePath(filePath)) return
+    void dispatchExternalFileToWindow(filePath)
+  })
+
+  app.on('second-instance', (_event, argv) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.focus()
+    }
+    const launchedPath = extractCampaignFileFromArgv(argv, Boolean(process.defaultApp))
+    if (launchedPath) {
+      void dispatchExternalFileToWindow(launchedPath)
+    }
+  })
 }
 
 function updateWindowTitle(win: BrowserWindow | null, campaignTitle?: string): void {
@@ -69,6 +172,31 @@ ipcMain.on('confirm-quit', () => {
   hasUnsavedChanges = false
   closePlayerWindow()
   app.quit()
+})
+
+ipcMain.on('campaign:confirmSaveBeforeExternalOpen', (event) => {
+  const nextPath = pendingExternalAfterSavePath
+  pendingExternalAfterSavePath = null
+  if (!nextPath) return
+  const window = BrowserWindow.fromWebContents(event.sender) || mainWindow
+  const readRes = readValidatedCampaignFile(nextPath)
+  if (!readRes.success || !readRes.data) {
+    if (window && !window.isDestroyed()) {
+      void dialog.showMessageBox(window, {
+        type: 'error',
+        title: 'Could Not Open Mind Map',
+        message: readRes.error || `Failed to open "${basename(nextPath)}".`
+      })
+    }
+    return
+  }
+  activeCampaignPath = nextPath
+  hasUnsavedChanges = false
+  updateWindowTitle(window, readRes.campaignTitle)
+  window?.webContents.send('campaign:externalFileOpened', {
+    data: readRes.data,
+    filePath: nextPath
+  })
 })
 
 ipcMain.on('campaign:setDirtyState', (_event, dirty: boolean) => {
@@ -206,6 +334,7 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  if (!gotSingleInstanceLock) return
   electronApp.setAppUserModelId('com.dicechaos.connections')
 
   app.on('browser-window-created', (_, window) => {
@@ -213,6 +342,21 @@ app.whenReady().then(() => {
   })
 
   // ==================== CAMPAIGN FILE LIFECYCLE ====================
+  ipcMain.handle('campaign:consumePendingOpenFile', async (event) => {
+    const filePath = pendingExternalFilePath
+    pendingExternalFilePath = null
+    if (!filePath) return null
+    const readRes = readValidatedCampaignFile(filePath)
+    if (!readRes.success || !readRes.data) {
+      return { success: false, error: readRes.error, filePath }
+    }
+    const window = BrowserWindow.fromWebContents(event.sender) || mainWindow
+    activeCampaignPath = filePath
+    hasUnsavedChanges = false
+    updateWindowTitle(window, readRes.campaignTitle)
+    return { success: true, data: readRes.data, filePath }
+  })
+
   ipcMain.handle(
     'dialog:saveCampaign',
     async (
@@ -233,11 +377,13 @@ app.whenReady().then(() => {
         }
       }
 
-      const fallbackName = `${sanitizeFileStem(suggestedTitle, 'campaign')}.json`
+      const defaultPath = options?.saveAs
+        ? buildSaveAsDefaultPath(activeCampaignPath, suggestedTitle)
+        : activeCampaignPath || buildCampaignFileName(suggestedTitle, 'campaign')
       const result = await dialog.showSaveDialog(window!, {
         title: options?.saveAs ? 'Save Campaign Map As' : 'Save Campaign Map',
-        defaultPath: activeCampaignPath || fallbackName,
-        filters: [{ name: 'Campaign JSON Files', extensions: ['json'] }]
+        defaultPath,
+        filters: CAMPAIGN_SAVE_FILTERS
       })
 
       if (!result.canceled && result.filePath) {
@@ -258,8 +404,8 @@ app.whenReady().then(() => {
   ipcMain.handle('dialog:loadCampaign', async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     const result = await dialog.showOpenDialog(window!, {
-      title: 'Load Campaign Map',
-      filters: [{ name: 'Campaign JSON Files', extensions: ['json'] }],
+      title: 'Load Campaign Mind Map',
+      filters: CAMPAIGN_OPEN_FILTERS,
       properties: ['openFile']
     })
 
@@ -291,7 +437,7 @@ app.whenReady().then(() => {
       }
     }
     try {
-      const recoveryPath = join(app.getPath('userData'), 'autosave-recovery.json')
+      const recoveryPath = join(app.getPath('userData'), AUTOSAVE_RECOVERY_FILENAME)
       writeFileAtomicSync(recoveryPath, data)
       return { success: false, noActiveFile: true, recoverySaved: true }
     } catch (e: any) {
@@ -320,15 +466,15 @@ app.whenReady().then(() => {
     return result.response
   })
 
-  // ==================== PLAYER HANDOUT .JSON & PARTY NOTES MERGE ====================
+  // ==================== PLAYER HANDOUT .DCMIND & PARTY NOTES MERGE ====================
   // Note: Neither handler mutates `activeCampaignPath`, keeping the DM's master file safe!
   ipcMain.handle('dialog:savePlayerJson', async (event, data: string, suggestedTitle?: string) => {
     const window = BrowserWindow.fromWebContents(event.sender)
-    const defaultFile = `${sanitizeFileStem(suggestedTitle, 'campaign')} - Player Handout.json`
+    const defaultFile = buildCampaignFileName(suggestedTitle, 'campaign', ' - Player Handout')
     const result = await dialog.showSaveDialog(window!, {
-      title: 'Export Spoiler-Free Player Campaign (.json)',
+      title: 'Export Spoiler-Free Player Mind Map (.dcmind)',
       defaultPath: defaultFile,
-      filters: [{ name: 'Player Campaign JSON', extensions: ['json'] }]
+      filters: PLAYER_HANDOUT_SAVE_FILTERS
     })
 
     if (!result.canceled && result.filePath) {
@@ -345,8 +491,8 @@ app.whenReady().then(() => {
   ipcMain.handle('dialog:importPartyNotesFile', async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     const result = await dialog.showOpenDialog(window!, {
-      title: 'Select Player Campaign (.json) to Merge Party Notes & Theories',
-      filters: [{ name: 'Campaign JSON Files', extensions: ['json'] }],
+      title: 'Select Player Mind Map (.dcmind / .json) to Merge Party Notes & Theories',
+      filters: CAMPAIGN_OPEN_FILTERS,
       properties: ['openFile']
     })
 
@@ -367,8 +513,8 @@ app.whenReady().then(() => {
   ipcMain.handle('dialog:importSubMapFile', async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     const result = await dialog.showOpenDialog(window!, {
-      title: 'Import Campaign / POV Map (.json) as Nested Sub-Map',
-      filters: [{ name: 'Campaign JSON Files', extensions: ['json'] }],
+      title: 'Import Campaign / POV Mind Map (.dcmind / .json) as Nested Sub-Map',
+      filters: CAMPAIGN_OPEN_FILTERS,
       properties: ['openFile']
     })
 
@@ -386,11 +532,11 @@ app.whenReady().then(() => {
 
   ipcMain.handle('dialog:exportSubMapFile', async (event, data: string, suggestedTitle?: string) => {
     const window = BrowserWindow.fromWebContents(event.sender)
-    const defaultFile = `${sanitizeFileStem(suggestedTitle, 'sub-map')}.json`
+    const defaultFile = buildCampaignFileName(suggestedTitle, 'sub-map')
     const result = await dialog.showSaveDialog(window!, {
-      title: 'Export Nested Sub-Map as Standalone Campaign (.json)',
+      title: 'Export Nested Sub-Map as Standalone Mind Map (.dcmind)',
       defaultPath: defaultFile,
-      filters: [{ name: 'Campaign JSON Files', extensions: ['json'] }]
+      filters: CAMPAIGN_SAVE_FILTERS
     })
 
     if (!result.canceled && result.filePath) {
@@ -489,6 +635,197 @@ app.whenReady().then(() => {
           return { success: true, folderPath: vaultRoot, fileCount: written }
         } catch (e: any) {
           return { success: false, error: e.message }
+        }
+      }
+      return { success: false, canceled: true }
+    }
+  )
+
+  // ==================== DATA IMPORT STUDIO PICKERS ====================
+  ipcMain.handle('dialog:pickObsidianFolder', async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const result = await dialog.showOpenDialog(window!, {
+      title: 'Select Obsidian Vault or Markdown Notes Folder',
+      buttonLabel: 'Scan Folder',
+      properties: ['openDirectory']
+    })
+
+    if (result.canceled || result.filePaths.length === 0) {
+      return { success: false, canceled: true }
+    }
+
+    try {
+      const rootDir = result.filePaths[0]
+      const files: Array<{ relativePath: string; content: string }> = []
+      const imageAssets: Record<string, string> = {}
+      const MAX_MD_FILES = 500
+      const MAX_TOTAL_BYTES = 50 * 1024 * 1024
+      const MAX_IMAGE_BYTES = 4 * 1024 * 1024
+      let totalBytes = 0
+      let skippedCount = 0
+
+      const walkDir = (dir: string) => {
+        const entries = fs.readdirSync(dir, { withFileTypes: true })
+        for (const entry of entries) {
+          if (entry.name.startsWith('.')) {
+            if (entry.name === '.obsidian' || entry.name === '.trash' || entry.name === '.git') {
+              continue
+            }
+          }
+          if (entry.isDirectory() && entry.name === 'node_modules') continue
+
+          const fullPath = join(dir, entry.name)
+          if (entry.isDirectory()) {
+            walkDir(fullPath)
+            continue
+          }
+          if (!entry.isFile()) continue
+
+          const relPath = relative(rootDir, fullPath).replace(/\\/g, '/')
+          const ext = extname(entry.name).toLowerCase()
+
+          if (ext === '.md') {
+            if (files.length >= MAX_MD_FILES) {
+              skippedCount++
+              continue
+            }
+            const stat = fs.statSync(fullPath)
+            if (totalBytes + stat.size > MAX_TOTAL_BYTES) {
+              skippedCount++
+              continue
+            }
+            totalBytes += stat.size
+            files.push({
+              relativePath: relPath,
+              content: fs.readFileSync(fullPath, 'utf-8')
+            })
+          } else if (['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext)) {
+            const stat = fs.statSync(fullPath)
+            if (stat.size > MAX_IMAGE_BYTES) continue
+            const mime =
+              ext === '.jpg' || ext === '.jpeg'
+                ? 'image/jpeg'
+                : ext === '.webp'
+                  ? 'image/webp'
+                  : ext === '.gif'
+                    ? 'image/gif'
+                    : 'image/png'
+            imageAssets[relPath] = `data:${mime};base64,${fs.readFileSync(fullPath).toString('base64')}`
+          }
+        }
+      }
+
+      walkDir(rootDir)
+      return {
+        success: true,
+        folderName: basename(rootDir),
+        files,
+        imageAssets,
+        skippedCount
+      }
+    } catch (e: any) {
+      return { success: false, error: e?.message || 'Failed to scan folder.' }
+    }
+  })
+
+  ipcMain.handle('dialog:pickImportFile', async (event, kind: 'canvas' | 'csv' | 'text') => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const filters =
+      kind === 'canvas'
+        ? [{ name: 'Obsidian JSON Canvas', extensions: ['canvas'] }]
+        : kind === 'csv'
+          ? [
+              { name: 'CSV / TSV Spreadsheets', extensions: ['csv', 'tsv', 'txt'] },
+              { name: 'All Files', extensions: ['*'] }
+            ]
+          : [
+              { name: 'Outline / Mermaid / Markdown', extensions: ['txt', 'md', 'mmd'] },
+              { name: 'All Files', extensions: ['*'] }
+            ]
+
+    const result = await dialog.showOpenDialog(window!, {
+      title:
+        kind === 'canvas'
+          ? 'Select Obsidian JSON Canvas (.canvas)'
+          : kind === 'csv'
+            ? 'Select CSV / TSV Spreadsheet'
+            : 'Select Outline or Mermaid Text File',
+      filters,
+      properties: ['openFile']
+    })
+
+    if (result.canceled || result.filePaths.length === 0) {
+      return { success: false, canceled: true }
+    }
+
+    try {
+      const filePath = result.filePaths[0]
+      const data = fs.readFileSync(filePath, 'utf-8')
+      const siblingFiles: Record<string, string> = {}
+      const imageAssets: Record<string, string> = {}
+
+      if (kind === 'canvas') {
+        try {
+          const parsed = JSON.parse(data)
+          const canvasDir = resolve(dirname(filePath))
+          const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : []
+          for (const n of rawNodes) {
+            if (n?.type !== 'file' || typeof n.file !== 'string') continue
+            const candidate = resolve(canvasDir, n.file)
+            if (candidate !== canvasDir && !candidate.startsWith(canvasDir + sep)) continue
+            if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) continue
+            const ext = extname(candidate).toLowerCase()
+            if (ext === '.md') {
+              siblingFiles[n.file] = fs.readFileSync(candidate, 'utf-8')
+            } else if (['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext)) {
+              const stat = fs.statSync(candidate)
+              if (stat.size <= 4 * 1024 * 1024) {
+                const mime =
+                  ext === '.jpg' || ext === '.jpeg'
+                    ? 'image/jpeg'
+                    : ext === '.webp'
+                      ? 'image/webp'
+                      : ext === '.gif'
+                        ? 'image/gif'
+                        : 'image/png'
+                imageAssets[n.file] = `data:${mime};base64,${fs.readFileSync(candidate).toString('base64')}`
+              }
+            }
+          }
+        } catch {
+          // Ignore malformed canvas sibling scan; renderer will report parse diagnostics
+        }
+      }
+
+      return {
+        success: true,
+        data,
+        filePath,
+        fileName: basename(filePath),
+        siblingFiles,
+        imageAssets
+      }
+    } catch (e: any) {
+      return { success: false, error: e?.message || 'Failed to read import file.' }
+    }
+  })
+
+  ipcMain.handle(
+    'dialog:saveCsvTemplate',
+    async (event, csvContent: string, suggestedName: string) => {
+      const window = BrowserWindow.fromWebContents(event.sender)
+      const cleanBase = sanitizeFileStem(suggestedName, 'template')
+      const result = await dialog.showSaveDialog(window!, {
+        title: 'Save Starter CSV Template',
+        defaultPath: `${cleanBase}.csv`,
+        filters: [{ name: 'CSV Spreadsheet', extensions: ['csv'] }]
+      })
+      if (!result.canceled && result.filePath) {
+        try {
+          fs.writeFileSync(result.filePath, csvContent, 'utf-8')
+          return { success: true, filePath: result.filePath }
+        } catch (e: any) {
+          return { success: false, error: e?.message }
         }
       }
       return { success: false, canceled: true }

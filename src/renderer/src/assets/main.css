@@ -194,6 +194,22 @@ dialog * {
   }
 }
 
+.lore-box-paper-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(120, 90, 50, 0.35) transparent;
+}
+.lore-box-paper-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.lore-box-paper-scroll::-webkit-scrollbar-thumb {
+  background: rgba(120, 90, 50, 0.35);
+  border-radius: 9999px;
+}
+.lore-box-paper-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 /* Pure-CSS vertical scrollability shadow hints (scroll-state with scroll-driven fallback) */
 .dcc-scroll-shadow {
   container-type: scroll-state;
@@ -651,6 +667,12 @@ html.dark .share-tab[aria-selected="true"] {
 .edge-endpoint-handle.is-custom-port {
   border-color: #d97706;
   background-color: #fef3c7;
+}
+
+.edge-endpoint-handle.is-auto-endpoint {
+  border-style: dashed;
+  border-color: #0284c7;
+  background-color: #f0f9ff;
 }
 
 .edge-endpoint-handle::after {

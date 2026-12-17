@@ -42,6 +42,17 @@ declare global {
         error?: string
         canceled?: boolean
       }>
+      consumePendingOpenFile: () => Promise<{
+        success: boolean
+        data?: string
+        filePath?: string
+        error?: string
+      } | null>
+      onExternalFileOpened: (
+        callback: (payload: { data: string; filePath: string }) => void
+      ) => () => void
+      onSaveBeforeExternalOpen: (callback: () => void) => () => void
+      confirmSaveBeforeExternalOpen: () => void
       importSubMapFile: () => Promise<{
         success: boolean
         data?: string
@@ -52,6 +63,30 @@ declare global {
       exportSubMapFile: (
         data: string,
         suggestedTitle?: string
+      ) => Promise<{ success: boolean; filePath?: string; error?: string; canceled?: boolean }>
+
+      pickObsidianFolder: () => Promise<{
+        success: boolean
+        folderName?: string
+        files?: Array<{ relativePath: string; content: string }>
+        imageAssets?: Record<string, string>
+        skippedCount?: number
+        error?: string
+        canceled?: boolean
+      }>
+      pickImportFile: (kind: 'canvas' | 'csv' | 'text') => Promise<{
+        success: boolean
+        data?: string
+        filePath?: string
+        fileName?: string
+        siblingFiles?: Record<string, string>
+        imageAssets?: Record<string, string>
+        error?: string
+        canceled?: boolean
+      }>
+      saveCsvTemplate: (
+        csvContent: string,
+        suggestedName: string
       ) => Promise<{ success: boolean; filePath?: string; error?: string; canceled?: boolean }>
 
       savePng: (

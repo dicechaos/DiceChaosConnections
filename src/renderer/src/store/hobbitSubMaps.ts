@@ -52,7 +52,21 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           portrait: SHIRE_ROUND_DOOR_CREST,
           groupIcon: 'Compass',
           groupSubtitle: 'Tooks & Bagginses',
-          publicNotes: 'The quiet Hobbit-hole and morning seed-cakes Bilbo left behind on [[Bag End (The Shire)]].'
+          publicNotes: 'The quiet Hobbit-hole and morning seed-cakes Bilbo left behind on [[Bag End (The Shire)]].',
+          loreCallouts: {
+            public: {
+              visible: true,
+              offsetX: 25,
+              offsetY: -150,
+              width: 310,
+              height: 118,
+              showTether: true,
+              tetherParentAnchor: { side: 'top', offset: 0.5 },
+              tetherBoxAnchor: { side: 'bottom', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'solid'
+            }
+          }
         }
       },
       {
@@ -80,7 +94,21 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           statusIcons: ['Scroll'],
           publicNotes:
             'Signed letter from [[Thorin Oakenshield]] promising one-fourteenth of net profit — left on the mantelpiece in haste without a single pocket-handkerchief!',
-          partyNotes: 'Still tucked inside his coat lining beneath the mithril mail-coat.'
+          partyNotes: 'Still tucked inside his coat lining beneath the mithril mail-coat.',
+          loreCallouts: {
+            party: {
+              visible: true,
+              offsetX: -42,
+              offsetY: 225,
+              width: 340,
+              height: 120,
+              showTether: true,
+              tetherParentAnchor: { side: 'bottom', offset: 0.5 },
+              tetherBoxAnchor: { side: 'top', offset: 0.5 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dashed'
+            }
+          }
         }
       },
       {
@@ -195,7 +223,21 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           shape: 'box',
           portrait: THORIN_TOKEN_ART,
           portraitMode: 'token',
-          povNotes: 'When he learns I gave the jewel away at midnight, his rage will be terrible to face.'
+          povNotes: 'When he learns I gave the jewel away at midnight, his rage will be terrible to face.',
+          loreCallouts: {
+            pov: {
+              visible: true,
+              offsetX: -25,
+              offsetY: 185,
+              width: 300,
+              height: 132,
+              showTether: true,
+              tetherParentAnchor: { side: 'bottom', offset: 0.5 },
+              tetherBoxAnchor: { side: 'top', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'solid'
+            }
+          }
         }
       }
     ],
@@ -213,7 +255,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#10b981',
           lineStyle: 'dotted',
           thickness: 2,
-          direction: 'reverse'
+          direction: 'reverse',
+          publicNotes:
+            'Whenever rain beats against stone or goblins howl in the dark, [[Bilbo Baggins|Bilbo]] dreams of his copper kettle whistling over the hob in [[Bag End (The Shire)]].'
         }
       },
       {
@@ -229,7 +273,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#d97706',
           lineStyle: 'solid',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          publicNotes:
+            'Punctual arrival at the Green Dragon Inn bound [[Bilbo Baggins]] to the burglar\'s wage: cash on delivery, fourteen days after the end of the expedition, or funeral expenses.'
         }
       },
       {
@@ -245,7 +291,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#10b981',
           lineStyle: 'solid',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          publicNotes:
+            '[[Gandalf the Grey]] scratched the burglar\'s rune upon Bilbo\'s green round door, seeing Tookish bravery slumbering behind comfortable Shire manners.'
         }
       },
       {
@@ -261,7 +309,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#64748b',
           lineStyle: 'solid',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          publicNotes:
+            'Small-forged elf-mail of *mithril* hidden beneath his ragged hobbit tweed gives [[Bilbo Baggins|Bilbo]] quiet confidence when approaching angry camps.'
         }
       },
       {
@@ -278,6 +328,8 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'dashed',
           thickness: 2,
           direction: 'forward',
+          publicNotes:
+            'Even after slipping past giant spiders and elven guards, [[Bilbo Baggins]] withheld the secret of [[Bilbo\'s "Magic" Ring]] from the Company until Mirkwood.',
           waypoints: [{ id: 'wp-sbilbo-ring', x: 930, y: 155 }]
         }
       },
@@ -294,7 +346,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#8b5cf6',
           lineStyle: 'dashed',
           thickness: 2.5,
-          direction: 'forward'
+          direction: 'forward',
+          publicNotes:
+            'Claiming [[The Arkenstone of Thráin]] in lieu of all other treasure, Bilbo stowed its pale heart-fire inside his pack while dragonsmoke drifted across the cavern.'
         }
       },
       {
@@ -310,7 +364,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#3b82f6',
           lineStyle: 'solid',
           thickness: 2.5,
-          direction: 'forward'
+          direction: 'forward',
+          publicNotes:
+            'Delivered in the chill mist of [[Bard the Bowman]]\'s camp tent as proof of goodwill — asking only that bloodshed before the Gate be stopped.'
         }
       },
       {
@@ -326,7 +382,23 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#ef4444',
           lineStyle: 'dashed',
           thickness: 2,
-          direction: 'reverse'
+          direction: 'reverse',
+          publicNotes:
+            'Every dwarf ransacked the dark hoard by torchlight on [[Thorin Oakenshield]]\'s command, never dreaming their burglar carried [[The Arkenstone of Thráin]] down the rope.',
+          loreCallouts: {
+            public: {
+              visible: true,
+              offsetX: 165,
+              offsetY: -255,
+              width: 310,
+              height: 142,
+              showTether: true,
+              tetherParentAnchor: { side: 'top', offset: 0.5 },
+              tetherBoxAnchor: { side: 'bottom', offset: 0.25 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dashed'
+            }
+          }
         }
       }
     ]
@@ -428,7 +500,34 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
               visibility: 'dm',
               showLabel: true
             }
-          ]
+          ],
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: -32,
+              offsetY: 190,
+              width: 335,
+              height: 172,
+              showTether: true,
+              tetherParentAnchor: { side: 'bottom', offset: 0.5 },
+              tetherBoxAnchor: { side: 'top', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'dashed',
+              customPorts: [
+                {
+                  id: 'cp-ring-lore-weight',
+                  side: 'right',
+                  offset: 0.5,
+                  label: 'Shadow Pull',
+                  shape: 'diamond',
+                  color: '#a855f7',
+                  size: 'md',
+                  visibility: 'public',
+                  showLabel: true
+                }
+              ]
+            }
+          }
         }
       },
       {
@@ -447,7 +546,7 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
       {
         id: 'sb-ring-weight',
         type: 'entity',
-        position: { x: 1095, y: 495 },
+        position: { x: 1135, y: 525 },
         data: {
           label: 'Cold Weight in the Pocket',
           entityType: 'Item',
@@ -472,7 +571,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#8b5cf6',
           lineStyle: 'dashed',
           thickness: 2,
-          direction: 'bidirectional'
+          direction: 'bidirectional',
+          dmNotes:
+            'Cornered beside the icy lake, [[Gollum]] staked the path out of Goblin-town against Bilbo\'s strange question in [[Riddles in the Dark]].'
         }
       },
       {
@@ -488,7 +589,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#38bdf8',
           lineStyle: 'solid',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          dmNotes:
+            'Even as [[Bilbo\'s "Magic" Ring]] shrank to fit a hobbit\'s cold finger, it quietly expanded and slipped from Gollum when it wished to be found.'
         }
       },
       {
@@ -504,7 +607,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#10b981',
           lineStyle: 'solid',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          dmNotes:
+            'Sparing [[Gollum]] in [[Bilbo\'s Pity in the Dark]] binds Hobbit and fallen Stoor together until the Cracks of Doom sixty-odd years hence.'
         }
       },
       {
@@ -520,7 +625,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#10b981',
           lineStyle: 'solid',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          dmNotes:
+            'Because Bilbo began his ownership with mercy rather than murder, [[Bilbo\'s "Magic" Ring]] takes far longer to corrupt his spirit.'
         }
       },
       {
@@ -537,6 +644,22 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'dashed',
           thickness: 2.5,
           direction: 'bidirectional',
+          dmNotes:
+            'Forged in secret fire to command all Great Rings: as [[The Necromancer (Dol Guldur)]] rises again, his One Ring feels the distant pull of its true Master.',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: 115,
+              offsetY: -258,
+              width: 320,
+              height: 146,
+              showTether: true,
+              tetherParentAnchor: { side: 'top', offset: 0.5 },
+              tetherBoxAnchor: { side: 'bottom', offset: 0.25 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'solid'
+            }
+          },
           waypoints: [{ id: 'wp-sring-master', x: 960, y: 205 }]
         }
       },
@@ -545,7 +668,7 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
         type: 'dndEdge',
         source: 'sb-ring-core',
         target: 'sb-ring-weight',
-        sourceHandle: 'cp-ring-master',
+        sourceHandle: 'cp-ring-lore-weight',
         targetHandle: 'l',
         data: {
           label: 'Clings to Bearer',
@@ -554,7 +677,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'dashed',
           thickness: 2,
           direction: 'forward',
-          waypoints: [{ id: 'wp-sring-weight', x: 955, y: 450 }]
+          sourceLoreSection: 'dm',
+          dmNotes:
+            'Wired visually from the DM Lore Box\'s custom Shadow Pull port while remaining entity-true to [[Bilbo\'s "Magic" Ring]]: [[Cold Weight in the Pocket]] whispers whenever danger threatens.'
         }
       }
     ]
@@ -589,7 +714,23 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           groupPortraitMode: 'badge',
           portrait: WHITE_COUNCIL_SIGIL_ART,
           groupIcon: 'Sparkles',
-          groupSubtitle: 'Hidden Strike in the South'
+          groupSubtitle: 'Hidden Strike in the South',
+          publicNotes:
+            'Secret gathering of [[Lady Galadriel]], [[Gandalf the Grey]], [[Elrond]], and [[Saruman the White]] marshalling strength behind the northern expedition.',
+          loreCallouts: {
+            public: {
+              visible: true,
+              offsetX: -15,
+              offsetY: -165,
+              width: 310,
+              height: 140,
+              showTether: true,
+              tetherParentAnchor: { side: 'left', offset: 0.2 },
+              tetherBoxAnchor: { side: 'bottom', offset: 0.25 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'solid'
+            }
+          }
         }
       },
       {
@@ -608,7 +749,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           groupShape: 'arch',
           groupHeaderAlign: 'center',
           groupIcon: 'Skull',
-          groupSubtitle: 'Hill of Sorcery'
+          groupSubtitle: 'Hill of Sorcery',
+          dmNotes:
+            'Dark stronghold in southern Mirkwood held by [[The Necromancer (Dol Guldur)]]; where [[Thráin II in the Dungeons]] perished clutching [[Thrór\'s Map & Silver Key]].'
         }
       },
       {
@@ -690,7 +833,21 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           groupId: 'grp-sb-dol-guldur',
           shape: 'box',
           statusIcons: ['Key', 'Skull'],
-          dmNotes: 'Mad and dying in the pits of Dol Guldur, Thorin’s father entrusted [[Thrór\'s Map & Silver Key]] to Gandalf.'
+          dmNotes: 'Mad and dying in the pits of Dol Guldur, Thorin’s father entrusted [[Thrór\'s Map & Silver Key]] to Gandalf.',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: 410,
+              offsetY: -18,
+              width: 335,
+              height: 132,
+              showTether: true,
+              tetherParentAnchor: { side: 'right', offset: 0.5 },
+              tetherBoxAnchor: { side: 'left', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'solid'
+            }
+          }
         }
       },
       {
@@ -721,7 +878,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#38bdf8',
           lineStyle: 'solid',
           thickness: 2,
-          direction: 'none'
+          direction: 'none',
+          dmNotes:
+            '[[Lady Galadriel]] backed [[Gandalf the Grey]]\'s urgent plea to strike southern Mirkwood while [[Thorin Oakenshield]] crossed Wilderland.'
         }
       },
       {
@@ -737,7 +896,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#38bdf8',
           lineStyle: 'solid',
           thickness: 2,
-          direction: 'none'
+          direction: 'none',
+          dmNotes:
+            'Bearers of Nenya and Vilya united their quiet counsel beside Narya\'s keeper at [[The White Council]].'
         }
       },
       {
@@ -754,6 +915,8 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'dashed',
           thickness: 2,
           direction: 'forward',
+          dmNotes:
+            '[[Saruman the White]] delayed action for years while quietly searching the Gladden Fields for [[Bilbo\'s "Magic" Ring|the Ruling Ring]].',
           labelPos: { x: -35, y: 10 }
         }
       },
@@ -770,7 +933,24 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#ef4444',
           lineStyle: 'solid',
           thickness: 3,
-          direction: 'forward'
+          direction: 'forward',
+          dmNotes:
+            'Marshalling ancient light and ring-lore, [[The White Council]] forced [[The Necromancer (Dol Guldur)]] to abandon Mirkwood—though he merely retreated by prior design toward Mordor.',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: -35,
+              offsetY: -395,
+              width: 315,
+              height: 146,
+              showTether: true,
+              tetherParentAnchor: { side: 'top', offset: 0.5 },
+              tetherBoxAnchor: { side: 'bottom', offset: 0.45 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dashed',
+              tetherWaypoints: [{ id: 'tw-sgan-1', dx: 115, dy: -140 }]
+            }
+          }
         }
       },
       {
@@ -786,7 +966,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#8b5cf6',
           lineStyle: 'dashed',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          dmNotes:
+            'Tortured in [[Fortress of Dol Guldur]], [[Thráin II in the Dungeons]] lost the last of the Seven Rings before [[Gandalf the Grey]] slipped through in disguise.'
         }
       },
       {
@@ -802,7 +984,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#d97706',
           lineStyle: 'solid',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          dmNotes:
+            'Fevered and blind in darkness, [[Thráin II in the Dungeons|Thráin II]] forgot even his own name, remembering only that [[Thrór\'s Map & Silver Key]] belonged to his son.'
         }
       }
     ]
@@ -854,7 +1038,21 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           bgColor: '#172554',
           portrait: THORIN_TOKEN_ART,
           portraitMode: 'token',
-          povNotes: 'The gold is ours by blood and toil—no robber of Dale or Elven jailer shall dictate terms while our banners stand.'
+          povNotes: 'The gold is ours by blood and toil—no robber of Dale or Elven jailer shall dictate terms while our banners stand.',
+          loreCallouts: {
+            pov: {
+              visible: true,
+              offsetX: -435,
+              offsetY: -55,
+              width: 315,
+              height: 140,
+              showTether: true,
+              tetherParentAnchor: { side: 'left', offset: 0.5 },
+              tetherBoxAnchor: { side: 'right', offset: 0.82 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'solid'
+            }
+          }
         }
       },
       {
@@ -905,7 +1103,21 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           bgColor: '#450a0a',
           statusIcons: ['Flame', 'AlertTriangle'],
           dmNotes:
-            'Smaug’s brooding curse poisons Thorin’s mind: when [[Bilbo Baggins]] confesses giving away [[The Arkenstone of Thráin]], Thorin nearly hurls him from the Gate before [[Gandalf the Grey]] intervenes.'
+            'Smaug’s brooding curse poisons Thorin’s mind: when [[Bilbo Baggins]] confesses giving away [[The Arkenstone of Thráin]], Thorin nearly hurls him from the Gate before [[Gandalf the Grey]] intervenes.',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: -42,
+              offsetY: 165,
+              width: 365,
+              height: 150,
+              showTether: true,
+              tetherParentAnchor: { side: 'bottom', offset: 0.5 },
+              tetherBoxAnchor: { side: 'top', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'dashed'
+            }
+          }
         }
       }
     ],
@@ -924,7 +1136,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           pathStyle: 'straight',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          publicNotes:
+            'Upon his doomed march toward Moria, [[King Thrór under Mountain]] pressed the Ring and ancient map-key of Erebor into [[Thráin II (Lost Father)]]’s hand.'
         }
       },
       {
@@ -942,6 +1156,8 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           pathStyle: 'straight',
           thickness: 2.5,
           direction: 'forward',
+          publicNotes:
+            'Missing in the dark years of wandering, [[Thráin II (Lost Father)]] left [[Thorin Oakenshield]] crowned in exile as King of Durin’s Folk.',
           waypoints: [{ id: 'wp-stho-heir', x: 845, y: 245 }]
         }
       },
@@ -959,7 +1175,27 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           pathStyle: 'straight',
           thickness: 3,
-          direction: 'forward'
+          direction: 'forward',
+          publicNotes:
+            'Reclaiming the deep halls of [[The Lonely Mountain (Erebor)]], [[Thorin Oakenshield]] sealed the Front Gate with stone walls and refused parley beneath foreign banners.',
+          loreCallouts: {
+            public: {
+              visible: true,
+              offsetX: 340,
+              offsetY: -260,
+              width: 315,
+              height: 140,
+              showTether: true,
+              tetherParentAnchor: { side: 'top', offset: 0.5 },
+              tetherBoxAnchor: { side: 'bottom', offset: 0.25 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'solid',
+              tetherWaypoints: [
+                { id: 'tw-stho-1', dx: 91, dy: -85 },
+                { id: 'tw-stho-2', dx: 418, dy: -85 }
+              ]
+            }
+          }
         }
       },
       {
@@ -976,7 +1212,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           pathStyle: 'straight',
           thickness: 2,
-          direction: 'none'
+          direction: 'none',
+          publicNotes:
+            'Youngest of the Company and next in the line of Durin, [[Fíli & Kíli]] never quailed beneath dragon-shadow or siege-watch.'
         }
       },
       {
@@ -993,7 +1231,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           pathStyle: 'straight',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          publicNotes:
+            'Swift ravens of Ravenhill carried Thorin’s urgent seal to [[Dáin Ironfoot]] in the Iron Hills: come with steel to break the blockade.'
         }
       },
       {
@@ -1012,7 +1252,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           thickness: 2,
           direction: 'forward',
           isHidden: true,
-          waypoints: [{ id: 'wp-stho-madness', x: 1005, y: 505 }]
+          dmNotes:
+            'Until the Battle of Five Armies shatters the spell of dragon-sickness, greed turns [[Thorin Oakenshield]] suspicious even toward [[Bilbo Baggins]].',
+          waypoints: [{ id: 'wp-stho-madness', x: 985, y: 535 }]
         }
       }
     ]
@@ -1064,7 +1306,22 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           shape: 'oval',
           bgColor: '#450a0a',
           statusIcons: ['Crosshair', 'AlertTriangle'],
-          dmNotes: 'One bare unarmored patch amidst Smaug’s diamond waistcoat—spied by Bilbo’s sharp eyes while boasting.'
+          dmNotes: 'One bare unarmored patch amidst Smaug’s diamond waistcoat—spied by Bilbo’s sharp eyes while boasting.',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: -480,
+              offsetY: 195,
+              width: 325,
+              height: 122,
+              showTether: true,
+              tetherParentAnchor: { side: 'left', offset: 0.65 },
+              tetherBoxAnchor: { side: 'right', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'dashed',
+              tetherWaypoints: [{ id: 'tw-smaug-patch', dx: -95, dy: 210 }]
+            }
+          }
         }
       },
       {
@@ -1120,7 +1377,23 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#ef4444',
           lineStyle: 'dashed',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          dmNotes:
+            'Counting every chalice across his vast bed of gold, [[Smaug the Golden]] missed the [[Stolen Two-Handled Cup]] within minutes and blasted the mountainside in flame.',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: -150,
+              offsetY: -185,
+              width: 315,
+              height: 142,
+              showTether: true,
+              tetherParentAnchor: { side: 'top', offset: 0.5 },
+              tetherBoxAnchor: { side: 'bottom', offset: 0.45 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dashed'
+            }
+          }
         }
       },
       {
@@ -1136,7 +1409,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#dc2626',
           lineStyle: 'dashed',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          dmNotes:
+            'Flattered by a hobbit\'s riddles, [[Smaug the Golden]] rolled high to display his jewel-encrusted belly — revealing the [[Bare Hollow of Left Breast]].'
         }
       },
       {
@@ -1153,6 +1428,8 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           thickness: 3,
           direction: 'reverse',
+          dmNotes:
+            'With the moon rising behind burning towers, [[Bard the Bowman]] drew his great yew bow to his ear and buried the Black Arrow deep inside the [[Bare Hollow of Left Breast]].',
           labelPorts: [
             {
               id: 'source',
@@ -1180,7 +1457,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#3b82f6',
           lineStyle: 'solid',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          dmNotes:
+            'Perched directly upon [[Bard the Bowman]]\'s shoulder amid the ash, the [[Old Thrush of Erebor]] translated Bilbo\'s secret in the forgotten speech of Dale.'
         }
       },
       {
@@ -1197,6 +1476,8 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'dashed',
           thickness: 2,
           direction: 'forward',
+          dmNotes:
+            'With a screech that split the night, [[Smaug the Golden]] dropped like a shooting star onto [[Ruins of Lake-town (Esgaroth)]], quenching his fire forever in freezing waters.',
           waypoints: [{ id: 'wp-smaug-lake', x: 1345, y: 315 }]
         }
       }
@@ -1229,7 +1510,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           groupShape: 'rounded',
           groupHeaderAlign: 'left',
           groupIcon: 'Anchor',
-          groupSubtitle: 'Survivors on Long Lake'
+          groupSubtitle: 'Survivors on Long Lake',
+          publicNotes:
+            'Wind-chilled lakeside camp beside charred pilings where [[Bard the Bowman]] rallied the homeless folk of [[Ruins of Lake-town (Esgaroth)]].'
         }
       },
       {
@@ -1268,7 +1551,21 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           linkedEntityId: 'node-master-laketown',
           groupId: 'grp-sb-esgaroth',
           shape: 'box',
-          povNotes: 'Pushes blame onto the dwarves even as his private gold chest sits guarded near camp.'
+          povNotes: 'Pushes blame onto the dwarves even as his private gold chest sits guarded near camp.',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: -20,
+              offsetY: 255,
+              width: 315,
+              height: 146,
+              showTether: true,
+              tetherParentAnchor: { side: 'bottom', offset: 0.5 },
+              tetherBoxAnchor: { side: 'top', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'dashed'
+            }
+          }
         }
       },
       {
@@ -1281,7 +1578,21 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           groupId: 'grp-sb-esgaroth',
           shape: 'sticky',
           statusIcons: ['Crosshair', 'Trophy'],
-          publicNotes: 'Forged in Dale under Thrór; recovered from the Great Dragon’s chest where Smaug plunged into Long Lake.'
+          publicNotes: 'Forged in Dale under Thrór; recovered from the Great Dragon’s chest where Smaug plunged into Long Lake.',
+          loreCallouts: {
+            public: {
+              visible: true,
+              offsetX: -15,
+              offsetY: 255,
+              width: 315,
+              height: 140,
+              showTether: true,
+              tetherParentAnchor: { side: 'bottom', offset: 0.5 },
+              tetherBoxAnchor: { side: 'top', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'solid'
+            }
+          }
         }
       },
       {
@@ -1340,7 +1651,10 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#10b981',
           lineStyle: 'solid',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          publicNotes:
+            'After rescuing elders from frozen pilings of [[Ruins of Lake-town (Esgaroth)]], [[Men of Lake-town]] assembled armor and spears under Dale banners.',
+          waypoints: [{ id: 'wp-sbard-rallied', x: 500, y: 282 }]
         }
       },
       {
@@ -1356,7 +1670,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#64748b',
           lineStyle: 'solid',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          publicNotes:
+            'Passed down from Girion Lord of Dale: the one iron-feathered arrow that never failed [[Bard the Bowman]]\'s draw.'
         }
       },
       {
@@ -1372,7 +1688,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#ef4444',
           lineStyle: 'solid',
           thickness: 2.5,
-          direction: 'forward'
+          direction: 'forward',
+          publicNotes:
+            'Crowds beside the charred shore cheered *"King Bard!"*, begging Girion\'s heir to lead [[Men of Lake-town]] north toward the Mountain.'
         }
       },
       {
@@ -1388,7 +1706,12 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#ef4444',
           lineStyle: 'dashed',
           thickness: 2,
-          direction: 'reverse'
+          direction: 'reverse',
+          publicNotes:
+            'Clinging to ledgers and gilded barges, the [[Master of Lake-town]] deftly turned common grief against the dwarves to save his own skin.',
+          dmNotes:
+            'Wait until aftermath — when entrusted with gold from Dale to rebuild Esgaroth, he steals the Dragon-sickness hoard and dies in the Waste!',
+          waypoints: [{ id: 'wp-sbard-scorn', x: 715, y: 342 }]
         }
       },
       {
@@ -1404,7 +1727,10 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#10b981',
           lineStyle: 'solid',
           thickness: 2.5,
-          direction: 'none'
+          direction: 'none',
+          publicNotes:
+            'Having received grain, tents, and skilled elven wrights from [[Thranduil (Elvenking)]], [[Bard the Bowman]] swore fair counsel beside the woodland spears.',
+          waypoints: [{ id: 'wp-sbard-pact', x: 1410, y: 205 }]
         }
       },
       {
@@ -1420,7 +1746,23 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#3b82f6',
           lineStyle: 'solid',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          publicNotes:
+            'Resting inside an embroidered velvet scrip at [[Bard the Bowman]]\'s side, [[The Arkenstone of Thráin]] is worth a king\'s ransom at sunrise parley.',
+          loreCallouts: {
+            public: {
+              visible: true,
+              offsetX: -255,
+              offsetY: 165,
+              width: 315,
+              height: 138,
+              showTether: true,
+              tetherParentAnchor: { side: 'bottom', offset: 0.35 },
+              tetherBoxAnchor: { side: 'top', offset: 0.65 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dashed'
+            }
+          }
         }
       }
     ]
@@ -1458,7 +1800,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           groupBannerFit: 'cover',
           groupBannerPosition: 'top',
           groupIcon: 'Crown',
-          groupSubtitle: 'Northern Mirkwood'
+          groupSubtitle: 'Northern Mirkwood',
+          dmNotes:
+            'Deep beech-pillared caverns guarded by enchanted woodland gates and Forest River water-locks under [[Thranduil (Elvenking)]].'
         }
       },
       {
@@ -1505,19 +1849,33 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
       {
         id: 'sb-thr-gems',
         type: 'entity',
-        position: { x: 1150, y: 295 },
+        position: { x: 1235, y: 295 },
         data: {
           label: 'White Gems of Lasgalen',
           entityType: 'Item',
           shape: 'sticky',
           statusIcons: ['Gem', 'Scale'],
-          dmNotes: 'Starlight gems fashioned for Thranduil by ancient dwarves—never fully paid back, fueling distrust between Elf and Dwarf.'
+          dmNotes: 'Starlight gems fashioned for Thranduil by ancient dwarves—never fully paid back, fueling distrust between Elf and Dwarf.',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: -30,
+              offsetY: -200,
+              width: 310,
+              height: 140,
+              showTether: true,
+              tetherParentAnchor: { side: 'top', offset: 0.5 },
+              tetherBoxAnchor: { side: 'bottom', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'solid'
+            }
+          }
         }
       },
       {
         id: 'sb-thr-barrels',
         type: 'entity',
-        position: { x: 1150, y: 520 },
+        position: { x: 1235, y: 520 },
         data: {
           label: "Galion's Empty Wine Barrels",
           entityType: 'Event',
@@ -1541,7 +1899,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#ef4444',
           lineStyle: 'dashed',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          dmNotes:
+            'Held in separate dark cells after refusing to reveal their true errand inside Mirkwood to [[Thranduil (Elvenking)]].'
         }
       },
       {
@@ -1557,7 +1917,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#ef4444',
           lineStyle: 'solid',
           thickness: 3,
-          direction: 'forward'
+          direction: 'forward',
+          dmNotes:
+            'Turning south toward Esgaroth first to bring autumn relief before marching up the River Running with [[Wood-elves of Mirkwood]].'
         }
       },
       {
@@ -1573,7 +1935,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#3b82f6',
           lineStyle: 'solid',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          dmNotes:
+            'White jewels of starlight silver withheld in Erebor\'s old treasury shape [[Thranduil (Elvenking)]]\'s claim — alongside his deep love of old silver.'
         }
       },
       {
@@ -1590,7 +1954,23 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'dotted',
           thickness: 2,
           direction: 'forward',
-          waypoints: [{ id: 'wp-sthr-barrels', x: 1020, y: 650 }]
+          dmNotes:
+            '[[Galion\'s Empty Wine Barrels]] tumbled straight through the trapdoor cellar-stream while an invisible burglar clung atop the corks.',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: 165,
+              offsetY: 85,
+              width: 315,
+              height: 138,
+              showTether: true,
+              tetherParentAnchor: { side: 'bottom', offset: 0.5 },
+              tetherBoxAnchor: { side: 'top', offset: 0.35 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dotted'
+            }
+          },
+          waypoints: [{ id: 'wp-sthr-barrels', x: 1060, y: 650 }]
         }
       }
     ]
@@ -1629,7 +2009,21 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           groupBannerFit: 'cover',
           groupBannerPosition: 'center',
           publicNotes:
-            'Lakeside camp where starving survivors of [[Ruins of Lake-town (Esgaroth)]] shelter in newly built timber huts aided by [[Wood-elves of Mirkwood]].'
+            'Lakeside camp where starving survivors of [[Ruins of Lake-town (Esgaroth)]] shelter in newly built timber huts aided by [[Wood-elves of Mirkwood]].',
+          loreCallouts: {
+            public: {
+              visible: true,
+              offsetX: 495,
+              offsetY: 550,
+              width: 325,
+              height: 136,
+              showTether: true,
+              tetherParentAnchor: { side: 'bottom', offset: 0.81 },
+              tetherBoxAnchor: { side: 'top', offset: 0.5 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'solid'
+            }
+          }
         }
       },
       {
@@ -1658,7 +2052,23 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           bgColor: '#ecfdf5',
           statusIcons: ['TreePine', 'Heart'],
           publicNotes:
-            'Warm timber huts and grain stores erected by elven wrights sent ahead by [[Thranduil (Elvenking)]] to shelter Lake-town elders and children before winter snows.'
+            'Warm timber huts and grain stores erected by elven wrights sent ahead by [[Thranduil (Elvenking)]] to shelter Lake-town elders and children before winter snows.',
+          partyNotes:
+            'Smells like pine shavings and warm oat-bread — [[Bard the Bowman]] insisted women and wounded elders receive winter huts first.',
+          loreCallouts: {
+            party: {
+              visible: true,
+              offsetX: 30,
+              offsetY: 210,
+              width: 358,
+              height: 132,
+              showTether: true,
+              tetherParentAnchor: { side: 'bottom', offset: 0.5 },
+              tetherBoxAnchor: { side: 'top', offset: 0.5 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dashed'
+            }
+          }
         }
       },
       {
@@ -1736,7 +2146,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#10b981',
           lineStyle: 'solid',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          publicNotes:
+            'Rescued by boat and raft out of blackened reeds, homeless families moved inside [[Elven Relief Tents & Carpenters]] along the northern shore.'
         }
       },
       {
@@ -1752,7 +2164,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#10b981',
           lineStyle: 'solid',
           thickness: 2,
-          direction: 'forward'
+          direction: 'forward',
+          publicNotes:
+            'Pole-boats manned by [[Lake-town Bargemen & Raft-elves]] glide day and night bringing salt-fish and dried corn from woodland stores.'
         }
       },
       {
@@ -1768,7 +2182,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#ef4444',
           lineStyle: 'dashed',
           thickness: 2,
-          direction: 'reverse'
+          direction: 'reverse',
+          publicNotes:
+            'Quietly diverting winter stores around his private pavilion, the [[Master of Lake-town]] complains loudly of dwarven promises while counting gold.'
         }
       },
       {
@@ -1784,7 +2200,24 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#ef4444',
           lineStyle: 'solid',
           thickness: 2.5,
-          direction: 'forward'
+          direction: 'forward',
+          publicNotes:
+            'Routing spare timber, salted rations, and winter pelts from [[Lake-town Bargemen & Raft-elves]] before the Long Lake freezes solid.',
+          loreCallouts: {
+            public: {
+              visible: true,
+              offsetX: 145,
+              offsetY: -175,
+              width: 320,
+              height: 136,
+              showTether: true,
+              tetherParentAnchor: { side: 'top', offset: 0.5 },
+              tetherBoxAnchor: { side: 'bottom', offset: 0.28 },
+              tetherPathStyle: 'straight',
+              tetherLineStyle: 'dashed'
+            }
+          },
+          waypoints: [{ id: 'wp-sdale-bard-supplies', x: 942, y: 120 }]
         }
       },
       {
@@ -1800,7 +2233,9 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#ef4444',
           lineStyle: 'solid',
           thickness: 3,
-          direction: 'forward'
+          direction: 'forward',
+          publicNotes:
+            'Two hundred tall bowmen and spears form up behind [[Bard the Bowman]] leaving elders and carpenters guarding [[Long Lake Relief Shore]].'
         }
       },
       {
@@ -1817,6 +2252,8 @@ export const STARTER_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           thickness: 2,
           direction: 'forward',
+          publicNotes:
+            'Sentries walk the lakeside palisades guarding kin at [[Ruins of Lake-town (Esgaroth)]] against river-wolves while the main host marches north.',
           waypoints: [
             { id: 'wp-sdale-men-shore-1', x: 910, y: 330 },
             { id: 'wp-sdale-men-shore-2', x: 510, y: 315 }

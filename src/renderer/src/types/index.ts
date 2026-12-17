@@ -203,8 +203,12 @@ export type EntityNodeData = {
   groupBannerPosition?: GroupBannerPosition
   /** Horizontal alignment / focal shift for group crest or banner (0 = Left, 50 = Center, 100 = Right) */
   groupBannerPositionX?: number
+  /** Per-section on-canvas pinned Lore Boxes synced back to this canonical entity/group */
+  loreCallouts?: EntityLoreCallouts
   // Stacked / Nested ("Inception") Sub-Map & Shared Identity properties
-  /** Attached nested sub-map document ID stored in campaign `subMaps` registry */
+  /** Ordered list of attached nested sub-map document IDs stored in campaign `subMaps` registry */
+  subMapIds?: string[]
+  /** Primary/legacy attached nested sub-map document ID (mirrored to `subMapIds[0]`) */
   subMapId?: string
   /** Canonical entity ID on the Overmap (or ancestor map) that this card represents as the "same entity" */
   linkedEntityId?: string
@@ -218,6 +222,48 @@ export type EntityNodeData = {
   /** Precomputed autoScale visual multiplier stamped by computeVisibleGraph (O(1) read in nodes/edges) */
   _computedScale?: number
 }
+
+export type LoreSectionKey = 'public' | 'party' | 'dm' | 'pov'
+
+export type LoreBoxBuiltinPortId = 't' | 'r' | 'b' | 'l'
+
+export type LoreTetherPathStyle = 'curved' | 'straight'
+
+export type LoreTetherLineStyle = 'dashed' | 'solid' | 'dotted'
+
+export interface LoreTetherWaypoint {
+  id: string
+  /** Offset relative to parent node (or edge label box) origin `(x, y)` */
+  dx: number
+  dy: number
+}
+
+export interface LoreCalloutConfig {
+  visible: boolean
+  offsetX: number
+  offsetY: number
+  width?: number
+  height?: number
+  showTether?: boolean
+  /** Custom or moved/styled built-in (`t`/`r`/`b`/`l`) perimeter ports on this Lore Box */
+  customPorts?: CustomPerimeterPort[]
+  /** Locked perimeter anchor on the parent card/group/label (undefined = Auto) */
+  tetherParentAnchor?: PerimeterAnchor | null
+  /** Optional parent port ID snapped by the leader line's parent endpoint */
+  tetherParentPortId?: string | null
+  /** Locked perimeter anchor on this Lore Box (undefined = Auto) */
+  tetherBoxAnchor?: PerimeterAnchor | null
+  /** Optional Lore Box port ID snapped by the leader line's box endpoint */
+  tetherBoxPortId?: string | null
+  /** Smooth curve (default) vs straight segment / crisp polyline */
+  tetherPathStyle?: LoreTetherPathStyle
+  /** Leader line stroke pattern (`dashed` default, `solid`, or `dotted`) */
+  tetherLineStyle?: LoreTetherLineStyle
+  /** Parent-relative bend anchors sculpting the leader line */
+  tetherWaypoints?: LoreTetherWaypoint[]
+}
+
+export type EntityLoreCallouts = Partial<Record<LoreSectionKey, LoreCalloutConfig>>
 
 export type DndNode = Node<EntityNodeData, 'entity' | 'groupRegion'>
 
@@ -238,6 +284,11 @@ export type DndEdgeData = {
   labelPos?: { x: number; y: number }
   sourceAnchor?: PerimeterAnchor | null
   targetAnchor?: PerimeterAnchor | null
+  /** Optional visual routing pointing an entity-true edge endpoint onto a visible Lore Box */
+  sourceLoreSection?: LoreSectionKey
+  targetLoreSection?: LoreSectionKey
+  /** Per-section on-canvas pinned Lore Boxes synced back to this canonical connection edge */
+  loreCallouts?: EntityLoreCallouts
   /** Optional perimeter connection points anchored around this edge's label pill */
   labelPorts?: CustomPerimeterPort[]
   // Transient runtime flags (never saved to disk)
@@ -305,6 +356,7 @@ export interface CampaignSnapshot {
 
 export interface CampaignFileV2 {
   version: 2
+  format?: 'dice-chaos-mind'
   edition?: CampaignEdition
   campaignTitle?: string
   canvasTheme?: CanvasTheme

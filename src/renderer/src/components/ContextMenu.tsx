@@ -6,6 +6,9 @@ import {
   CustomPortVisibility,
   DragSnapOption,
   LabelBuiltinPortId,
+  LoreBoxBuiltinPortId,
+  LoreSectionKey,
+  LoreTetherLineStyle,
   PartyDisposition,
   PerimeterAnchor,
   PerimeterSide
@@ -20,7 +23,9 @@ import {
   resolveDefaultNodePortAccent
 } from '../utils/colorUtils'
 import {
+  buildEdgeLoreCalloutBorderGeometry,
   buildEdgeProxyBorderGeometry,
+  buildLoreCalloutBorderGeometry,
   buildNodeBorderGeometry,
   CUSTOM_PORT_SHAPES,
   CUSTOM_PORT_SHAPE_LABELS,
@@ -32,21 +37,27 @@ import {
   DRAG_SNAP_OPTIONS,
   formatPerimeterAnchorDescription,
   getDefaultLabelPortStyleForId,
+  getDefaultLoreBoxPortStyleForId,
   getDefaultPortStyleForId,
   getNodeStackBounds,
   hasModifiedBuiltinPorts,
   hasModifiedLabelBuiltinPorts,
+  hasModifiedLoreBoxBuiltinPorts,
   isBuiltinPerimeterPortId,
   isBuiltinPortModified,
   isLabelBuiltinPortId,
   isLabelBuiltinPortModified,
+  isLoreBoxBuiltinPortId,
+  isLoreBoxBuiltinPortModified,
   isNodeEffectivelyLocked,
   PERIMETER_SIDES,
   PERIMETER_SIDE_LABELS,
   projectPointToNodePerimeter,
   resolveActiveEdgeLabelPorts,
+  resolveActiveLoreBoxPorts,
   resolveActivePerimeterPorts,
   resolveEffectiveEdgePerimeterAnchor,
+  resolveLoreTetherGeometry,
   resolvePerimeterAnchorPoint,
   resolvePortDisplayName,
   sanitizeCustomPortShape,
@@ -55,6 +66,14 @@ import {
   tidySelectedNodesGrid
 } from '../utils/graphPipeline'
 import { getMeasuredEdgeLabelSize } from '../utils/edgeLabelMetrics'
+import {
+  getEdgeIdFromProxyParentId,
+  hasCustomLoreTetherRouting,
+  isEdgeLoreCalloutVisible,
+  isEdgeProxyParentId,
+  isLoreCalloutVisible,
+  LORE_SECTION_META
+} from '../utils/loreCalloutUtils'
 import {
   Plus,
   CircleDot,
@@ -96,8 +115,12 @@ import {
   Spline,
   Crosshair,
   RefreshCw,
-  Package
+  Package,
+  MapPin,
+  Link2,
+  Unlink2
 } from 'lucide-react'
+import { getVisibleAttachedSubMaps } from '../utils/subMapPipeline'
 
 export type ContextMenuState =
   | {
@@ -154,6 +177,8 @@ export type ContextMenuState =
       screenY: number
       nodeId?: string
       edgeId?: string
+      loreParentId?: string
+      loreSection?: LoreSectionKey
       portId: string
       focusName?: boolean
     }
@@ -172,6 +197,42 @@ export type ContextMenuState =
       edgeId: string
       which: 'source' | 'target'
     }
+  | {
+      mode: 'lore-callout'
+      screenX: number
+      screenY: number
+      flowX?: number
+      flowY?: number
+      loreId: string
+      parentId: string
+      section: LoreSectionKey
+    }
+  | {
+      mode: 'lore-tether'
+      screenX: number
+      screenY: number
+      flowX: number
+      flowY: number
+      parentId: string
+      section: LoreSectionKey
+    }
+  | {
+      mode: 'lore-tether-endpoint'
+      screenX: number
+      screenY: number
+      parentId: string
+      section: LoreSectionKey
+      which: 'parent' | 'box'
+    }
+  | {
+      mode: 'lore-tether-anchor'
+      screenX: number
+      screenY: number
+      parentId: string
+      section: LoreSectionKey
+      waypointId: string
+      waypointIndex: number
+    }
 
 interface ContextMenuProps {
   menu: ContextMenuState | null
@@ -181,14 +242,15 @@ interface ContextMenuProps {
   onRequestDeleteGroupWithContents?: (groupId: string) => void
   onRequestBatchDeleteNodes?: (nodeIds: string[]) => void
   onSelectNode?: (nodeId: string) => void
+  onSelectEdge?: (edgeId: string) => void
   onSpotlightNode?: (nodeId: string) => void
   onMysterySpotlightNode?: (nodeId: string) => void
   onSpotlightEdge?: (edgeId: string) => void
   onFocusDegrees?: (nodeId: string, degrees: number | '') => void
   activeFocusDegrees?: number | ''
   onFitView: () => void
-  onRequestImportSubMap?: (ownerNodeId: string) => void
-  onRequestExportSubMap?: (ownerNodeId: string) => void
+  onRequestImportSubMap?: (ownerNodeId: string, targetSubMapId?: string) => void
+  onRequestExportSubMap?: (ownerNodeId: string, subMapId?: string) => void
   onJumpCanonicalNode?: (canonicalNodeId: string) => void
   onRequestUngroup?: (groupId: string) => void
   onRequestPackGroupToSubMap?: (groupId: string) => void
@@ -215,6 +277,7 @@ export default function ContextMenu({
   onRequestDeleteGroupWithContents,
   onRequestBatchDeleteNodes,
   onSelectNode,
+  onSelectEdge,
   onSpotlightNode,
   onMysterySpotlightNode,
   onSpotlightEdge,
@@ -237,6 +300,7 @@ export default function ContextMenu({
   const pendingSelectNameRef = useRef(false)
   const expectedPortLabelRef = useRef('')
   const [portLabelDraft, setPortLabelDraft] = useState('')
+  const [expandedNestedMaps, setExpandedNestedMaps] = useState(false)
 
   const {
     campaignEdition,
@@ -246,6 +310,22 @@ export default function ContextMenu({
     edges,
     subMaps,
     activeMapStack,
+    setSelectedLoreBoxId,
+    setSelectedLoreTetherId,
+    toggleLoreCallout,
+    updateLoreCalloutConfig,
+    resetLoreCalloutPlacement,
+    addLoreBoxPort,
+    updateLoreBoxPort,
+    removeLoreBoxPort,
+    resetLoreBoxBuiltinPorts,
+    applyLoreBoxPortStyleToAll,
+    setLoreTetherEndpoint,
+    addLoreTetherWaypoint,
+    insertLoreTetherWaypointAdjacent,
+    alignLoreTetherWaypoint,
+    removeLoreTetherWaypoint,
+    resetLoreTetherRouting,
     enterSubMap,
     createBlankSubMap,
     syncGroupMembersToSubMap,
@@ -299,6 +379,7 @@ export default function ContextMenu({
   } = useStore()
 
   useEffect(() => {
+    setExpandedNestedMaps(false)
     portNameHistoryPushedRef.current = false
     if (menu?.mode !== 'custom-port') {
       pendingSelectNameRef.current = false
@@ -306,7 +387,14 @@ export default function ContextMenu({
     }
     const st = useStore.getState()
     let rawLabel = ''
-    if (menu.edgeId) {
+    if (menu.loreParentId && menu.loreSection) {
+      const cfg = isEdgeProxyParentId(menu.loreParentId)
+        ? st.edges.find((ed) => ed.id === getEdgeIdFromProxyParentId(menu.loreParentId!))?.data
+            ?.loreCallouts?.[menu.loreSection]
+        : st.nodes.find((n) => n.id === menu.loreParentId)?.data?.loreCallouts?.[menu.loreSection]
+      const p = resolveActiveLoreBoxPorts(cfg).find((item) => item.id === menu.portId)
+      rawLabel = p?.label ?? ''
+    } else if (menu.edgeId) {
       const edge = st.edges.find((ed) => ed.id === menu.edgeId)
       const p = edge
         ? resolveActiveEdgeLabelPorts(edge.data).find((item) => item.id === menu.portId)
@@ -619,11 +707,8 @@ export default function ContextMenu({
   let menuLabel = 'Canvas Actions'
   let widthClass = 'w-56'
   const renderNestedMapMenuItems = (targetNode: typeof nodes[number], canModify: boolean) => {
-    const attachedSubMap = targetNode.data.subMapId ? subMaps[targetNode.data.subMapId] : undefined
     const hideSecretsLocal = isPlayerEdition
-    const canSeeSubMap = Boolean(
-      attachedSubMap && (!hideSecretsLocal || attachedSubMap.playerVisible)
-    )
+    const visibleMaps = getVisibleAttachedSubMaps(targetNode.data, subMaps, hideSecretsLocal)
     const isInsideSubMap = activeMapStack.length > 0
     const isLinked = Boolean(targetNode.data.linkedEntityId)
     const isTargetGroup = targetNode.type === 'groupRegion' || Boolean(targetNode.data?.isGroup)
@@ -636,11 +721,15 @@ export default function ContextMenu({
             (!hideSecretsLocal || !n.data?.isHidden)
         )
       : []
-    const missingMembersCount =
-      isTargetGroup && attachedSubMap
+
+    if (visibleMaps.length === 0 && !canModify && !isLinked) return null
+
+    const singleMapEntry = visibleMaps.length === 1 ? visibleMaps[0] : null
+    const singleMissingCount =
+      isTargetGroup && singleMapEntry
         ? (() => {
             const repIds = new Set<string>()
-            for (const sn of attachedSubMap.nodes || []) {
+            for (const sn of singleMapEntry.subMap.nodes || []) {
               repIds.add(sn.id)
               if (sn.data?.linkedEntityId) repIds.add(sn.data.linkedEntityId)
             }
@@ -650,33 +739,101 @@ export default function ContextMenu({
           })()
         : 0
 
-    if (!canSeeSubMap && !canModify && !isLinked) return null
+    const maxInlineRows = 3
+    const shownMaps = expandedNestedMaps ? visibleMaps : visibleMaps.slice(0, maxInlineRows)
+    const hiddenCount = Math.max(0, visibleMaps.length - shownMaps.length)
 
     return (
       <>
         <hr className="my-1 border-slate-200 dark:border-slate-700" />
         <div className="px-3 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-          Nested Map
+          {visibleMaps.length > 1 ? `Nested Maps (${visibleMaps.length})` : 'Nested Map'}
         </div>
-        {canSeeSubMap && attachedSubMap && (
+
+        {shownMaps.length > 0 && (
+          <div className={expandedNestedMaps ? 'max-h-52 overflow-y-auto dcc-scroll-y' : ''}>
+            {shownMaps.map(({ subMap, visibleNodeCount }) => {
+              const label = subMap.title?.trim() || `${targetNode.data.label}'s Map`
+              return (
+                <div key={subMap.id} className="flex items-center pr-1.5 group/smrow">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      enterSubMap(targetNode.id, subMap.id)
+                      onClose()
+                    }}
+                    title={`Open nested map "${label}" (${visibleNodeCount} items)`}
+                    className={`${itemClass} flex-1 min-w-0 pr-1.5`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0 font-semibold text-sky-600 dark:text-sky-400">
+                      <Layers
+                        size={13}
+                        className={subMap.playerVisible ? 'text-emerald-500 shrink-0' : 'text-indigo-500 shrink-0'}
+                      />
+                      <span className="truncate">{label}</span>
+                      <span className="text-[10px] opacity-75 shrink-0">({visibleNodeCount})</span>
+                      {!hideSecretsLocal && !subMap.playerVisible && (
+                        <EyeOff size={10} className="text-amber-500 shrink-0" aria-label="DM Only" />
+                      )}
+                    </span>
+                  </button>
+                  {onRequestExportSubMap && (
+                    <button
+                      type="button"
+                      title={`Export "${label}" (.dcmind)…`}
+                      aria-label={`Export ${label}`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onRequestExportSubMap(targetNode.id, subMap.id)
+                        onClose()
+                      }}
+                      className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-emerald-600 dark:text-emerald-400 shrink-0 cursor-pointer"
+                    >
+                      <Download size={12} />
+                    </button>
+                  )}
+                  {canModify && (
+                    <button
+                      type="button"
+                      title={`Detach "${label}"`}
+                      aria-label={`Detach ${label}`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        detachSubMap(targetNode.id, subMap.id)
+                        onClose()
+                      }}
+                      className="p-1 rounded hover:bg-rose-100 dark:hover:bg-rose-950/60 text-rose-500 shrink-0 cursor-pointer"
+                    >
+                      <Unlink size={12} />
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+
+        {visibleMaps.length > maxInlineRows && (
           <button
             type="button"
-            onClick={() => {
-              enterSubMap(targetNode.id)
-              onClose()
+            onClick={(e) => {
+              e.stopPropagation()
+              setExpandedNestedMaps((v) => !v)
             }}
             className={itemClass}
           >
-            <span className="flex items-center gap-2 font-bold text-sky-600 dark:text-sky-400">
-              <Layers size={13} /> Open Nested Map ({attachedSubMap.nodes.length})
+            <span className="flex items-center gap-2 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+              <Layers size={12} className="text-sky-500" />
+              {expandedNestedMaps ? 'Show fewer maps' : `Show +${hiddenCount} more…`}
             </span>
           </button>
         )}
-        {isTargetGroup && canSeeSubMap && canModify && missingMembersCount > 0 && (
+
+        {isTargetGroup && singleMapEntry && canModify && singleMissingCount > 0 && (
           <button
             type="button"
             onClick={() => {
-              const added = syncGroupMembersToSubMap(targetNode.id)
+              const added = syncGroupMembersToSubMap(targetNode.id, singleMapEntry.subMap.id)
               if (added > 0) {
                 window.dispatchEvent(
                   new CustomEvent('dcc:announce', {
@@ -691,12 +848,13 @@ export default function ContextMenu({
             className={itemClass}
           >
             <span className="flex items-center gap-2 font-semibold text-emerald-700 dark:text-emerald-300">
-              <RefreshCw size={13} /> Sync +{missingMembersCount}{' '}
-              {missingMembersCount === 1 ? 'Member' : 'Members'} to Map
+              <RefreshCw size={13} /> Sync +{singleMissingCount}{' '}
+              {singleMissingCount === 1 ? 'Member' : 'Members'} to Map
             </span>
           </button>
         )}
-        {!canSeeSubMap && canModify && isTargetGroup && groupMembers.length > 0 && (
+
+        {canModify && isTargetGroup && groupMembers.length > 0 && (
           <button
             type="button"
             onClick={() => {
@@ -706,11 +864,15 @@ export default function ContextMenu({
             className={itemClass}
           >
             <span className="flex items-center gap-2 font-semibold text-sky-600 dark:text-sky-400">
-              <Package size={13} /> Pack Members into Sub-Map ({groupMembers.length})…
+              <Package size={13} />{' '}
+              {visibleMaps.length > 0
+                ? `Pack Members into New Sub-Map (${groupMembers.length})…`
+                : `Pack Members into Sub-Map (${groupMembers.length})…`}
             </span>
           </button>
         )}
-        {!canSeeSubMap && canModify && (
+
+        {canModify && (
           <button
             type="button"
             onClick={() => {
@@ -720,10 +882,12 @@ export default function ContextMenu({
             className={itemClass}
           >
             <span className="flex items-center gap-2">
-              <FolderPlus size={13} className="text-sky-500" /> Create Blank Sub-Map
+              <FolderPlus size={13} className="text-sky-500" />{' '}
+              {visibleMaps.length > 0 ? 'Add Blank Sub-Map' : 'Create Blank Sub-Map'}
             </span>
           </button>
         )}
+
         {canModify && onRequestImportSubMap && (
           <button
             type="button"
@@ -735,35 +899,7 @@ export default function ContextMenu({
           >
             <span className="flex items-center gap-2">
               <Upload size={13} className="text-indigo-500" />
-              {canSeeSubMap ? 'Import / Update Sub-Map (.json)…' : 'Attach / Import Sub-Map (.json)…'}
-            </span>
-          </button>
-        )}
-        {canSeeSubMap && onRequestExportSubMap && (
-          <button
-            type="button"
-            onClick={() => {
-              onRequestExportSubMap(targetNode.id)
-              onClose()
-            }}
-            className={itemClass}
-          >
-            <span className="flex items-center gap-2">
-              <Download size={13} className="text-emerald-500" /> Export Sub-Map (.json)…
-            </span>
-          </button>
-        )}
-        {canSeeSubMap && canModify && (
-          <button
-            type="button"
-            onClick={() => {
-              detachSubMap(targetNode.id)
-              onClose()
-            }}
-            className={itemClass}
-          >
-            <span className="flex items-center gap-2 text-rose-600 dark:text-rose-400">
-              <Unlink size={13} /> Detach Sub-Map
+              Attach / Import Sub-Map (.dcmind)…
             </span>
           </button>
         )}
@@ -829,50 +965,86 @@ export default function ContextMenu({
   let bodyContent: React.ReactNode = null
 
   if (menu?.mode === 'custom-port') {
-    const isEdgeLabelPort = Boolean(menu.edgeId)
+    const isLoreBoxPort = Boolean(menu.loreParentId && menu.loreSection)
+    const loreParentId = menu.loreParentId || ''
+    const loreSection = menu.loreSection || 'public'
+    const isLoreEdgeParent = isLoreBoxPort && isEdgeProxyParentId(loreParentId)
+    const loreParentEdge = isLoreEdgeParent
+      ? edges.find((e) => e.id === getEdgeIdFromProxyParentId(loreParentId))
+      : undefined
+    const loreParentNode =
+      isLoreBoxPort && !isLoreEdgeParent ? nodes.find((n) => n.id === loreParentId) : undefined
+    const loreCfg = isLoreEdgeParent
+      ? loreParentEdge?.data?.loreCallouts?.[loreSection]
+      : loreParentNode?.data?.loreCallouts?.[loreSection]
+
+    const isEdgeLabelPort = !isLoreBoxPort && Boolean(menu.edgeId)
     const targetEdge = isEdgeLabelPort ? edges.find((e) => e.id === menu.edgeId) : undefined
     const targetNode =
-      !isEdgeLabelPort && menu.nodeId ? nodes.find((n) => n.id === menu.nodeId) : undefined
+      !isLoreBoxPort && !isEdgeLabelPort && menu.nodeId
+        ? nodes.find((n) => n.id === menu.nodeId)
+        : undefined
     const isGroupTarget = Boolean(
       targetNode && (targetNode.type === 'groupRegion' || targetNode.data?.isGroup)
     )
-    const activePorts = targetEdge
-      ? resolveActiveEdgeLabelPorts(targetEdge.data)
-      : targetNode
-        ? resolveActivePerimeterPorts(targetNode.data, isGroupTarget)
+    const activePorts = isLoreBoxPort
+      ? loreParentEdge || loreParentNode
+        ? resolveActiveLoreBoxPorts(loreCfg)
         : []
+      : targetEdge
+        ? resolveActiveEdgeLabelPorts(targetEdge.data)
+        : targetNode
+          ? resolveActivePerimeterPorts(targetNode.data, isGroupTarget)
+          : []
     const port = activePorts.find((p) => p.id === menu.portId)
-    if ((targetNode || targetEdge) && port) {
-      menuLabel = isEdgeLabelPort ? 'Label Connection Point Options' : 'Connection Point Options'
+    if ((loreParentEdge || loreParentNode || targetNode || targetEdge) && port) {
+      menuLabel = isLoreBoxPort
+        ? 'Lore Box Connection Point Options'
+        : isEdgeLabelPort
+          ? 'Label Connection Point Options'
+          : 'Connection Point Options'
       widthClass = 'w-64'
       const nodeById = new Map(nodes.map((n) => [n.id, n]))
-      const canEditPort = targetEdge
-        ? !isPlayerEdition || Boolean(targetEdge.data?.isPlayerCreated)
-        : Boolean(
-            targetNode &&
-              !isNodeEffectivelyLocked(targetNode, nodeById) &&
-              (!isPlayerEdition || Boolean(targetNode.data?.isPlayerCreated))
+      const canEditPort = isLoreBoxPort
+        ? Boolean(
+            (loreParentEdge || (loreParentNode && !isNodeEffectivelyLocked(loreParentNode, nodeById))) &&
+              (!isPlayerEdition ||
+                loreSection === 'party' ||
+                Boolean(
+                  loreParentEdge?.data?.isPlayerCreated || loreParentNode?.data?.isPlayerCreated
+                ))
           )
+        : targetEdge
+          ? !isPlayerEdition || Boolean(targetEdge.data?.isPlayerCreated)
+          : Boolean(
+              targetNode &&
+                !isNodeEffectivelyLocked(targetNode, nodeById) &&
+                (!isPlayerEdition || Boolean(targetNode.data?.isPlayerCreated))
+            )
       const isDarkSurface =
         canvasTheme === 'arcane' || (canvasTheme === 'modern' && isDarkMode)
       const customCategory = targetNode
         ? customEntityTypes.find((c) => c.label === targetNode.data?.entityType)
         : undefined
-      const defaultPortAccent = targetEdge
-        ? normalizeHexColor(targetEdge.data?.color) || '#3b82f6'
-        : isGroupTarget
-          ? resolveGroupTint(targetNode!.data?.groupColor, targetNode!.data?.groupCustomColor)
-              .swatchHex
-          : resolveDefaultNodePortAccent({
-              entityType: targetNode!.data?.entityType,
-              customCategoryColor: customCategory?.color,
-              isDarkSurface: targetNode!.data?.bgColor
-                ? isHexColorDark(targetNode!.data.bgColor)
-                : isDarkSurface
-            })
-      const defaults = targetEdge
-        ? getDefaultLabelPortStyleForId(port.id)
-        : getDefaultPortStyleForId(port.id, isGroupTarget)
+      const defaultPortAccent = isLoreBoxPort
+        ? LORE_SECTION_META[loreSection].accentColor
+        : targetEdge
+          ? normalizeHexColor(targetEdge.data?.color) || '#3b82f6'
+          : isGroupTarget
+            ? resolveGroupTint(targetNode!.data?.groupColor, targetNode!.data?.groupCustomColor)
+                .swatchHex
+            : resolveDefaultNodePortAccent({
+                entityType: targetNode!.data?.entityType,
+                customCategoryColor: customCategory?.color,
+                isDarkSurface: targetNode!.data?.bgColor
+                  ? isHexColorDark(targetNode!.data.bgColor)
+                  : isDarkSurface
+              })
+      const defaults = isLoreBoxPort
+        ? getDefaultLoreBoxPortStyleForId(port.id)
+        : targetEdge
+          ? getDefaultLabelPortStyleForId(port.id)
+          : getDefaultPortStyleForId(port.id, isGroupTarget)
       const portShape = sanitizeCustomPortShape(port.shape, defaults.shape)
       const portSize = sanitizeCustomPortSize(port.size, defaults.size)
       const portVis = sanitizeCustomPortVisibility(port.visibility, defaults.visibility)
@@ -880,26 +1052,38 @@ export default function ContextMenu({
       const resolvedPortColor = customPortHex || defaultPortAccent
       const displayName = resolvePortDisplayName(port)
       const pct = Math.round(port.offset * 100)
-      const isBuiltin = targetEdge
-        ? isLabelBuiltinPortId(port.id)
-        : isBuiltinPerimeterPortId(port.id)
-      const canResetBuiltin = targetEdge
-        ? isBuiltin && isLabelBuiltinPortModified(port)
-        : isBuiltin && isBuiltinPortModified(port, isGroupTarget)
+      const isBuiltin = isLoreBoxPort
+        ? isLoreBoxBuiltinPortId(port.id)
+        : targetEdge
+          ? isLabelBuiltinPortId(port.id)
+          : isBuiltinPerimeterPortId(port.id)
+      const canResetBuiltin = isLoreBoxPort
+        ? isBuiltin && isLoreBoxBuiltinPortModified(port)
+        : targetEdge
+          ? isBuiltin && isLabelBuiltinPortModified(port)
+          : isBuiltin && isBuiltinPortModified(port, isGroupTarget)
       const updatePort = (patch: any, recordHistory = true) => {
-        if (targetEdge) updateEdgeLabelPort(targetEdge.id, port.id, patch, recordHistory)
+        if (isLoreBoxPort) updateLoreBoxPort(loreParentId, loreSection, port.id, patch, recordHistory)
+        else if (targetEdge) updateEdgeLabelPort(targetEdge.id, port.id, patch, recordHistory)
         else if (targetNode) updateCustomPort(targetNode.id, port.id, patch, recordHistory)
       }
       const applyAllPorts = () => {
-        if (targetEdge) applyLabelPortStyleToAll(targetEdge.id, port.id)
+        if (isLoreBoxPort) applyLoreBoxPortStyleToAll(loreParentId, loreSection, port.id)
+        else if (targetEdge) applyLabelPortStyleToAll(targetEdge.id, port.id)
         else if (targetNode) applyPortStyleToAllNodePorts(targetNode.id, port.id)
       }
       const resetThisBuiltin = () => {
-        if (targetEdge) resetEdgeLabelBuiltinPorts(targetEdge.id, port.id as LabelBuiltinPortId)
-        else if (targetNode) resetBuiltinPorts(targetNode.id, port.id as BuiltinPortId)
+        if (isLoreBoxPort) {
+          resetLoreBoxBuiltinPorts(loreParentId, loreSection, port.id as LoreBoxBuiltinPortId)
+        } else if (targetEdge) {
+          resetEdgeLabelBuiltinPorts(targetEdge.id, port.id as LabelBuiltinPortId)
+        } else if (targetNode) {
+          resetBuiltinPorts(targetNode.id, port.id as BuiltinPortId)
+        }
       }
       const deleteThisPort = () => {
-        if (targetEdge) removeEdgeLabelPort(targetEdge.id, port.id)
+        if (isLoreBoxPort) removeLoreBoxPort(loreParentId, loreSection, port.id)
+        else if (targetEdge) removeEdgeLabelPort(targetEdge.id, port.id)
         else if (targetNode) removeCustomPort(targetNode.id, port.id)
       }
 
@@ -1129,7 +1313,9 @@ export default function ContextMenu({
                   style={{ backgroundColor: defaultPortAccent }}
                   className="dcc-color-swatch w-2.5 h-2.5 rounded-full border border-black/20 dark:border-white/30"
                 />
-                <span>{targetEdge ? 'Match Line' : 'Match Border'}</span>
+                <span>
+                  {isLoreBoxPort ? 'Match Header' : targetEdge ? 'Match Line' : 'Match Border'}
+                </span>
               </button>
             </div>
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -2716,8 +2902,14 @@ export default function ContextMenu({
     const isProxyHost = hostId.startsWith('proxy-')
     const hostParentEdge = isProxyHost ? edges.find((e) => e.id === hostId.slice(6)) : undefined
     const hostNode = !isProxyHost ? nodes.find((n) => n.id === hostId) : undefined
+    const endpointLoreSection = targetEdge
+      ? menu.which === 'source'
+        ? targetEdge.data?.sourceLoreSection
+        : targetEdge.data?.targetLoreSection
+      : undefined
     const hasHost = Boolean(
-      targetEdge && (hostNode || (hostParentEdge && hostParentEdge.data?.label))
+      targetEdge &&
+        (hostNode || (hostParentEdge && (hostParentEdge.data?.label || endpointLoreSection)))
     )
     const canModifyEdge = Boolean(
       hasHost && (!isPlayerEdition || targetEdge?.data?.isPlayerCreated)
@@ -2730,26 +2922,63 @@ export default function ContextMenu({
       const explicitAnchor =
         menu.which === 'source' ? targetEdge.data?.sourceAnchor : targetEdge.data?.targetAnchor
       const fallbackSide: PerimeterSide = menu.which === 'source' ? 'right' : 'left'
+      const isAttachedToVisibleLoreBox = Boolean(
+        endpointLoreSection &&
+          (hostParentEdge
+            ? isEdgeLoreCalloutVisible(hostParentEdge, endpointLoreSection, isPlayerEdition)
+            : hostNode &&
+              isLoreCalloutVisible(
+                hostNode,
+                endpointLoreSection,
+                isPlayerEdition,
+                activeMapStack.length > 0
+              ))
+      )
+      const attachedLoreCfg =
+        isAttachedToVisibleLoreBox && endpointLoreSection
+          ? hostParentEdge
+            ? hostParentEdge.data?.loreCallouts?.[endpointLoreSection]
+            : hostNode?.data?.loreCallouts?.[endpointLoreSection]
+          : undefined
       const resolved = resolveEffectiveEdgePerimeterAnchor({
         handleId,
         explicitAnchor,
-        nodeData: hostNode?.data,
-        edgeLabelData: hostParentEdge?.data,
+        nodeData: isAttachedToVisibleLoreBox ? undefined : hostNode?.data,
+        edgeLabelData: isAttachedToVisibleLoreBox ? undefined : hostParentEdge?.data,
+        loreCalloutConfig: attachedLoreCfg,
         fallbackSide
       })
-      const geom = hostParentEdge
-        ? buildEdgeProxyBorderGeometry(hostParentEdge, nodes, edges, {
-            hideSecrets: isPlayerEdition,
-            getLabelSize: getMeasuredEdgeLabelSize
-          })
-        : buildNodeBorderGeometry(hostNode!, edges)
+      const geom = isAttachedToVisibleLoreBox && endpointLoreSection
+        ? (hostParentEdge
+            ? buildEdgeLoreCalloutBorderGeometry(
+                hostParentEdge,
+                endpointLoreSection,
+                nodes,
+                edges,
+                { hideSecrets: isPlayerEdition, getLabelSize: getMeasuredEdgeLabelSize }
+              )
+            : buildLoreCalloutBorderGeometry(hostNode!, endpointLoreSection)) ||
+          (hostParentEdge
+            ? buildEdgeProxyBorderGeometry(hostParentEdge, nodes, edges, {
+                hideSecrets: isPlayerEdition,
+                getLabelSize: getMeasuredEdgeLabelSize
+              })
+            : buildNodeBorderGeometry(hostNode!, edges))
+        : hostParentEdge
+          ? buildEdgeProxyBorderGeometry(hostParentEdge, nodes, edges, {
+              hideSecrets: isPlayerEdition,
+              getLabelSize: getMeasuredEdgeLabelSize
+            })
+          : buildNodeBorderGeometry(hostNode!, edges)
       const currentPt = resolvePerimeterAnchorPoint(resolved.anchor, geom, 0)
-      const activePorts = hostParentEdge
-        ? resolveActiveEdgeLabelPorts(hostParentEdge.data)
-        : resolveActivePerimeterPorts(
-            hostNode!.data,
-            hostNode!.type === 'groupRegion' || Boolean(hostNode!.data?.isGroup)
-          )
+      const activePorts = isAttachedToVisibleLoreBox
+        ? resolveActiveLoreBoxPorts(attachedLoreCfg)
+        : hostParentEdge
+          ? resolveActiveEdgeLabelPorts(hostParentEdge.data)
+          : resolveActivePerimeterPorts(
+              hostNode!.data,
+              hostNode!.type === 'groupRegion' || Boolean(hostNode!.data?.isGroup)
+            )
       let closestPort = null as (typeof activePorts)[number] | null
       let closestDist = Infinity
       for (const port of activePorts) {
@@ -2766,12 +2995,20 @@ export default function ContextMenu({
       const hasAnyCustomEndpoint = Boolean(
         targetEdge.data?.sourceAnchor ||
           targetEdge.data?.targetAnchor ||
+          targetEdge.data?.sourceLoreSection ||
+          targetEdge.data?.targetLoreSection ||
           targetEdge.sourceHandle?.startsWith('cp-') ||
           targetEdge.targetHandle?.startsWith('cp-')
       )
-      const hostDisplayLabel = hostParentEdge
-        ? `Label "${hostParentEdge.data?.label || 'Connection'}"`
-        : hostNode?.data?.label || 'Entity'
+      const hostDisplayLabel = isAttachedToVisibleLoreBox && endpointLoreSection
+        ? `${
+            hostParentEdge
+              ? hostParentEdge.data?.label || 'Connection'
+              : hostNode?.data?.label || 'Entity'
+          } · ${LORE_SECTION_META[endpointLoreSection].shortLabel} Box`
+        : hostParentEdge
+          ? `Label "${hostParentEdge.data?.label || 'Connection'}"`
+          : hostNode?.data?.label || 'Entity'
 
       menuLabel = `${whichLabel} Options`
       bodyContent = (
@@ -2785,6 +3022,27 @@ export default function ContextMenu({
               {formatPerimeterAnchorDescription(resolved.anchor, resolved.customPort?.label)}
             </div>
           </div>
+          {endpointLoreSection && (hostNode || hostParentEdge) && (
+            <button
+              type="button"
+              onClick={() => {
+                updateEdgeData(
+                  menu.edgeId,
+                  menu.which === 'source'
+                    ? { sourceLoreSection: undefined, sourceAnchor: undefined }
+                    : { targetLoreSection: undefined, targetAnchor: undefined },
+                  true
+                )
+                onClose()
+              }}
+              className={itemClass}
+            >
+              <span className="flex items-center gap-2 text-blue-600 dark:text-blue-400 font-semibold">
+                <MapPin size={13} />{' '}
+                {hostParentEdge ? 'Move Endpoint to Parent Connection' : 'Move Endpoint to Parent Card'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             disabled={!resolved.isExplicitOrCustom}
@@ -2809,7 +3067,9 @@ export default function ContextMenu({
                   {
                     anchor: { side: closestPort.side, offset: closestPort.offset },
                     customPortId:
-                      !hostParentEdge && isBuiltinPerimeterPortId(closestPort.id)
+                      !isAttachedToVisibleLoreBox &&
+                      !hostParentEdge &&
+                      isBuiltinPerimeterPortId(closestPort.id)
                         ? undefined
                         : closestPort.id
                   },
@@ -2831,15 +3091,21 @@ export default function ContextMenu({
             <button
               type="button"
               onClick={() => {
-                const created = hostParentEdge
-                  ? addEdgeLabelPort(hostParentEdge.id, {
-                      side: resolved.anchor.side,
-                      offset: resolved.anchor.offset
-                    })
-                  : addCustomPort(hostNode!.id, {
-                      side: resolved.anchor.side,
-                      offset: resolved.anchor.offset
-                    })
+                const created =
+                  isAttachedToVisibleLoreBox && endpointLoreSection
+                    ? addLoreBoxPort(hostId, endpointLoreSection, {
+                        side: resolved.anchor.side,
+                        offset: resolved.anchor.offset
+                      })
+                    : hostParentEdge
+                      ? addEdgeLabelPort(hostParentEdge.id, {
+                          side: resolved.anchor.side,
+                          offset: resolved.anchor.offset
+                        })
+                      : addCustomPort(hostNode!.id, {
+                          side: resolved.anchor.side,
+                          offset: resolved.anchor.offset
+                        })
                 if (created) {
                   updateEdgeEndpointAnchor(
                     menu.edgeId,
@@ -3000,6 +3266,689 @@ export default function ContextMenu({
         </div>
       </>
     )
+  } else if (menu?.mode === 'lore-callout') {
+    const isEdgeParent = isEdgeProxyParentId(menu.parentId)
+    const parentEdge = isEdgeParent
+      ? edges.find((e) => e.id === getEdgeIdFromProxyParentId(menu.parentId))
+      : undefined
+    const parentNode = !isEdgeParent ? nodes.find((n) => n.id === menu.parentId) : undefined
+    if (parentEdge || parentNode) {
+      const sectionMeta = LORE_SECTION_META[menu.section]
+      const callout = parentEdge
+        ? parentEdge.data?.loreCallouts?.[menu.section]
+        : parentNode?.data?.loreCallouts?.[menu.section]
+      const showTether = callout?.showTether !== false
+      const isParentLocked = parentNode ? isNodeEffectivelyLocked(parentNode, nodes) : false
+      const canModify =
+        !isParentLocked &&
+        (!isPlayerEdition ||
+          menu.section === 'party' ||
+          Boolean(parentEdge?.data?.isPlayerCreated || parentNode?.data?.isPlayerCreated))
+      const parentTitle = parentEdge
+        ? parentEdge.data?.label || 'Connection'
+        : parentNode?.data?.label || 'Entity'
+
+      menuLabel = `${sectionMeta.shortLabel} Box Actions`
+      bodyContent = (
+        <>
+          <div className="px-3 py-1.5 border-b border-slate-100 dark:border-slate-700/70 mb-1">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+              Pinned {sectionMeta.shortLabel} Box
+            </div>
+            <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate font-medium">
+              {parentTitle}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedLoreBoxId(null)
+              setSelectedLoreTetherId(null)
+              if (parentEdge) {
+                onSelectEdge?.(parentEdge.id)
+              } else if (parentNode) {
+                setNodes(nodes.map((n) => ({ ...n, selected: n.id === parentNode.id })))
+                onSelectNode?.(parentNode.id)
+              }
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <MousePointerClick size={13} className="text-sky-500" />
+              <span>{parentEdge ? 'Select Parent Connection' : 'Select Parent Card'}</span>
+            </span>
+          </button>
+          {canModify && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  let anchor: PerimeterAnchor = { side: 'right', offset: 0.5 }
+                  const geom = parentEdge
+                    ? buildEdgeLoreCalloutBorderGeometry(parentEdge, menu.section, nodes, edges, {
+                        hideSecrets: isPlayerEdition,
+                        getLabelSize: getMeasuredEdgeLabelSize
+                      })
+                    : parentNode
+                      ? buildLoreCalloutBorderGeometry(parentNode, menu.section)
+                      : null
+                  if (geom && typeof menu.flowX === 'number' && typeof menu.flowY === 'number') {
+                    const proj = projectPointToNodePerimeter(menu.flowX, menu.flowY, geom, {
+                      magneticSnap: false
+                    })
+                    anchor = { side: proj.side, offset: proj.offset }
+                  }
+                  const created = addLoreBoxPort(menu.parentId, menu.section, anchor)
+                  if (created) {
+                    window.dispatchEvent(
+                      new CustomEvent('dcc:announce', {
+                        detail: { message: `Added connection point ${resolvePortDisplayName(created)}` }
+                      })
+                    )
+                  }
+                  onClose()
+                }}
+                className={itemClass}
+              >
+                <span className="flex items-center gap-2">
+                  <CircleDot size={13} className="text-amber-500" /> Add Connection Point Here
+                </span>
+              </button>
+              {hasModifiedLoreBoxBuiltinPorts(callout) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetLoreBoxBuiltinPorts(menu.parentId, menu.section)
+                    onClose()
+                  }}
+                  className={itemClass}
+                >
+                  <span className="flex items-center gap-2">
+                    <RotateCcw size={13} className="text-amber-500" /> Restore Default Connection Points
+                  </span>
+                </button>
+              )}
+              <hr className="my-1 border-slate-200 dark:border-slate-700" />
+              <button
+                type="button"
+                onClick={() => {
+                  updateLoreCalloutConfig(
+                    menu.parentId,
+                    menu.section,
+                    { showTether: !showTether },
+                    true
+                  )
+                  onClose()
+                }}
+                className={itemClass}
+              >
+                <span className="flex items-center gap-2">
+                  {showTether ? <Unlink2 size={13} /> : <Link2 size={13} />}
+                  <span>{showTether ? 'Hide Leader Line' : 'Show Leader Line'}</span>
+                </span>
+              </button>
+              {showTether && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateLoreCalloutConfig(
+                      menu.parentId,
+                      menu.section,
+                      {
+                        tetherPathStyle:
+                          callout?.tetherPathStyle === 'straight' ? 'curved' : 'straight'
+                      },
+                      true
+                    )
+                    onClose()
+                  }}
+                  className={itemClass}
+                >
+                  <span className="flex items-center gap-2">
+                    <Spline size={13} />
+                    <span>
+                      {callout?.tetherPathStyle === 'straight'
+                        ? 'Switch to Smooth Curve'
+                        : 'Switch to Straight Line'}
+                    </span>
+                  </span>
+                </button>
+              )}
+              {hasCustomLoreTetherRouting(callout) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetLoreTetherRouting(menu.parentId, menu.section)
+                    onClose()
+                  }}
+                  className={itemClass}
+                >
+                  <span className="flex items-center gap-2">
+                    <RotateCcw size={13} className="text-sky-500" /> Reset Leader Line
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  resetLoreCalloutPlacement(menu.parentId, menu.section)
+                  onClose()
+                }}
+                className={itemClass}
+              >
+                <span className="flex items-center gap-2">
+                  <RotateCcw size={13} /> Reset Size &amp; Position
+                </span>
+              </button>
+              <hr className="my-1 border-slate-200 dark:border-slate-700" />
+              <button
+                type="button"
+                onClick={() => {
+                  toggleLoreCallout(menu.parentId, menu.section, false)
+                  onClose()
+                }}
+                className={`${itemClass} text-red-600 dark:text-red-400`}
+              >
+                <span className="flex items-center gap-2">
+                  <EyeOff size={13} /> Hide Box From Map
+                </span>
+              </button>
+            </>
+          )}
+        </>
+      )
+    }
+  } else if (menu?.mode === 'lore-tether') {
+    const isEdgeParent = isEdgeProxyParentId(menu.parentId)
+    const parentEdge = isEdgeParent
+      ? edges.find((e) => e.id === getEdgeIdFromProxyParentId(menu.parentId))
+      : undefined
+    const parentNode = !isEdgeParent ? nodes.find((n) => n.id === menu.parentId) : undefined
+    const isParentLocked = parentNode ? isNodeEffectivelyLocked(parentNode, nodes) : false
+    const canModify =
+      Boolean(parentEdge || parentNode) &&
+      !isParentLocked &&
+      (!isPlayerEdition ||
+        menu.section === 'party' ||
+        Boolean(parentEdge?.data?.isPlayerCreated || parentNode?.data?.isPlayerCreated))
+    const geo =
+      parentEdge || parentNode
+        ? resolveLoreTetherGeometry({
+            parentNode,
+            parentEdge,
+            section: menu.section,
+            nodes,
+            edges,
+            hideSecrets: isPlayerEdition,
+            getLabelSize: getMeasuredEdgeLabelSize
+          })
+        : null
+    if (geo && canModify) {
+      const sectionMeta = LORE_SECTION_META[menu.section]
+      const isStraight = geo.cfg.tetherPathStyle === 'straight'
+      const curLineStyle: LoreTetherLineStyle = geo.cfg.tetherLineStyle || 'dashed'
+      widthClass = 'w-60'
+      menuLabel = 'Leader Line Options'
+      bodyContent = (
+        <>
+          <div className="px-3 py-1.5 border-b border-slate-100 dark:border-slate-700/70 mb-1">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+              Leader Line
+            </div>
+            <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate font-medium">
+              {parentEdge ? parentEdge.data?.label || 'Connection' : parentNode?.data?.label || 'Entity'} ·{' '}
+              {sectionMeta.shortLabel} Box
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              addLoreTetherWaypoint(menu.parentId, menu.section, menu.flowX, menu.flowY)
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <Plus size={13} className="text-blue-500" /> Add Bend Anchor Here
+            </span>
+          </button>
+          <div className="px-3 py-1.5 flex flex-col gap-1.5 border-t border-slate-100 dark:border-slate-700/70">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Path Shape
+            </span>
+            <div className="grid grid-cols-2 gap-1">
+              {(['curved', 'straight'] as const).map((styleKey) => {
+                const active = styleKey === 'straight' ? isStraight : !isStraight
+                return (
+                  <button
+                    key={styleKey}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      updateLoreCalloutConfig(
+                        menu.parentId,
+                        menu.section,
+                        { tetherPathStyle: styleKey },
+                        true
+                      )
+                      onClose()
+                    }}
+                    className={`px-2 py-1 rounded border text-[10px] font-semibold cursor-pointer ${
+                      active
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-slate-50 dark:bg-slate-900/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {styleKey === 'curved' ? 'Smooth Curve' : 'Straight Line'}
+                  </button>
+                )
+              })}
+            </div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">
+              Line Style
+            </span>
+            <div className="grid grid-cols-3 gap-1">
+              {(['dashed', 'solid', 'dotted'] as const).map((lineKey) => {
+                const active = curLineStyle === lineKey
+                return (
+                  <button
+                    key={lineKey}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      updateLoreCalloutConfig(
+                        menu.parentId,
+                        menu.section,
+                        { tetherLineStyle: lineKey },
+                        true
+                      )
+                      onClose()
+                    }}
+                    className={`px-1.5 py-1 rounded border text-[10px] font-semibold capitalize cursor-pointer ${
+                      active
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-slate-50 dark:bg-slate-900/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {lineKey}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+          <hr className="my-1 border-slate-200 dark:border-slate-700" />
+          {geo.canMoveParentEndpoint && (
+            <button
+              type="button"
+              onClick={() => {
+                setLoreTetherEndpoint(
+                  menu.parentId,
+                  menu.section,
+                  'parent',
+                  geo.isParentLocked
+                    ? { anchor: null, portId: null }
+                    : { anchor: geo.parentAnchor, portId: geo.parentPort?.id || null },
+                  true
+                )
+                onClose()
+              }}
+              className={itemClass}
+            >
+              <span className="flex items-center gap-2">
+                {geo.isParentLocked ? <Unlock size={13} /> : <Lock size={13} />}
+                <span>
+                  {geo.isParentLocked
+                    ? 'Unlock Parent Endpoint (Auto)'
+                    : 'Lock Parent Endpoint Here'}
+                </span>
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setLoreTetherEndpoint(
+                menu.parentId,
+                menu.section,
+                'box',
+                geo.isBoxLocked
+                  ? { anchor: null, portId: null }
+                  : { anchor: geo.boxAnchor, portId: geo.boxPort?.id || null },
+                true
+              )
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              {geo.isBoxLocked ? <Unlock size={13} /> : <Lock size={13} />}
+              <span>
+                {geo.isBoxLocked ? 'Unlock Box Endpoint (Auto)' : 'Lock Box Endpoint Here'}
+              </span>
+            </span>
+          </button>
+          {hasCustomLoreTetherRouting(geo.cfg) && (
+            <button
+              type="button"
+              onClick={() => {
+                resetLoreTetherRouting(menu.parentId, menu.section)
+                onClose()
+              }}
+              className={itemClass}
+            >
+              <span className="flex items-center gap-2">
+                <RotateCcw size={13} className="text-sky-500" /> Reset Leader Line
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              updateLoreCalloutConfig(menu.parentId, menu.section, { showTether: false }, true)
+              setSelectedLoreTetherId(null)
+              onClose()
+            }}
+            className={`${itemClass} text-red-600 dark:text-red-400`}
+          >
+            <span className="flex items-center gap-2">
+              <Unlink2 size={13} /> Hide Leader Line
+            </span>
+          </button>
+        </>
+      )
+    }
+  } else if (menu?.mode === 'lore-tether-endpoint') {
+    const isEdgeParent = isEdgeProxyParentId(menu.parentId)
+    const parentEdge = isEdgeParent
+      ? edges.find((e) => e.id === getEdgeIdFromProxyParentId(menu.parentId))
+      : undefined
+    const parentNode = !isEdgeParent ? nodes.find((n) => n.id === menu.parentId) : undefined
+    const isParentLocked = parentNode ? isNodeEffectivelyLocked(parentNode, nodes) : false
+    const canModify =
+      Boolean(parentEdge || parentNode) &&
+      !isParentLocked &&
+      (!isPlayerEdition ||
+        menu.section === 'party' ||
+        Boolean(parentEdge?.data?.isPlayerCreated || parentNode?.data?.isPlayerCreated))
+    const geo =
+      parentEdge || parentNode
+        ? resolveLoreTetherGeometry({
+            parentNode,
+            parentEdge,
+            section: menu.section,
+            nodes,
+            edges,
+            hideSecrets: isPlayerEdition,
+            getLabelSize: getMeasuredEdgeLabelSize
+          })
+        : null
+    if (geo && canModify) {
+      const isParentWhich = menu.which === 'parent'
+      const curAnchor = isParentWhich ? geo.parentAnchor : geo.boxAnchor
+      const curPort = isParentWhich ? geo.parentPort : geo.boxPort
+      const isLockedEndpoint = isParentWhich ? geo.isParentLocked : geo.isBoxLocked
+      const geom = isParentWhich ? geo.parentGeom : geo.boxGeom
+      const activePorts = isParentWhich
+        ? parentEdge
+          ? parentEdge.data?.label?.trim()
+            ? resolveActiveEdgeLabelPorts(parentEdge.data)
+            : []
+          : resolveActivePerimeterPorts(
+              parentNode!.data,
+              parentNode!.type === 'groupRegion' || Boolean(parentNode!.data?.isGroup)
+            )
+        : resolveActiveLoreBoxPorts(geo.cfg)
+      const currentPt = resolvePerimeterAnchorPoint(curAnchor, geom, 0)
+      let closestPort = null as (typeof activePorts)[number] | null
+      let closestDist = Infinity
+      for (const p of activePorts) {
+        const pt = resolvePerimeterAnchorPoint({ side: p.side, offset: p.offset }, geom, 0)
+        const d = Math.hypot(pt.x - currentPt.x, pt.y - currentPt.y)
+        if (d < closestDist) {
+          closestDist = d
+          closestPort = p
+        }
+      }
+      const canSnap = Boolean(closestPort && (closestPort.id !== curPort?.id || closestDist > 4))
+      widthClass = 'w-64'
+      menuLabel = isParentWhich ? 'Leader Parent Endpoint' : 'Leader Box Endpoint'
+      bodyContent = (
+        <>
+          <div className="px-3 py-1.5 border-b border-slate-100 dark:border-slate-700/70 mb-1">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+              {menuLabel} ({isLockedEndpoint ? 'Locked' : 'Auto'})
+            </div>
+            <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate font-medium">
+              {formatPerimeterAnchorDescription(curAnchor, curPort?.label)}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setLoreTetherEndpoint(
+                menu.parentId,
+                menu.section,
+                menu.which,
+                isLockedEndpoint
+                  ? { anchor: null, portId: null }
+                  : { anchor: curAnchor, portId: curPort?.id || null },
+                true
+              )
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              {isLockedEndpoint ? <Unlock size={13} /> : <Lock size={13} />}
+              <span>
+                {isLockedEndpoint ? 'Unlock (Back to Auto)' : 'Lock at Current Point'}
+              </span>
+            </span>
+          </button>
+          {closestPort && (
+            <button
+              type="button"
+              disabled={!canSnap}
+              onClick={() => {
+                setLoreTetherEndpoint(
+                  menu.parentId,
+                  menu.section,
+                  menu.which,
+                  {
+                    anchor: { side: closestPort!.side, offset: closestPort!.offset },
+                    portId: closestPort!.id
+                  },
+                  true
+                )
+                onClose()
+              }}
+              className={itemClass}
+            >
+              <span className="flex items-center gap-2 truncate">
+                <Crosshair size={13} className="text-amber-500 shrink-0" />
+                <span className="truncate">
+                  Snap to Closest Port ({resolvePortDisplayName(closestPort)})
+                </span>
+              </span>
+            </button>
+          )}
+          {hasCustomLoreTetherRouting(geo.cfg) && (
+            <button
+              type="button"
+              onClick={() => {
+                resetLoreTetherRouting(menu.parentId, menu.section)
+                onClose()
+              }}
+              className={itemClass}
+            >
+              <span className="flex items-center gap-2">
+                <RotateCcw size={13} className="text-sky-500" /> Reset Leader Line
+              </span>
+            </button>
+          )}
+        </>
+      )
+    }
+  } else if (menu?.mode === 'lore-tether-anchor') {
+    const isEdgeParent = isEdgeProxyParentId(menu.parentId)
+    const parentEdge = isEdgeParent
+      ? edges.find((e) => e.id === getEdgeIdFromProxyParentId(menu.parentId))
+      : undefined
+    const parentNode = !isEdgeParent ? nodes.find((n) => n.id === menu.parentId) : undefined
+    const cfg = parentEdge
+      ? parentEdge.data?.loreCallouts?.[menu.section]
+      : parentNode?.data?.loreCallouts?.[menu.section]
+    const waypoints = cfg?.tetherWaypoints || []
+    const isParentLocked = parentNode ? isNodeEffectivelyLocked(parentNode, nodes) : false
+    const canModify =
+      Boolean(cfg) &&
+      !isParentLocked &&
+      (!isPlayerEdition ||
+        menu.section === 'party' ||
+        Boolean(parentEdge?.data?.isPlayerCreated || parentNode?.data?.isPlayerCreated))
+    if (cfg && canModify) {
+      const isStraightCurve = cfg.tetherPathStyle === 'straight'
+      widthClass = 'w-60'
+      menuLabel = `Leader Anchor #${menu.waypointIndex + 1} Options`
+      bodyContent = (
+        <>
+          <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400 border-b border-slate-100 dark:border-slate-700/70 mb-1">
+            Leader Anchor #{menu.waypointIndex + 1}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              insertLoreTetherWaypointAdjacent(
+                menu.parentId,
+                menu.section,
+                menu.waypointId,
+                'before'
+              )
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <Plus size={13} className="text-blue-500" /> Insert Anchor Before
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              insertLoreTetherWaypointAdjacent(
+                menu.parentId,
+                menu.section,
+                menu.waypointId,
+                'after'
+              )
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <Plus size={13} className="text-blue-500" /> Insert Anchor After
+            </span>
+          </button>
+          <hr className="my-1 border-slate-200 dark:border-slate-700" />
+          <button
+            type="button"
+            onClick={() => {
+              alignLoreTetherWaypoint(
+                menu.parentId,
+                menu.section,
+                menu.waypointId,
+                'horizontal'
+              )
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <AlignHorizontalJustifyCenter size={13} /> Align Horizontally
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              alignLoreTetherWaypoint(
+                menu.parentId,
+                menu.section,
+                menu.waypointId,
+                'vertical'
+              )
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <AlignVerticalJustifyCenter size={13} /> Align Vertically
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              alignLoreTetherWaypoint(menu.parentId, menu.section, menu.waypointId, 'line')
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <Minus size={13} /> Align on Straight Line
+            </span>
+          </button>
+          <hr className="my-1 border-slate-200 dark:border-slate-700" />
+          <button
+            type="button"
+            onClick={() => {
+              updateLoreCalloutConfig(
+                menu.parentId,
+                menu.section,
+                { tetherPathStyle: isStraightCurve ? 'curved' : 'straight' },
+                true
+              )
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <Spline size={13} />
+              {isStraightCurve ? 'Switch to Smooth Curve' : 'Switch to Straight Segments'}
+            </span>
+          </button>
+          <hr className="my-1 border-slate-200 dark:border-slate-700" />
+          <button
+            type="button"
+            onClick={() => {
+              removeLoreTetherWaypoint(menu.parentId, menu.section, menu.waypointId)
+              onClose()
+            }}
+            className="w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center justify-between gap-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 focus-visible:bg-red-50 dark:focus-visible:bg-red-900/30 outline-none transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Trash2 size={13} /> Delete This Anchor
+            </span>
+            <span className="text-[10px] opacity-75" aria-hidden="true">
+              Alt+Click
+            </span>
+          </button>
+          {(waypoints.length > 1 || hasCustomLoreTetherRouting(cfg)) && (
+            <button
+              type="button"
+              onClick={() => {
+                resetLoreTetherRouting(menu.parentId, menu.section)
+                onClose()
+              }}
+              className={itemClass}
+            >
+              <span className="flex items-center gap-2">
+                <RotateCcw size={13} /> Reset Leader Line
+              </span>
+            </button>
+          )}
+        </>
+      )
+    }
   }
 
   return (

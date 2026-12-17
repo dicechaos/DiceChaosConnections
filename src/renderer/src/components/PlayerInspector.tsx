@@ -7,7 +7,7 @@ import {
   MapStackFrame,
   SubMapDocument
 } from '../types'
-import { MaterializedCampaignGraphs } from '../utils/subMapPipeline'
+import { getVisibleAttachedSubMaps, MaterializedCampaignGraphs } from '../utils/subMapPipeline'
 import { RichLoreView, WikiLinkTextarea } from './RichLoreView'
 import ConnectionsBacklinksSection from './ConnectionsBacklinksSection'
 import {
@@ -22,7 +22,11 @@ import {
   GitCompareArrows,
   FolderKanban,
   Tag,
-  Layers
+  Layers,
+  MapPin,
+  Link2,
+  Unlink2,
+  RotateCcw
 } from 'lucide-react'
 import { availableIcons, getIconColor } from '../utils/icons'
 
@@ -38,6 +42,12 @@ interface PlayerInspectorProps {
   editablePartyNotes?: boolean
   onUpdateNodePartyNotes?: (nodeId: string, notes: string) => void
   onUpdateEdgePartyNotes?: (edgeId: string, notes: string) => void
+  onTogglePartyLoreBox?: (nodeId: string) => void
+  onTogglePartyLoreTether?: (nodeId: string, showTether: boolean) => void
+  onResetPartyLoreBox?: (nodeId: string) => void
+  onToggleEdgePartyLoreBox?: (edgeId: string) => void
+  onToggleEdgePartyLoreTether?: (edgeId: string, showTether: boolean) => void
+  onResetEdgePartyLoreBox?: (edgeId: string) => void
   onCommitPartyNotesStart?: () => void
   onFilterByTag?: (tag: string) => void
   onSelectEdge?: (edgeId: string) => void
@@ -47,7 +57,7 @@ interface PlayerInspectorProps {
   activeMapId?: string | null
   campaignGraphs?: MaterializedCampaignGraphs
   subMaps?: Record<string, SubMapDocument>
-  onOpenSubMap?: (ownerNodeId: string) => void
+  onOpenSubMap?: (ownerNodeId: string, subMapId?: string) => void
   onNavigateGlobal?: (target: { nodeId?: string; edgeId?: string; mapPath: MapStackFrame[] }) => void
   onJumpCanonicalNode?: (canonicalNodeId: string) => void
 }
@@ -143,6 +153,12 @@ export default function PlayerInspector({
   editablePartyNotes = false,
   onUpdateNodePartyNotes,
   onUpdateEdgePartyNotes,
+  onTogglePartyLoreBox,
+  onTogglePartyLoreTether,
+  onResetPartyLoreBox,
+  onToggleEdgePartyLoreBox,
+  onToggleEdgePartyLoreTether,
+  onResetEdgePartyLoreBox,
   onCommitPartyNotesStart,
   onFilterByTag,
   onSelectEdge,
@@ -157,6 +173,7 @@ export default function PlayerInspector({
   onJumpCanonicalNode
 }: PlayerInspectorProps) {
   const [previewPartyLinks, setPreviewPartyLinks] = useState(false)
+  const [expandedPlayerSubMaps, setExpandedPlayerSubMaps] = useState(false)
 
   if (!selectedNode && !selectedEdge) return null
 
@@ -243,14 +260,82 @@ export default function PlayerInspector({
                   <MessageSquareText size={12} /> Party Notes & Theories
                 </span>
                 {editablePartyNotes && (
-                  <button
-                    type="button"
-                    onClick={() => setPreviewPartyLinks((v) => !v)}
-                    className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
-                  >
-                    {previewPartyLinks ? <Edit3 size={11} /> : <Eye size={11} />}
-                    <span>{previewPartyLinks ? 'Edit' : 'Preview [[Links]]'}</span>
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onToggleEdgePartyLoreBox &&
+                      (() => {
+                        const partyCallout = selectedEdge.data?.loreCallouts?.party
+                        const isPinned = Boolean(partyCallout?.visible)
+                        const showTether = partyCallout?.showTether !== false
+                        return (
+                          <>
+                            {isPinned && onToggleEdgePartyLoreTether && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onToggleEdgePartyLoreTether(selectedEdge.id, !showTether)
+                                }
+                                aria-label={
+                                  showTether
+                                    ? 'Hide leader line for connection Party Notes box'
+                                    : 'Show leader line for connection Party Notes box'
+                                }
+                                title={showTether ? 'Hide leader line' : 'Show leader line'}
+                                className="p-1 rounded border border-indigo-300/80 dark:border-indigo-700/80 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100/80 dark:hover:bg-indigo-900/50 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-500"
+                              >
+                                {showTether ? (
+                                  <Link2 size={11} aria-hidden="true" />
+                                ) : (
+                                  <Unlink2 size={11} className="opacity-65" aria-hidden="true" />
+                                )}
+                              </button>
+                            )}
+                            {isPinned && onResetEdgePartyLoreBox && (
+                              <button
+                                type="button"
+                                onClick={() => onResetEdgePartyLoreBox(selectedEdge.id)}
+                                aria-label="Reset connection Party Notes box size and position"
+                                title="Reset box size & position"
+                                className="p-1 rounded border border-indigo-300/80 dark:border-indigo-700/80 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100/80 dark:hover:bg-indigo-900/50 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-500"
+                              >
+                                <RotateCcw size={11} aria-hidden="true" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={isPinned}
+                              aria-label={
+                                isPinned
+                                  ? 'Hide connection Party Notes box from map'
+                                  : 'Show connection Party Notes box on map'
+                              }
+                              title={
+                                isPinned
+                                  ? 'Pinned on canvas — click to hide'
+                                  : 'Pin Party Notes on the canvas'
+                              }
+                              onClick={() => onToggleEdgePartyLoreBox(selectedEdge.id)}
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-500 ${
+                                isPinned
+                                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                  : 'bg-white/80 dark:bg-slate-800/80 text-indigo-700 dark:text-indigo-300 border-indigo-300 dark:border-indigo-700 hover:border-indigo-400'
+                              }`}
+                            >
+                              <MapPin size={10} aria-hidden="true" />
+                              <span>{isPinned ? 'On Map' : 'Map'}</span>
+                            </button>
+                          </>
+                        )
+                      })()}
+                    <button
+                      type="button"
+                      onClick={() => setPreviewPartyLinks((v) => !v)}
+                      className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
+                    >
+                      {previewPartyLinks ? <Edit3 size={11} /> : <Eye size={11} />}
+                      <span>{previewPartyLinks ? 'Edit' : 'Preview [[Links]]'}</span>
+                    </button>
+                  </div>
                 )}
               </div>
               {editablePartyNotes && !previewPartyLinks ? (
@@ -385,26 +470,36 @@ export default function PlayerInspector({
 
         {/* Nested Sub-Map / Linked Overmap Quick Navigation */}
         {(() => {
-          const attachedSubMap = data.subMapId && subMaps ? subMaps[data.subMapId] : undefined
-          const canOpenSub = Boolean(
-            attachedSubMap &&
-              !isSnapshotPreview &&
-              onOpenSubMap &&
-              (!isPlayerView || attachedSubMap.playerVisible)
-          )
-          if (!canOpenSub && !data.linkedEntityId) return null
+          const visibleSubMaps =
+            !isSnapshotPreview && onOpenSubMap && subMaps
+              ? getVisibleAttachedSubMaps(data, subMaps, isPlayerView)
+              : []
+          if (visibleSubMaps.length === 0 && !data.linkedEntityId) return null
+          const maxInline = 3
+          const shown = expandedPlayerSubMaps ? visibleSubMaps : visibleSubMaps.slice(0, maxInline)
+          const remaining = Math.max(0, visibleSubMaps.length - shown.length)
           return (
             <div className="flex flex-wrap items-center gap-1.5">
-              {canOpenSub && attachedSubMap && (
+              {shown.map(({ subMap, visibleNodeCount }) => (
                 <button
+                  key={subMap.id}
                   type="button"
-                  onClick={() => onOpenSubMap!(node.id)}
+                  onClick={() => onOpenSubMap!(node.id, subMap.id)}
                   className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
                 >
                   <Layers size={13} aria-hidden="true" />
                   <span>
-                    Open {attachedSubMap.title || 'Nested Map'} ({attachedSubMap.nodes.length})
+                    Open {subMap.title || 'Nested Map'} ({visibleNodeCount})
                   </span>
+                </button>
+              ))}
+              {visibleSubMaps.length > maxInline && (
+                <button
+                  type="button"
+                  onClick={() => setExpandedPlayerSubMaps((v) => !v)}
+                  className="px-2 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  {expandedPlayerSubMaps ? 'Show fewer' : `+${remaining} more`}
                 </button>
               )}
               {data.linkedEntityId && (
@@ -590,14 +685,79 @@ export default function PlayerInspector({
                 <MessageSquareText size={12} /> Party Notes &amp; Theories
               </span>
               {editablePartyNotes && (
-                <button
-                  type="button"
-                  onClick={() => setPreviewPartyLinks((v) => !v)}
-                  className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
-                >
-                  {previewPartyLinks ? <Edit3 size={11} /> : <Eye size={11} />}
-                  <span>{previewPartyLinks ? 'Edit' : 'Preview [[Links]]'}</span>
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onTogglePartyLoreBox && (() => {
+                    const partyCallout = node.data?.loreCallouts?.party
+                    const isPinned = Boolean(partyCallout?.visible)
+                    const showTether = partyCallout?.showTether !== false
+                    return (
+                      <>
+                        {isPinned && onTogglePartyLoreTether && (
+                          <button
+                            type="button"
+                            onClick={() => onTogglePartyLoreTether(node.id, !showTether)}
+                            aria-label={
+                              showTether
+                                ? 'Hide dashed leader line for Party Notes box'
+                                : 'Show dashed leader line for Party Notes box'
+                            }
+                            title={showTether ? 'Hide leader line' : 'Show leader line'}
+                            className="p-1 rounded border border-indigo-300/80 dark:border-indigo-700/80 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100/80 dark:hover:bg-indigo-900/50 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-500"
+                          >
+                            {showTether ? (
+                              <Link2 size={11} aria-hidden="true" />
+                            ) : (
+                              <Unlink2 size={11} className="opacity-65" aria-hidden="true" />
+                            )}
+                          </button>
+                        )}
+                        {isPinned && onResetPartyLoreBox && (
+                          <button
+                            type="button"
+                            onClick={() => onResetPartyLoreBox(node.id)}
+                            aria-label="Reset Party Notes box size and position"
+                            title="Reset box size & position"
+                            className="p-1 rounded border border-indigo-300/80 dark:border-indigo-700/80 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100/80 dark:hover:bg-indigo-900/50 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-500"
+                          >
+                            <RotateCcw size={11} aria-hidden="true" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isPinned}
+                          aria-label={
+                            isPinned
+                              ? 'Hide Party Notes box from map'
+                              : 'Show Party Notes box on map'
+                          }
+                          title={
+                            isPinned
+                              ? 'Pinned on canvas — click to hide'
+                              : 'Pin Party Notes on the canvas'
+                          }
+                          onClick={() => onTogglePartyLoreBox(node.id)}
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-500 ${
+                            isPinned
+                              ? 'bg-blue-600 text-white border-blue-600'
+                              : 'bg-white/80 dark:bg-slate-800/80 text-indigo-700 dark:text-indigo-300 border-indigo-300 dark:border-indigo-700 hover:border-blue-400'
+                          }`}
+                        >
+                          <MapPin size={10} aria-hidden="true" />
+                          <span>{isPinned ? 'On Map' : 'Map'}</span>
+                        </button>
+                      </>
+                    )
+                  })()}
+                  <button
+                    type="button"
+                    onClick={() => setPreviewPartyLinks((v) => !v)}
+                    className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    {previewPartyLinks ? <Edit3 size={11} /> : <Eye size={11} />}
+                    <span>{previewPartyLinks ? 'Edit' : 'Preview [[Links]]'}</span>
+                  </button>
+                </div>
               )}
             </div>
             {editablePartyNotes && !previewPartyLinks ? (

@@ -1,13 +1,20 @@
 import { useEffect, useState } from 'react'
 import { NativeModal } from './NativeModal'
 import { SubMapImportMatch } from '../types'
-import { Layers, Link2, Lock, Globe, FileJson, Check, ArrowUpRight } from 'lucide-react'
+import { Layers, Link2, Lock, Globe, FileJson, ArrowUpRight, FolderPlus, Check } from 'lucide-react'
+
+export interface ExistingSubMapTargetOption {
+  id: string
+  title: string
+  nodeCount: number
+  playerVisible: boolean
+}
 
 export interface PendingSubMapImport {
   ownerNodeId: string
   ownerLabel: string
-  hasExistingSubMap: boolean
-  existingNodeCount: number
+  existingSubMaps: ExistingSubMapTargetOption[]
+  preselectedTargetSubMapId?: string
   fileName?: string
   rawCampaign: any
   importedTitle: string
@@ -21,7 +28,8 @@ interface SubMapImportModalProps {
   pending: PendingSubMapImport | null
   onCancel: () => void
   onConfirm: (options: {
-    mode: 'replace' | 'merge'
+    mode: 'attach-new' | 'replace' | 'merge'
+    targetSubMapId?: string
     playerVisible: boolean
     linkMap: Record<string, string>
     title: string
@@ -33,16 +41,30 @@ export default function SubMapImportModal({
   onCancel,
   onConfirm
 }: SubMapImportModalProps) {
-  const [mode, setMode] = useState<'merge' | 'replace'>('merge')
+  const [mode, setMode] = useState<'attach-new' | 'merge' | 'replace'>('attach-new')
+  const [selectedTargetId, setSelectedTargetId] = useState<string>('')
   const [playerVisible, setPlayerVisible] = useState(false)
   const [title, setTitle] = useState('')
   const [checkedMatchIds, setCheckedMatchIds] = useState<Set<string>>(new Set())
 
   useEffect(() => {
     if (!pending) return
-    setMode(pending.hasExistingSubMap ? 'merge' : 'replace')
-    // Safe default: Private (DM Only) so player character secrets are never accidentally shown to the table
-    setPlayerVisible(false)
+    const hasExisting = pending.existingSubMaps.length > 0
+    const defaultTarget =
+      pending.preselectedTargetSubMapId &&
+      pending.existingSubMaps.some((s) => s.id === pending.preselectedTargetSubMapId)
+        ? pending.preselectedTargetSubMapId
+        : pending.existingSubMaps[0]?.id || ''
+    setSelectedTargetId(defaultTarget)
+    const initialMode: 'attach-new' | 'merge' | 'replace' =
+      hasExisting && pending.preselectedTargetSubMapId ? 'merge' : 'attach-new'
+    setMode(initialMode)
+
+    const targetMapObj = pending.existingSubMaps.find((s) => s.id === defaultTarget)
+    // Safe default: Private (DM Only) for new maps; preserve existing privacy when merging/updating
+    setPlayerVisible(
+      initialMode === 'merge' && targetMapObj ? Boolean(targetMapObj.playerVisible) : false
+    )
     setTitle(
       pending.importedTitle && pending.importedTitle !== 'Imported Campaign'
         ? pending.importedTitle
@@ -52,6 +74,9 @@ export default function SubMapImportModal({
   }, [pending])
 
   if (!pending) return null
+
+  const hasExistingSubMaps = pending.existingSubMaps.length > 0
+  const selectedTarget = pending.existingSubMaps.find((s) => s.id === selectedTargetId)
 
   const toggleMatch = (importedNodeId: string) => {
     setCheckedMatchIds((prev) => {
@@ -69,8 +94,10 @@ export default function SubMapImportModal({
         linkMap[m.importedNodeId] = m.targetNodeId
       }
     }
+    const effectiveMode = hasExistingSubMaps ? mode : 'attach-new'
     onConfirm({
-      mode: pending.hasExistingSubMap ? mode : 'replace',
+      mode: effectiveMode,
+      ...(effectiveMode !== 'attach-new' && selectedTargetId ? { targetSubMapId: selectedTargetId } : {}),
       playerVisible,
       linkMap,
       title: title.trim() || `${pending.ownerLabel}'s Map`
@@ -126,47 +153,94 @@ export default function SubMapImportModal({
           />
         </div>
 
-        {/* Merge vs Replace when Owner already has a Sub-Map */}
-        {pending.hasExistingSubMap && (
-          <div className="flex flex-col gap-1.5">
+        {/* Attach as New vs Merge vs Replace when Owner already has >= 1 Sub-Map */}
+        {hasExistingSubMaps && (
+          <div className="flex flex-col gap-2">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Existing Sub-Map ({pending.existingNodeCount} entities)
+              Placement ({pending.existingSubMaps.length} existing{' '}
+              {pending.existingSubMaps.length === 1 ? 'map' : 'maps'})
             </span>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                aria-pressed={mode === 'attach-new'}
+                onClick={() => setMode('attach-new')}
+                className={`p-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                  mode === 'attach-new'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/45 border-emerald-500 text-emerald-900 dark:text-emerald-100'
+                    : 'bg-white dark:bg-slate-900/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <div className="font-bold flex items-center gap-1">
+                  <FolderPlus size={12} aria-hidden="true" />
+                  <span>Attach as New</span>
+                </div>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                  Add alongside existing maps without changing them.
+                </p>
+              </button>
               <button
                 type="button"
                 aria-pressed={mode === 'merge'}
                 onClick={() => setMode('merge')}
-                className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                className={`p-2 rounded-lg border text-left transition-colors cursor-pointer ${
                   mode === 'merge'
                     ? 'bg-sky-50 dark:bg-sky-950/50 border-sky-500 text-sky-900 dark:text-sky-100'
                     : 'bg-white dark:bg-slate-900/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                 }`}
               >
-                <div className="font-bold flex items-center gap-1.5">
+                <div className="font-bold flex items-center gap-1">
                   <Layers size={12} aria-hidden="true" />
                   <span>Merge Updates</span>
                 </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Keep existing layout &amp; links; add new entities and append new POV notes.
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                  Keep existing layout; append new entities &amp; notes.
                 </p>
               </button>
               <button
                 type="button"
                 aria-pressed={mode === 'replace'}
                 onClick={() => setMode('replace')}
-                className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                className={`p-2 rounded-lg border text-left transition-colors cursor-pointer ${
                   mode === 'replace'
                     ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-500 text-amber-900 dark:text-amber-100'
                     : 'bg-white dark:bg-slate-900/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                 }`}
               >
-                <div className="font-bold">Replace Sub-Map</div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Swap out the existing nested map cleanly with this imported file.
+                <div className="font-bold">Replace Existing</div>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                  Swap out a chosen nested map cleanly.
                 </p>
               </button>
             </div>
+
+            {mode !== 'attach-new' && pending.existingSubMaps.length > 1 && (
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="dcc-submap-import-target"
+                  className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+                >
+                  Target Existing Map
+                </label>
+                <select
+                  id="dcc-submap-import-target"
+                  value={selectedTargetId}
+                  onChange={(e) => setSelectedTargetId(e.target.value)}
+                  className="dcc-surface-input border rounded-md px-2.5 py-1.5 text-xs font-semibold"
+                >
+                  {pending.existingSubMaps.map((sm) => (
+                    <option key={sm.id} value={sm.id}>
+                      {sm.title} ({sm.nodeCount} items · {sm.playerVisible ? 'Public' : 'Private DM'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {mode !== 'attach-new' && pending.existingSubMaps.length === 1 && selectedTarget && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Updating: <strong>{selectedTarget.title}</strong> ({selectedTarget.nodeCount} entities)
+              </p>
+            )}
           </div>
         )}
 
@@ -320,9 +394,11 @@ export default function SubMapImportModal({
           >
             <Check size={13} aria-hidden="true" />
             <span>
-              {pending.hasExistingSubMap && mode === 'merge'
+              {hasExistingSubMaps && mode === 'merge'
                 ? 'Merge & Open Sub-Map'
-                : 'Attach & Open Sub-Map'}
+                : hasExistingSubMaps && mode === 'replace'
+                  ? 'Replace & Open Sub-Map'
+                  : 'Attach & Open Sub-Map'}
             </span>
           </button>
         </div>

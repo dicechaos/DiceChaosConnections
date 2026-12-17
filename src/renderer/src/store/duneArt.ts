@@ -101,55 +101,110 @@ export const SHAI_HULUD_BANNER_ART = toSvgDataUri(`
 `)
 
 /**
- * Group Banner Art (360x110) — Imperial Court & Golden Lion Throne (House Corrino)
+ * Group Banner Art (360x220) — Imperial Keep of Arrakeen & Golden Lion Throne
+ * Full-bleed twilight desert vista with colossal Shield Wall cliffs, monumental Arrakeen ziggurat citadel,
+ * twin Arrakis moons, and subtle sunburst rays rising behind cards.
  */
 export const GOLDEN_LION_BANNER_ART = toSvgDataUri(`
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 110">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220">
   <defs>
-    <linearGradient id="impBg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#3b0764"/>
-      <stop offset="45%" stop-color="#7c2d12"/>
-      <stop offset="100%" stop-color="#b45309"/>
+    <linearGradient id="impBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1e1b4b"/>
+      <stop offset="38%" stop-color="#7c2d12"/>
+      <stop offset="76%" stop-color="#d97706"/>
+      <stop offset="100%" stop-color="#fef3c7"/>
     </linearGradient>
-    <radialGradient id="impSun" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#fef08a"/>
-      <stop offset="65%" stop-color="#f59e0b"/>
+    <radialGradient id="impSun" cx="50%" cy="46%" r="52%">
+      <stop offset="0%" stop-color="#fef08a" stop-opacity="0.72"/>
+      <stop offset="60%" stop-color="#f59e0b" stop-opacity="0.28"/>
       <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
     </radialGradient>
   </defs>
-  <rect width="360" height="110" fill="url(#impBg)"/>
-  <circle cx="180" cy="54" r="52" fill="url(#impSun)" opacity="0.55"/>
+  <rect width="360" height="220" fill="url(#impBg)"/>
+  <circle cx="180" cy="100" r="96" fill="url(#impSun)"/>
   <!-- Imperial Sunburst Rays -->
-  <g stroke="#fde68a" stroke-width="1.2" opacity="0.4">
-    <line x1="180" y1="6" x2="180" y2="104"/>
-    <line x1="110" y1="54" x2="250" y2="54"/>
-    <line x1="132" y1="18" x2="228" y2="90"/>
-    <line x1="228" y1="18" x2="132" y2="90"/>
+  <g stroke="#fde68a" stroke-width="1.2" opacity="0.28">
+    <line x1="180" y1="10" x2="180" y2="200"/>
+    <line x1="50" y1="100" x2="310" y2="100"/>
+    <line x1="86" y1="26" x2="274" y2="174"/>
+    <line x1="274" y1="26" x2="86" y2="174"/>
   </g>
-  <!-- Stylized Golden Crown Crest -->
-  <polygon points="150,74 156,42 170,56 180,34 190,56 204,42 210,74" fill="#fbbf24" stroke="#78350f" stroke-width="2"/>
-  <rect x="148" y="74" width="64" height="8" rx="3" fill="#fef3c7" stroke="#78350f" stroke-width="1.5"/>
+  <!-- Twin Moons -->
+  <circle cx="64" cy="40" r="16" fill="#fef3c7" opacity="0.78"/>
+  <circle cx="102" cy="28" r="6" fill="#fde68a" opacity="0.65"/>
+  <!-- Shield Wall Flanking Ridges -->
+  <polygon points="0,192 48,108 104,136 146,160 0,200" fill="#451a03" opacity="0.55"/>
+  <polygon points="360,192 308,104 252,138 214,162 360,200" fill="#451a03" opacity="0.55"/>
+  <!-- Monumental Arrakeen Ziggurat Citadel & Lit Portal -->
+  <polygon points="74,196 138,76 222,76 286,196" fill="#291205" stroke="#fbbf24" stroke-width="1.4" opacity="0.72"/>
+  <polygon points="154,76 180,44 206,76" fill="#451a03" stroke="#fde68a" stroke-width="1.2" opacity="0.78"/>
+  <path d="M168 196 V162 A12 12 0 0 1 192 162 V196 Z" fill="#fef08a" opacity="0.78"/>
+  <!-- Sweeping Dunes Base -->
+  <path d="M0 182 Q 95 162 180 182 T 360 174 L 360 220 L 0 220 Z" fill="#92400e" opacity="0.68"/>
+  <path d="M0 202 Q 120 188 240 204 T 360 196 L 360 220 L 0 220 Z" fill="#451a03" opacity="0.52"/>
 </svg>
 `)
 
 /**
- * Group Banner Art (360x110) — Fremen & Deep Desert Horizon
+ * Circular Medallion Group Art (240x240) — Fremen Sietches & The Deep Desert
+ * Concentric desert wind-rings, glowing spice eye, endless golden dunes, and Shai-Hulud crest.
  */
 export const FREMEN_DESERT_BANNER_ART = toSvgDataUri(`
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 110">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
   <defs>
-    <linearGradient id="frBg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#78350f"/>
-      <stop offset="55%" stop-color="#d97706"/>
-      <stop offset="100%" stop-color="#1e3a8a"/>
+    <radialGradient id="frBg" cx="50%" cy="46%" r="58%">
+      <stop offset="0%" stop-color="#fde68a"/>
+      <stop offset="48%" stop-color="#d97706"/>
+      <stop offset="100%" stop-color="#451a03"/>
+    </radialGradient>
+  </defs>
+  <rect width="240" height="240" fill="url(#frBg)"/>
+  <!-- Concentric Sandworm & Sietch Water Rings -->
+  <circle cx="120" cy="120" r="96" fill="none" stroke="#fef3c7" stroke-width="1.8" opacity="0.45"/>
+  <circle cx="120" cy="120" r="74" fill="none" stroke="#38bdf8" stroke-width="2" stroke-dasharray="6 4" opacity="0.42"/>
+  <circle cx="120" cy="120" r="46" fill="#78350f" opacity="0.35"/>
+  <!-- Twin Desert Moons -->
+  <circle cx="168" cy="52" r="14" fill="#fef3c7" opacity="0.82"/>
+  <circle cx="142" cy="40" r="6" fill="#fde68a" opacity="0.7"/>
+  <!-- Distant Sietch Rock Massif -->
+  <polygon points="18,162 66,94 114,132 162,88 222,162" fill="#451a03" opacity="0.48"/>
+  <!-- Rolling Golden Erg Dunes -->
+  <path d="M0 150 Q 65 130 124 148 T 240 142 L 240 240 L 0 240 Z" fill="#92400e" opacity="0.62"/>
+  <path d="M0 178 Q 95 160 180 180 T 240 172 L 240 240 L 0 240 Z" fill="#451a03" opacity="0.58"/>
+  <!-- Subtle Centered Crysknife Emblem -->
+  <path d="M84 118 Q 120 110 156 118 Q 120 126 84 118 Z" fill="#e0f2fe" opacity="0.55"/>
+</svg>
+`)
+
+/**
+ * Full-Bleed Group Banner Art (360x220) — House Atreides: Castle Caladan & Emerald Sea Cliffs
+ */
+export const CALADAN_ATREIDES_BANNER_ART = toSvgDataUri(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220">
+  <defs>
+    <linearGradient id="calSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#042f2e"/>
+      <stop offset="52%" stop-color="#065f46"/>
+      <stop offset="100%" stop-color="#a7f3d0"/>
+    </linearGradient>
+    <linearGradient id="calSea" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#064e3b"/>
+      <stop offset="55%" stop-color="#0f766e"/>
+      <stop offset="100%" stop-color="#042f2e"/>
     </linearGradient>
   </defs>
-  <rect width="360" height="110" fill="url(#frBg)"/>
-  <circle cx="290" cy="30" r="14" fill="#fef3c7" opacity="0.85"/>
-  <!-- Stylized Crysknife Horizon & Dunes -->
-  <path d="M0 78 Q 95 52 185 74 T 360 66 L 360 110 L 0 110 Z" fill="#92400e" opacity="0.78"/>
-  <path d="M0 90 Q 120 72 240 92 T 360 84 L 360 110 L 0 110 Z" fill="#451a03" opacity="0.72"/>
-  <path d="M110 50 Q 182 40 250 48 Q 186 58 110 50 Z" fill="#e0f2fe" opacity="0.82"/>
+  <rect width="360" height="220" fill="url(#calSky)"/>
+  <!-- Moonlit Sky & Watermark Red Atreides Hawk -->
+  <circle cx="82" cy="48" r="16" fill="#ecfdf5" opacity="0.72"/>
+  <path d="M180 56 L196 76 L222 68 L204 94 L214 114 L180 100 L146 114 L156 94 L138 68 L164 76 Z" fill="#dc2626" opacity="0.28"/>
+  <!-- Basalt Coastal Promontory & Castle Caladan Spires -->
+  <polygon points="0,176 42,108 112,118 144,176" fill="#064e3b" opacity="0.72"/>
+  <rect x="64" y="80" width="22" height="40" fill="#022c22" stroke="#34d399" stroke-width="1"/>
+  <polygon points="62,80 75,62 88,80" fill="#022c22"/>
+  <rect x="72" y="92" width="5" height="9" fill="#fef08a" opacity="0.8"/>
+  <!-- Misty Ocean Waves Foreground -->
+  <path d="M0 166 Q 90 152 182 168 T 360 160 L 360 220 L 0 220 Z" fill="url(#calSea)" opacity="0.76"/>
+  <path d="M0 190 Q 112 178 228 192 T 360 184 L 360 220 L 0 220 Z" fill="#022c22" opacity="0.62"/>
 </svg>
 `)
 
@@ -295,5 +350,326 @@ export const STILGAR_TOKEN_ART = toSvgDataUri(`
   <ellipse cx="69" cy="52" rx="4.8" ry="2.8" fill="#38bdf8"/>
   <!-- Crossed Maker Hook Motif -->
   <path d="M44 96 L76 84 M76 96 L44 84" stroke="#fbbf24" stroke-width="2.5" stroke-linecap="round"/>
+</svg>
+`)
+
+/**
+ * Token Portrait (120x120) — Princess Irulan Corrino (Imperial Historian & Secret Conspirator)
+ * Golden Corrino veil-diadem, chronicle quill, and emerald-gold imperial starburst.
+ */
+export const IRULAN_TOKEN_ART = toSvgDataUri(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="irBg" cx="50%" cy="38%" r="65%">
+      <stop offset="0%" stop-color="#854d0e"/>
+      <stop offset="65%" stop-color="#2e1808"/>
+      <stop offset="100%" stop-color="#140904"/>
+    </radialGradient>
+  </defs>
+  <rect width="120" height="120" fill="url(#irBg)"/>
+  <circle cx="60" cy="56" r="44" fill="none" stroke="#fde047" stroke-width="1.6" stroke-dasharray="6 3" opacity="0.7"/>
+  <!-- Sovereign Veiled Shoulders & Collar -->
+  <path d="M22 120 C24 84 40 72 60 72 C80 72 96 84 98 120 Z" fill="#1c1917" stroke="#eab308" stroke-width="2"/>
+  <path d="M35 60 C35 32 46 20 60 20 C74 20 85 32 85 60 C85 74 74 82 60 82 C46 82 35 74 35 60 Z" fill="#292524" stroke="#fde047" stroke-width="1.8"/>
+  <!-- Corrino Lattice Diadem -->
+  <polygon points="43,40 50,24 60,34 70,24 77,40" fill="#fbbf24" stroke="#fef9c3" stroke-width="1.2"/>
+  <circle cx="60" cy="24" r="3" fill="#fef08a"/>
+  <!-- Searching Emerald-Gold Eyes -->
+  <ellipse cx="51" cy="54" rx="4.5" ry="2.5" fill="#d9f99d"/>
+  <ellipse cx="69" cy="54" rx="4.5" ry="2.5" fill="#d9f99d"/>
+  <!-- Chronicle Quill Emblem -->
+  <path d="M74 104 L92 78 M86 84 L96 88" stroke="#fef08a" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M38 96 L58 88 L62 92 L42 100 Z" fill="#fbbf24" opacity="0.85"/>
+</svg>
+`)
+
+/**
+ * Token Portrait (120x120) — Chani (Sayyadina, Mother of Twins & Desert Resistance)
+ */
+export const CHANI_TOKEN_ART = toSvgDataUri(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="chBg" cx="50%" cy="35%" r="68%">
+      <stop offset="0%" stop-color="#9a3412"/>
+      <stop offset="65%" stop-color="#291208"/>
+      <stop offset="100%" stop-color="#0f0704"/>
+    </radialGradient>
+  </defs>
+  <rect width="120" height="120" fill="url(#chBg)"/>
+  <!-- Twin Moons Reflection -->
+  <circle cx="94" cy="24" r="10" fill="#fef3c7" opacity="0.72"/>
+  <circle cx="76" cy="18" r="4.5" fill="#fde68a" opacity="0.65"/>
+  <!-- Stillsuit Mantle & Hood -->
+  <path d="M22 120 C24 85 40 72 60 72 C80 72 96 85 98 120 Z" fill="#431407" stroke="#f97316" stroke-width="1.8"/>
+  <path d="M34 64 C34 32 45 20 60 20 C75 20 86 32 86 64 C86 78 75 88 60 88 C45 88 34 78 34 64 Z" fill="#1c1917" stroke="#fb923c" stroke-width="2"/>
+  <!-- Eyes of Ibad -->
+  <ellipse cx="50" cy="54" rx="5.2" ry="3" fill="#38bdf8"/>
+  <circle cx="50" cy="54" r="1.8" fill="#e0f2fe"/>
+  <ellipse cx="70" cy="54" rx="5.2" ry="3" fill="#38bdf8"/>
+  <circle cx="70" cy="54" r="1.8" fill="#e0f2fe"/>
+  <!-- Curved Crysknife Hilted at Scarf -->
+  <path d="M40 94 Q 60 86 80 94" fill="none" stroke="#fed7aa" stroke-width="2.2" stroke-linecap="round"/>
+</svg>
+`)
+
+/**
+ * Token Portrait (120x120) — Hayt (Duncan Idaho Tleilaxu Ghola)
+ * Dark Atreides curls, gleaming silver metallic eyes, subtle emerald-cyan collar.
+ */
+export const HAYT_TOKEN_ART = toSvgDataUri(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="hyBg" cx="50%" cy="38%" r="65%">
+      <stop offset="0%" stop-color="#0f766e"/>
+      <stop offset="62%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#020617"/>
+    </radialGradient>
+  </defs>
+  <rect width="120" height="120" fill="url(#hyBg)"/>
+  <circle cx="60" cy="60" r="45" fill="none" stroke="#5eead4" stroke-width="1.5" stroke-dasharray="3 4" opacity="0.6"/>
+  <!-- Mentat / Ghola Tunic -->
+  <path d="M24 120 C26 84 42 74 60 74 C78 74 94 84 96 120 Z" fill="#1e293b" stroke="#2dd4bf" stroke-width="1.8"/>
+  <circle cx="60" cy="52" r="24" fill="#0f172a" stroke="#94a3b8" stroke-width="2"/>
+  <!-- Sculpted Dark Curls -->
+  <path d="M36 48 Q 45 24 60 26 Q 76 24 84 48 Q 72 34 60 36 Q 48 34 36 48 Z" fill="#334155"/>
+  <!-- Tleilaxu Silver-Metal Eyes -->
+  <ellipse cx="50" cy="54" rx="5.5" ry="3.2" fill="#e2e8f0" stroke="#38bdf8" stroke-width="1"/>
+  <circle cx="50" cy="54" r="1.4" fill="#ffffff"/>
+  <ellipse cx="70" cy="54" rx="5.5" ry="3.2" fill="#e2e8f0" stroke="#38bdf8" stroke-width="1"/>
+  <circle cx="70" cy="54" r="1.4" fill="#ffffff"/>
+  <!-- Crossed Sword & Mentat Diamond -->
+  <polygon points="60,82 68,92 60,102 52,92" fill="#0d9488" stroke="#ccfbf1" stroke-width="1.5"/>
+</svg>
+`)
+
+/**
+ * Token Portrait (120x120) — St. Alia of the Knife (Imperial Regent & Pre-Born)
+ */
+export const ALIA_TOKEN_ART = toSvgDataUri(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="alBg" cx="50%" cy="38%" r="65%">
+      <stop offset="0%" stop-color="#6d28d9"/>
+      <stop offset="60%" stop-color="#1e1b4b"/>
+      <stop offset="100%" stop-color="#090314"/>
+    </radialGradient>
+  </defs>
+  <rect width="120" height="120" fill="url(#alBg)"/>
+  <!-- Saint's Twin-Blade Halo -->
+  <circle cx="60" cy="54" r="38" fill="none" stroke="#f59e0b" stroke-width="2" opacity="0.82"/>
+  <polygon points="60,10 64,24 56,24" fill="#fef08a"/>
+  <!-- Temple Hood & Crimson-Gold Sash -->
+  <path d="M22 120 L34 46 C38 26 48 18 60 18 C72 18 82 26 86 46 L98 120 Z" fill="#1e1b4b" stroke="#c084fc" stroke-width="2"/>
+  <ellipse cx="60" cy="56" rx="18" ry="22" fill="#0f172a"/>
+  <ellipse cx="52" cy="55" rx="4.5" ry="2.6" fill="#38bdf8"/>
+  <ellipse cx="68" cy="55" rx="4.5" ry="2.6" fill="#38bdf8"/>
+  <!-- Ancestral Shadow Spark & Crysknife -->
+  <path d="M60 76 L60 108" stroke="#fef3c7" stroke-width="3" stroke-linecap="round"/>
+  <path d="M51 94 L69 94" stroke="#f59e0b" stroke-width="2.5"/>
+</svg>
+`)
+
+/**
+ * Token Portrait (120x120) — Scytale (Tleilaxu Face Dancer)
+ * Dual porcelain-obsidian shifting mask surrounded by violet bio-helix rings.
+ */
+export const SCYTALE_TOKEN_ART = toSvgDataUri(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="scBg" cx="50%" cy="40%" r="65%">
+      <stop offset="0%" stop-color="#86198f"/>
+      <stop offset="60%" stop-color="#2e1065"/>
+      <stop offset="100%" stop-color="#090312"/>
+    </radialGradient>
+  </defs>
+  <rect width="120" height="120" fill="url(#scBg)"/>
+  <circle cx="60" cy="58" r="42" fill="none" stroke="#e879f9" stroke-width="1.6" stroke-dasharray="5 3" opacity="0.65"/>
+  <path d="M24 120 C26 86 42 74 60 74 C78 74 94 86 96 120 Z" fill="#18181b" stroke="#c026d3" stroke-width="1.8"/>
+  <!-- Split Porcelain & Shadow Face Mask -->
+  <path d="M60 22 C42 22 34 38 34 56 C34 74 46 86 60 88 Z" fill="#f3e8ff" stroke="#a855f7" stroke-width="1.5"/>
+  <path d="M60 22 C78 22 86 38 86 56 C86 74 74 86 60 88 Z" fill="#1e1b4b" stroke="#e879f9" stroke-width="1.5"/>
+  <ellipse cx="50" cy="53" rx="4" ry="2.4" fill="#3b0764"/>
+  <ellipse cx="70" cy="53" rx="4" ry="2.4" fill="#f0abfc"/>
+</svg>
+`)
+
+/**
+ * Token Portrait (120x120) — Edric (Spacing Guild Navigator in Melange Gas Tank)
+ */
+export const EDRIC_TOKEN_ART = toSvgDataUri(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="edGas" cx="50%" cy="48%" r="55%">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="52%" stop-color="#92400e"/>
+      <stop offset="100%" stop-color="#0c192c"/>
+    </radialGradient>
+  </defs>
+  <rect width="120" height="120" fill="#09111e"/>
+  <!-- Plasteel Tank Capsule -->
+  <rect x="20" y="16" width="80" height="88" rx="22" fill="url(#edGas)" stroke="#38bdf8" stroke-width="2.5"/>
+  <!-- Swimmer Navigator Silhouette -->
+  <ellipse cx="60" cy="54" rx="18" ry="24" fill="#1e1b4b" opacity="0.72"/>
+  <ellipse cx="53" cy="50" rx="4" ry="2.5" fill="#fbbf24"/>
+  <ellipse cx="67" cy="50" rx="4" ry="2.5" fill="#fbbf24"/>
+  <!-- Spice Plumes -->
+  <circle cx="38" cy="76" r="8" fill="#fbbf24" opacity="0.28"/>
+  <circle cx="82" cy="36" r="10" fill="#fbbf24" opacity="0.25"/>
+  <line x1="20" y1="90" x2="100" y2="90" stroke="#7dd3fc" stroke-width="1.5" opacity="0.7"/>
+</svg>
+`)
+
+/**
+ * Card Banner Art (360x150) — The Stone Burner (J-Ray Nuclear Flash in Arrakeen)
+ */
+export const STONE_BURNER_BANNER_ART = toSvgDataUri(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 150">
+  <defs>
+    <radialGradient id="sbBurst" cx="50%" cy="62%" r="56%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="28%" stop-color="#fef08a"/>
+      <stop offset="60%" stop-color="#ea580c"/>
+      <stop offset="100%" stop-color="#1c0a04"/>
+    </radialGradient>
+  </defs>
+  <rect width="360" height="150" fill="url(#sbBurst)"/>
+  <!-- Radiating J-Ray Shockwaves -->
+  <circle cx="180" cy="92" r="56" fill="none" stroke="#fef9c3" stroke-width="2" opacity="0.75"/>
+  <circle cx="180" cy="92" r="86" fill="none" stroke="#fb923c" stroke-width="1.6" stroke-dasharray="6 4" opacity="0.65"/>
+  <g stroke="#fef08a" stroke-width="1.6" opacity="0.65">
+    <line x1="180" y1="10" x2="180" y2="62"/>
+    <line x1="115" y1="28" x2="152" y2="68"/>
+    <line x1="245" y1="28" x2="208" y2="68"/>
+    <line x1="72" y1="74" x2="128" y2="86"/>
+    <line x1="288" y1="74" x2="232" y2="86"/>
+  </g>
+  <!-- Shattered Clay Roofline Silhouette -->
+  <polygon points="0,150 0,112 68,100 112,118 148,104 180,124 214,102 262,116 314,96 360,112 360,150" fill="#180a05"/>
+</svg>
+`)
+
+/**
+ * Card Banner Art (360x150) — The Blind Walk into the Erg
+ */
+export const BLIND_WALK_BANNER_ART = toSvgDataUri(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 150">
+  <defs>
+    <linearGradient id="bwSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="52%" stop-color="#451a03"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+  </defs>
+  <rect width="360" height="150" fill="url(#bwSky)"/>
+  <!-- Twin Moons Over Deep Desert -->
+  <circle cx="96" cy="36" r="18" fill="#fef3c7" opacity="0.88"/>
+  <circle cx="136" cy="24" r="7" fill="#fde68a" opacity="0.72"/>
+  <!-- Endless Twilight Dunes -->
+  <path d="M0 98 Q 92 78 184 96 T 360 88 L 360 150 L 0 150 Z" fill="#92400e"/>
+  <path d="M0 118 Q 112 104 220 122 T 360 114 L 360 150 L 0 150 Z" fill="#451a03"/>
+  <!-- Lone Cloaked Pilgrim & Trailing Footsteps -->
+  <path d="M236 106 L242 74 L250 106 Z" fill="#090504"/>
+  <circle cx="243" cy="70" r="4" fill="#090504"/>
+  <g fill="#291205" opacity="0.7">
+    <circle cx="188" cy="116" r="2"/>
+    <circle cx="202" cy="112" r="2"/>
+    <circle cx="216" cy="109" r="2"/>
+    <circle cx="229" cy="107" r="2"/>
+  </g>
+</svg>
+`)
+
+/**
+ * Full-Bleed Group Banner Art (360x220) — Wallach IX Four-Power Conspiracy
+ */
+export const WALLACH_CABAL_BANNER_ART = toSvgDataUri(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220">
+  <defs>
+    <radialGradient id="wcBg" cx="50%" cy="48%" r="65%">
+      <stop offset="0%" stop-color="#581c87"/>
+      <stop offset="55%" stop-color="#2e1065"/>
+      <stop offset="100%" stop-color="#450a0a"/>
+    </radialGradient>
+  </defs>
+  <rect width="360" height="220" fill="url(#wcBg)"/>
+  <!-- Eclipsed Four-Power Orbit -->
+  <circle cx="180" cy="110" r="76" fill="none" stroke="#e879f9" stroke-width="1.5" stroke-dasharray="6 4" opacity="0.45"/>
+  <circle cx="180" cy="110" r="46" fill="#090312" stroke="#f0abfc" stroke-width="2" opacity="0.72"/>
+  <circle cx="196" cy="102" r="32" fill="#3b0764" opacity="0.85"/>
+  <!-- 4 Cabal Beacons -->
+  <circle cx="104" cy="110" r="10" fill="#a855f7" opacity="0.72"/>
+  <circle cx="256" cy="110" r="10" fill="#38bdf8" opacity="0.72"/>
+  <polygon points="180,24 190,36 180,48 170,36" fill="#dc2626" opacity="0.75"/>
+  <polygon points="180,172 190,184 180,196 170,184" fill="#f59e0b" opacity="0.75"/>
+</svg>
+`)
+
+/**
+ * Full-Bleed Group Banner Art (360x220) — Fallen House Harkonnen & Giedi Prime Black Sun
+ */
+export const GIEDI_PRIME_BANNER_ART = toSvgDataUri(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220">
+  <defs>
+    <linearGradient id="gpBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#09090b"/>
+      <stop offset="56%" stop-color="#27272a"/>
+      <stop offset="100%" stop-color="#7f1d1d"/>
+    </linearGradient>
+  </defs>
+  <rect width="360" height="220" fill="url(#gpBg)"/>
+  <!-- Black Sun with Crimson Corona -->
+  <circle cx="180" cy="86" r="52" fill="#000000" stroke="#dc2626" stroke-width="2.5" opacity="0.82"/>
+  <circle cx="180" cy="86" r="68" fill="none" stroke="#ef4444" stroke-width="1" stroke-dasharray="5 5" opacity="0.35"/>
+  <!-- Brutalist Basalt Industrial Spires & Embers -->
+  <polygon points="0,220 34,116 74,220" fill="#18181b" opacity="0.78"/>
+  <polygon points="62,220 104,96 146,220" fill="#09090b" stroke="#991b1b" stroke-width="1" opacity="0.8"/>
+  <polygon points="214,220 256,96 298,220" fill="#09090b" stroke="#991b1b" stroke-width="1" opacity="0.8"/>
+  <polygon points="286,220 326,118 360,220" fill="#18181b" opacity="0.78"/>
+  <rect y="196" width="360" height="24" fill="#450a0a" opacity="0.55"/>
+</svg>
+`)
+
+/**
+ * Full-Bleed Group Banner Art (360x220) — Bene Tleilax & Spacing Guild
+ */
+export const TLEILAX_GUILD_BANNER_ART = toSvgDataUri(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220">
+  <defs>
+    <radialGradient id="tgBg" cx="50%" cy="50%" r="65%">
+      <stop offset="0%" stop-color="#1e3a8a"/>
+      <stop offset="56%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#020617"/>
+    </radialGradient>
+  </defs>
+  <rect width="360" height="220" fill="url(#tgBg)"/>
+  <!-- Heighliner Fold-Space Rings & Bio-Helix -->
+  <ellipse cx="180" cy="110" rx="135" ry="44" fill="none" stroke="#38bdf8" stroke-width="2" opacity="0.52"/>
+  <ellipse cx="180" cy="110" rx="84" ry="68" fill="none" stroke="#a855f7" stroke-width="1.6" stroke-dasharray="6 4" opacity="0.58"/>
+  <ellipse cx="180" cy="110" rx="44" ry="88" fill="none" stroke="#2dd4bf" stroke-width="1.4" opacity="0.38"/>
+  <!-- Glowing Amber Melange Core -->
+  <circle cx="180" cy="110" r="24" fill="#f59e0b" opacity="0.72"/>
+  <circle cx="180" cy="110" r="11" fill="#fef3c7" opacity="0.88"/>
+</svg>
+`)
+
+/**
+ * Full-Bleed Group Banner Art (360x220) — Bene Gesserit Sisterhood (Wallach IX Vault)
+ */
+export const SISTERHOOD_BANNER_ART = toSvgDataUri(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220">
+  <defs>
+    <linearGradient id="bgSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0f0720"/>
+      <stop offset="55%" stop-color="#3b0764"/>
+      <stop offset="100%" stop-color="#581c87"/>
+    </linearGradient>
+  </defs>
+  <rect width="360" height="220" fill="url(#bgSky)"/>
+  <!-- Sacred Breeding Lineage Diamonds -->
+  <polygon points="180,26 284,110 180,194 76,110" fill="none" stroke="#c084fc" stroke-width="1.8" opacity="0.5"/>
+  <polygon points="180,52 248,110 180,168 112,110" fill="none" stroke="#e9d5ff" stroke-width="1.2" stroke-dasharray="5 3" opacity="0.45"/>
+  <rect x="156" y="86" width="48" height="48" rx="6" fill="#090314" stroke="#f5d0fe" stroke-width="1.6" opacity="0.75"/>
+  <line x1="180" y1="18" x2="180" y2="82" stroke="#fef08a" stroke-width="2" opacity="0.78"/>
+  <circle cx="180" cy="110" r="10" fill="#38bdf8" opacity="0.72"/>
 </svg>
 `)

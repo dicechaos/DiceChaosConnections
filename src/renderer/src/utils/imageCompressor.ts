@@ -1,19 +1,12 @@
 /**
- * Compresses and resizes an uploaded image into a compact, self-contained data URI
- * so campaign .json files remain small, fast, and 100% offline-shareable.
+ * Compresses and resizes an image data URI into a compact, self-contained data URI
+ * so campaign .dcmind files remain small, fast, and 100% offline-shareable.
  */
-export async function compressImageFile(
-  file: File,
+export async function compressImageDataUrl(
+  rawDataUrl: string,
   maxDimension = 320,
   quality = 0.82
 ): Promise<string> {
-  const rawDataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(reader.result as string)
-    reader.onerror = () => reject(new Error('Failed to read image file'))
-    reader.readAsDataURL(file)
-  })
-
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image()
     image.onload = () => resolve(image)
@@ -49,4 +42,19 @@ export async function compressImageFile(
     return webp
   }
   return canvas.toDataURL('image/png')
+}
+
+export async function compressImageFile(
+  file: File,
+  maxDimension = 320,
+  quality = 0.82
+): Promise<string> {
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result as string)
+    reader.onerror = () => reject(new Error('Failed to read image file'))
+    reader.readAsDataURL(file)
+  })
+
+  return compressImageDataUrl(rawDataUrl, maxDimension, quality)
 }

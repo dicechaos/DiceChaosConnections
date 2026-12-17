@@ -16,13 +16,16 @@ import { useStore } from '../../store/useStore'
 import { blendHexColors } from '../../utils/colorUtils'
 import { getMeasuredEdgeLabelSize, reportEdgeLabelSize } from '../../utils/edgeLabelMetrics'
 import {
+  buildEdgeLoreCalloutBorderGeometry,
   buildEdgeProxyBorderGeometry,
+  buildLoreCalloutBorderGeometry,
   buildNodeBorderGeometry,
   computeHandleZoomScale,
   findConnectableTargetAtPoint,
   formatPerimeterAnchorDescription,
   projectPointToNodePerimeter,
   resolveActiveEdgeLabelPorts,
+  resolveActiveLoreBoxPorts,
   resolveActivePerimeterPorts,
   resolveEffectiveEdgePerimeterAnchor,
   resolveEntityExplicitSize,
@@ -34,6 +37,13 @@ import {
   snapEndpointToNodeBorder,
   stepPerimeterAnchor
 } from '../../utils/graphPipeline'
+import {
+  LORE_SECTION_META,
+  getEdgeIdFromProxyParentId,
+  isEdgeProxyParentId,
+  parseLoreNodeId,
+  resolveCanonicalEndpointId
+} from '../../utils/loreCalloutUtils'
 import { buildSharedEdgeMarkerId, computeEdgeMarkerMetrics } from './SharedEdgeMarkers'
 import { line, curveCatmullRom, curveLinear } from 'd3-shape'
 import { EyeOff, FileText, MessageSquareText, VenetianMask } from 'lucide-react'
@@ -227,6 +237,54 @@ function SelectedEdgeHandlesOverlay({
   )
 }
 
+function resolveLoreCalloutConfigForEndpoint(
+  endpointId: string,
+  nodes: Array<{ id: string; data?: EntityNodeData }>,
+  edges: DndEdge[]
+) {
+  const parsed = parseLoreNodeId(endpointId)
+  if (!parsed) return undefined
+  if (isEdgeProxyParentId(parsed.parentId)) {
+    const parentEdge = edges.find((ed) => ed.id === getEdgeIdFromProxyParentId(parsed.parentId))
+    return parentEdge?.data?.loreCallouts?.[parsed.section]
+  }
+  const parentNode = nodes.find((n) => n.id === parsed.parentId)
+  return parentNode?.data?.loreCallouts?.[parsed.section]
+}
+
+function resolveDragPreviewBorderGeometry(
+  nodeId: string,
+  st: ReturnType<typeof useStore.getState>,
+  hideSecrets: boolean
+) {
+  if (nodeId.startsWith('proxy-')) {
+    const previewEdge = st.edges.find((ed) => ed.id === nodeId.slice(6))
+    return previewEdge
+      ? buildEdgeProxyBorderGeometry(previewEdge, st.nodes, st.edges, {
+          hideSecrets,
+          getLabelSize: getMeasuredEdgeLabelSize
+        })
+      : null
+  }
+  if (nodeId.startsWith('lore::')) {
+    const parsed = parseLoreNodeId(nodeId)
+    if (!parsed) return null
+    if (isEdgeProxyParentId(parsed.parentId)) {
+      const previewEdge = st.edges.find((ed) => ed.id === getEdgeIdFromProxyParentId(parsed.parentId))
+      return previewEdge
+        ? buildEdgeLoreCalloutBorderGeometry(previewEdge, parsed.section, st.nodes, st.edges, {
+            hideSecrets,
+            getLabelSize: getMeasuredEdgeLabelSize
+          })
+        : null
+    }
+    const previewParent = st.nodes.find((n) => n.id === parsed.parentId)
+    return previewParent ? buildLoreCalloutBorderGeometry(previewParent, parsed.section) : null
+  }
+  const previewNode = st.nodes.find((n) => n.id === nodeId)
+  return previewNode ? buildNodeBorderGeometry(previewNode, st.edges) : null
+}
+
 function CustomEdge({
   id,
   source,
@@ -243,6 +301,8 @@ function CustomEdge({
   selected
 }: EdgeProps<DndEdge>) {
   const {
+    nodes,
+    edges,
     campaignEdition,
     isPlayerView,
     updateWaypoint,
@@ -257,6 +317,8 @@ function CustomEdge({
     dragSnapSize
   } = useStore(
     useShallow((s) => ({
+      nodes: s.nodes,
+      edges: s.edges,
       campaignEdition: s.campaignEdition,
       isPlayerView: s.isPlayerView,
       updateWaypoint: s.updateWaypoint,
@@ -314,27 +376,40 @@ function CustomEdge({
   const { effectiveStrokeWidth, arrowOutsetPx } = computeEdgeMarkerMetrics(baseThickness, selected)
 
   const isSourceProxy = sourceInternalNode?.type === 'edgeProxy' || source.startsWith('proxy-')
+  const isSourceLore = sourceInternalNode?.type === 'loreCallout' || source.startsWith('lore::')
   const sourceProxyData = isSourceProxy
     ? (sourceInternalNode?.data as Partial<DndEdgeData> | undefined)
     : undefined
-  const sourceData = !isSourceProxy ? (sourceInternalNode?.data as EntityNodeData | undefined) : undefined
+  const sourceData =
+    !isSourceProxy && !isSourceLore
+      ? (sourceInternalNode?.data as EntityNodeData | undefined)
+      : undefined
   const isSourceGroup =
-    !isSourceProxy && (sourceInternalNode?.type === 'groupRegion' || Boolean(sourceData?.isGroup))
-  const sourceExplicit = isSourceProxy || isSourceGroup ? undefined : resolveEntityExplicitSize(sourceData)
-  const sourceW = isSourceProxy
-    ? sourceInternalNode?.measured?.width || (sourceInternalNode as any)?.width
+    !isSourceProxy &&
+    !isSourceLore &&
+    (sourceInternalNode?.type === 'groupRegion' || Boolean(sourceData?.isGroup))
+  const sourceExplicit =
+    isSourceProxy || isSourceLore || isSourceGroup
+      ? undefined
+      : resolveEntityExplicitSize(sourceData)
+  const sourceW = isSourceProxy || isSourceLore
+    ? sourceInternalNode?.measured?.width ||
+      (sourceInternalNode as any)?.width ||
+      (sourceInternalNode?.data as any)?.width
     : isSourceGroup
       ? Math.max(220, sourceData?.groupWidth || sourceInternalNode?.measured?.width || 360)
       : sourceExplicit?.width || sourceInternalNode?.measured?.width
-  const sourceH = isSourceProxy
-    ? sourceInternalNode?.measured?.height || (sourceInternalNode as any)?.height
+  const sourceH = isSourceProxy || isSourceLore
+    ? sourceInternalNode?.measured?.height ||
+      (sourceInternalNode as any)?.height ||
+      (sourceInternalNode?.data as any)?.height
     : isSourceGroup
       ? Math.max(150, sourceData?.groupHeight || sourceInternalNode?.measured?.height || 240)
       : sourceExplicit?.height || sourceInternalNode?.measured?.height
 
   const sourceGeom =
     sourceInternalNode &&
-    (isSourceProxy || sourceInternalNode.type === 'entity' || isSourceGroup) &&
+    (isSourceProxy || isSourceLore || sourceInternalNode.type === 'entity' || isSourceGroup) &&
     sourceW &&
     sourceH
       ? {
@@ -343,35 +418,50 @@ function CustomEdge({
           height: sourceH,
           shape: isSourceProxy
             ? 'label-pill'
-            : isSourceGroup
-              ? resolveNodeShapeKey(sourceData, true)
-              : sourceData?.shape,
-          scaleFactor: isSourceProxy || isSourceGroup ? 1 : resolveFastEntityScale(sourceData)
+            : isSourceLore
+              ? 'box'
+              : isSourceGroup
+                ? resolveNodeShapeKey(sourceData, true)
+                : sourceData?.shape,
+          scaleFactor: isSourceProxy || isSourceLore || isSourceGroup ? 1 : resolveFastEntityScale(sourceData)
         }
       : null
 
   const isTargetProxy = targetInternalNode?.type === 'edgeProxy' || target.startsWith('proxy-')
+  const isTargetLore = targetInternalNode?.type === 'loreCallout' || target.startsWith('lore::')
   const targetProxyData = isTargetProxy
     ? (targetInternalNode?.data as Partial<DndEdgeData> | undefined)
     : undefined
-  const targetData = !isTargetProxy ? (targetInternalNode?.data as EntityNodeData | undefined) : undefined
+  const targetData =
+    !isTargetProxy && !isTargetLore
+      ? (targetInternalNode?.data as EntityNodeData | undefined)
+      : undefined
   const isTargetGroup =
-    !isTargetProxy && (targetInternalNode?.type === 'groupRegion' || Boolean(targetData?.isGroup))
-  const targetExplicit = isTargetProxy || isTargetGroup ? undefined : resolveEntityExplicitSize(targetData)
-  const targetW = isTargetProxy
-    ? targetInternalNode?.measured?.width || (targetInternalNode as any)?.width
+    !isTargetProxy &&
+    !isTargetLore &&
+    (targetInternalNode?.type === 'groupRegion' || Boolean(targetData?.isGroup))
+  const targetExplicit =
+    isTargetProxy || isTargetLore || isTargetGroup
+      ? undefined
+      : resolveEntityExplicitSize(targetData)
+  const targetW = isTargetProxy || isTargetLore
+    ? targetInternalNode?.measured?.width ||
+      (targetInternalNode as any)?.width ||
+      (targetInternalNode?.data as any)?.width
     : isTargetGroup
       ? Math.max(220, targetData?.groupWidth || targetInternalNode?.measured?.width || 360)
       : targetExplicit?.width || targetInternalNode?.measured?.width
-  const targetH = isTargetProxy
-    ? targetInternalNode?.measured?.height || (targetInternalNode as any)?.height
+  const targetH = isTargetProxy || isTargetLore
+    ? targetInternalNode?.measured?.height ||
+      (targetInternalNode as any)?.height ||
+      (targetInternalNode?.data as any)?.height
     : isTargetGroup
       ? Math.max(150, targetData?.groupHeight || targetInternalNode?.measured?.height || 240)
       : targetExplicit?.height || targetInternalNode?.measured?.height
 
   const targetGeom =
     targetInternalNode &&
-    (isTargetProxy || targetInternalNode.type === 'entity' || isTargetGroup) &&
+    (isTargetProxy || isTargetLore || targetInternalNode.type === 'entity' || isTargetGroup) &&
     targetW &&
     targetH
       ? {
@@ -380,18 +470,28 @@ function CustomEdge({
           height: targetH,
           shape: isTargetProxy
             ? 'label-pill'
-            : isTargetGroup
-              ? resolveNodeShapeKey(targetData, true)
-              : targetData?.shape,
-          scaleFactor: isTargetProxy || isTargetGroup ? 1 : resolveFastEntityScale(targetData)
+            : isTargetLore
+              ? 'box'
+              : isTargetGroup
+                ? resolveNodeShapeKey(targetData, true)
+                : targetData?.shape,
+          scaleFactor: isTargetProxy || isTargetLore || isTargetGroup ? 1 : resolveFastEntityScale(targetData)
         }
       : null
+
+  const sourceLoreConfig = isSourceLore
+    ? resolveLoreCalloutConfigForEndpoint(source, nodes, edges)
+    : undefined
+  const targetLoreConfig = isTargetLore
+    ? resolveLoreCalloutConfigForEndpoint(target, nodes, edges)
+    : undefined
 
   const sourceResolved = resolveEffectiveEdgePerimeterAnchor({
     handleId: sourceHandleId,
     explicitAnchor: data?.sourceAnchor,
     nodeData: sourceData,
     edgeLabelData: sourceProxyData,
+    loreCalloutConfig: sourceLoreConfig,
     fallbackSide: toBorderSide(sourcePosition)
   })
 
@@ -400,6 +500,7 @@ function CustomEdge({
     explicitAnchor: data?.targetAnchor,
     nodeData: targetData,
     edgeLabelData: targetProxyData,
+    loreCalloutConfig: targetLoreConfig,
     fallbackSide: toBorderSide(targetPosition)
   })
 
@@ -412,20 +513,7 @@ function CustomEdge({
 
   if (dragPreview?.which === 'source') {
     const st = useStore.getState()
-    const previewGeom = dragPreview.nodeId.startsWith('proxy-')
-      ? (() => {
-          const previewEdge = st.edges.find((ed) => ed.id === dragPreview.nodeId.slice(6))
-          return previewEdge
-            ? buildEdgeProxyBorderGeometry(previewEdge, st.nodes, st.edges, {
-                hideSecrets,
-                getLabelSize: getMeasuredEdgeLabelSize
-              })
-            : null
-        })()
-      : (() => {
-          const previewNode = st.nodes.find((n) => n.id === dragPreview.nodeId)
-          return previewNode ? buildNodeBorderGeometry(previewNode, st.edges) : null
-        })()
+    const previewGeom = resolveDragPreviewBorderGeometry(dragPreview.nodeId, st, hideSecrets)
     effectiveSourcePosition = fromBorderSide(dragPreview.side)
     sourceBorderDot = { x: dragPreview.x, y: dragPreview.y }
     snappedSource = previewGeom
@@ -462,20 +550,7 @@ function CustomEdge({
 
   if (dragPreview?.which === 'target') {
     const st = useStore.getState()
-    const previewGeom = dragPreview.nodeId.startsWith('proxy-')
-      ? (() => {
-          const previewEdge = st.edges.find((ed) => ed.id === dragPreview.nodeId.slice(6))
-          return previewEdge
-            ? buildEdgeProxyBorderGeometry(previewEdge, st.nodes, st.edges, {
-                hideSecrets,
-                getLabelSize: getMeasuredEdgeLabelSize
-              })
-            : null
-        })()
-      : (() => {
-          const previewNode = st.nodes.find((n) => n.id === dragPreview.nodeId)
-          return previewNode ? buildNodeBorderGeometry(previewNode, st.edges) : null
-        })()
+    const previewGeom = resolveDragPreviewBorderGeometry(dragPreview.nodeId, st, hideSecrets)
     effectiveTargetPosition = fromBorderSide(dragPreview.side)
     targetBorderDot = { x: dragPreview.x, y: dragPreview.y }
     snappedTarget = previewGeom
@@ -750,27 +825,52 @@ function CustomEdge({
         st.edges,
         {
           currentAttachmentId: originalNodeId,
-          disallowId: otherNodeId,
+          disallowId: resolveCanonicalEndpointId(otherNodeId),
           draggingEdgeId: id,
           hideSecrets,
+          isSubMap: st.activeMapStack.length > 0,
           getLabelSize: getMeasuredEdgeLabelSize
         }
       )
       if (!hitTarget) return
 
       const isLabelTarget = hitTarget.kind === 'edge-label'
+      const isLoreTarget = hitTarget.kind === 'lore-callout'
+      const loreCfg = isLoreTarget
+        ? hitTarget.parentEdge
+          ? hitTarget.parentEdge.data?.loreCallouts?.[hitTarget.section]
+          : hitTarget.parentNode?.data?.loreCallouts?.[hitTarget.section]
+        : undefined
       const activePorts = isLabelTarget
         ? resolveActiveEdgeLabelPorts(hitTarget.edge.data)
-        : resolveActivePerimeterPorts(
-            hitTarget.node.data,
-            hitTarget.node.type === 'groupRegion' || Boolean(hitTarget.node.data?.isGroup)
-          )
+        : isLoreTarget
+          ? resolveActiveLoreBoxPorts(loreCfg)
+          : resolveActivePerimeterPorts(
+              hitTarget.node.data,
+              hitTarget.node.type === 'groupRegion' || Boolean(hitTarget.node.data?.isGroup)
+            )
       const candidateGeom = isLabelTarget
         ? buildEdgeProxyBorderGeometry(hitTarget.edge, st.nodes, st.edges, {
             hideSecrets,
             getLabelSize: getMeasuredEdgeLabelSize
           })
-        : buildNodeBorderGeometry(hitTarget.node, st.edges)
+        : isLoreTarget
+          ? hitTarget.parentEdge
+            ? buildEdgeLoreCalloutBorderGeometry(
+                hitTarget.parentEdge,
+                hitTarget.section,
+                st.nodes,
+                st.edges,
+                {
+                  hideSecrets,
+                  getLabelSize: getMeasuredEdgeLabelSize
+                }
+              )
+            : hitTarget.parentNode
+              ? buildLoreCalloutBorderGeometry(hitTarget.parentNode, hitTarget.section)
+              : null
+          : buildNodeBorderGeometry(hitTarget.node, st.edges)
+      if (!candidateGeom) return
       const proj = projectPointToNodePerimeter(flowPos.x, flowPos.y, candidateGeom, {
         customPorts: activePorts,
         magneticSnap: !moveEvent.altKey
@@ -778,12 +878,22 @@ function CustomEdge({
       const matchedPort = proj.matchedPortId
         ? activePorts.find((p) => p.id === proj.matchedPortId)
         : undefined
-      const targetId = isLabelTarget ? hitTarget.proxyId : hitTarget.node.id
+      const targetId = isLabelTarget
+        ? hitTarget.proxyId
+        : isLoreTarget
+          ? hitTarget.loreId
+          : hitTarget.node.id
       const targetLabel = isLabelTarget
         ? hitTarget.edge.data?.label
           ? `Label "${hitTarget.edge.data.label}"`
           : 'Connection Label'
-        : hitTarget.node.data?.label || 'Entity'
+        : isLoreTarget
+          ? `${
+              hitTarget.parentEdge
+                ? hitTarget.parentEdge.data?.label || 'Connection'
+                : hitTarget.parentNode?.data?.label || 'Entity'
+            } · ${LORE_SECTION_META[hitTarget.section].shortLabel}`
+          : hitTarget.node.data?.label || 'Entity'
 
       const nextPreview: EndpointDragPreview = {
         which,

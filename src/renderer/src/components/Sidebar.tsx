@@ -17,6 +17,7 @@ import {
   GroupShape,
   ItemRarity,
   LabelBuiltinPortId,
+  LoreSectionKey,
   MapStackFrame,
   PartyDisposition,
   PerimeterSide,
@@ -70,7 +71,9 @@ import {
   VenetianMask,
   RefreshCw,
   Package,
-  EyeOff
+  EyeOff,
+  MapPin,
+  Unlink2
 } from 'lucide-react'
 import { availableIcons, getIconColor } from '../utils/icons'
 import {
@@ -104,6 +107,7 @@ import {
   PERIMETER_SIDES,
   PERIMETER_SIDE_LABELS,
   resolveActiveEdgeLabelPorts,
+  resolveActiveLoreBoxPorts,
   resolveActivePerimeterPorts,
   resolveEdgeEndpointPoint,
   resolveEffectiveEdgePerimeterAnchor,
@@ -125,8 +129,19 @@ import {
   findCanonicalMatchForNode,
   findLinkedOccurrencesInOtherMaps,
   formatCrossMapDeleteMessage,
+  getVisibleAttachedSubMaps,
   materializeCampaignGraphs
 } from '../utils/subMapPipeline'
+import {
+  getEdgeIdFromProxyParentId,
+  hasCustomLoreTetherRouting,
+  isEdgeLoreCalloutVisible,
+  isEdgeProxyParentId,
+  LORE_SECTION_META,
+  makeEdgeProxyParentId,
+  parseLoreNodeId,
+  parseLoreTetherId
+} from '../utils/loreCalloutUtils'
 import { GROUP_TINT_PALETTE, resolveGroupTint } from './nodes/GroupNode'
 import { RichLoreView, WikiLinkTextarea } from './RichLoreView'
 import { ConfirmModal } from './NativeModal'
@@ -534,8 +549,8 @@ interface SidebarProps {
   onRequestDeleteGroupWithContents?: (groupId: string) => void
   onRequestUngroup?: (groupId: string) => void
   onRequestPackGroupToSubMap?: (groupId: string) => void
-  onRequestImportSubMap?: (ownerNodeId: string) => void
-  onRequestExportSubMap?: (ownerNodeId: string) => void
+  onRequestImportSubMap?: (ownerNodeId: string, targetSubMapId?: string) => void
+  onRequestExportSubMap?: (ownerNodeId: string, subMapId?: string) => void
   onJumpCanonicalNode?: (canonicalNodeId: string) => void
 }
 
@@ -569,6 +584,7 @@ export default function Sidebar({
     createGroupSubMapFromMembers,
     syncGroupMembersToSubMap,
     detachSubMap,
+    reorderSubMaps,
     updateSubMapMeta,
     linkNodeToCanonical,
     unlinkNodeFromCanonical,
@@ -652,10 +668,39 @@ export default function Sidebar({
   const editedInFocusSession = useRef(false)
   const renameOriginRef = useRef<{ nodeId: string; label: string } | null>(null)
 
+  const selectedLoreBoxId = useStore((s) => s.selectedLoreBoxId)
+  const setSelectedLoreBoxId = useStore((s) => s.setSelectedLoreBoxId)
+  const selectedLoreTetherId = useStore((s) => s.selectedLoreTetherId)
+  const setSelectedLoreTetherId = useStore((s) => s.setSelectedLoreTetherId)
+  const toggleLoreCallout = useStore((s) => s.toggleLoreCallout)
+  const updateLoreCalloutConfig = useStore((s) => s.updateLoreCalloutConfig)
+  const resetLoreCalloutPlacement = useStore((s) => s.resetLoreCalloutPlacement)
+  const resetLoreTetherRouting = useStore((s) => s.resetLoreTetherRouting)
   const isPlayerEdition = campaignEdition === 'player'
   const selectedNodes = nodes.filter((n) => n.selected)
-  const singleSelectedNode = selectedNodes.length === 1 ? selectedNodes[0] : undefined
-  const selectedEdge = selectedNodes.length === 0 ? edges.find((e) => e.selected) : undefined
+  const selectedEdgeRaw = selectedNodes.length === 0 ? edges.find((e) => e.selected) : undefined
+  const activeLoreTarget =
+    selectedNodes.length === 0 && !selectedEdgeRaw
+      ? selectedLoreBoxId
+        ? parseLoreNodeId(selectedLoreBoxId)
+        : selectedLoreTetherId
+          ? parseLoreTetherId(selectedLoreTetherId)
+          : null
+      : null
+  const isLoreEdgeParent = Boolean(
+    activeLoreTarget && isEdgeProxyParentId(activeLoreTarget.parentId)
+  )
+  const loreParentEdge =
+    activeLoreTarget && isLoreEdgeParent
+      ? edges.find((e) => e.id === getEdgeIdFromProxyParentId(activeLoreTarget.parentId))
+      : undefined
+  const selectedEdge = selectedEdgeRaw || loreParentEdge
+  const loreParentNode =
+    activeLoreTarget && !isLoreEdgeParent
+      ? nodes.find((n) => n.id === activeLoreTarget.parentId)
+      : undefined
+  const singleSelectedNode =
+    selectedNodes.length === 1 ? selectedNodes[0] : loreParentNode
   const isGroupInspector = Boolean(
     singleSelectedNode &&
       (singleSelectedNode.type === 'groupRegion' || singleSelectedNode.data?.isGroup)
@@ -888,6 +933,24 @@ export default function Sidebar({
     return () => container.removeEventListener('beforematch', onBeforeMatch)
   }, [singleSelectedNode?.id, isGroupInspector])
 
+  useEffect(() => {
+    const rawId = selectedLoreBoxId || selectedLoreTetherId
+    if (!rawId) return
+    const parsed = selectedLoreBoxId ? parseLoreNodeId(rawId) : parseLoreTetherId(rawId)
+    if (!parsed) return
+    if (isEdgeProxyParentId(parsed.parentId)) {
+      setActiveEdgeTab('notes')
+      return
+    }
+    const parent = useStore.getState().nodes.find((n) => n.id === parsed.parentId)
+    if (!parent) return
+    if (parent.type === 'groupRegion' || parent.data?.isGroup) {
+      setActiveGroupTab('lore')
+    } else {
+      setActiveEntityTab('lore')
+    }
+  }, [selectedLoreBoxId, selectedLoreTetherId])
+
   const beginEditSession = () => {
     editedInFocusSession.current = false
   }
@@ -898,13 +961,101 @@ export default function Sidebar({
     }
   }
 
-  if (selectedNodes.length === 0 && !selectedEdge) {
+  const renderLoreMapToggleControls = (params: {
+    parentId: string
+    section: LoreSectionKey
+    sectionLabel: string
+    callout: { visible?: boolean; showTether?: boolean; tetherWaypoints?: unknown[] } | undefined
+    canToggle: boolean
+    parentTitle: string
+  }) => {
+    const { parentId, section, sectionLabel, callout, canToggle, parentTitle } = params
+    if (!canToggle) return null
+
+    const isPinned = Boolean(callout?.visible)
+    const showTether = callout?.showTether !== false
+    const hasCustomTether = hasCustomLoreTetherRouting(callout as any)
+
+    return (
+      <div className="flex items-center gap-1 shrink-0">
+        {isPinned && (
+          <>
+            <button
+              type="button"
+              onClick={() =>
+                updateLoreCalloutConfig(parentId, section, { showTether: !showTether }, true)
+              }
+              aria-label={
+                showTether
+                  ? `Hide leader line for ${sectionLabel}`
+                  : `Show leader line for ${sectionLabel}`
+              }
+              title={showTether ? 'Hide leader line' : 'Show leader line'}
+              className="p-1 rounded border border-slate-300/80 dark:border-slate-600/80 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-500"
+            >
+              {showTether ? (
+                <Link2 size={11} aria-hidden="true" />
+              ) : (
+                <Unlink2 size={11} className="opacity-65" aria-hidden="true" />
+              )}
+            </button>
+            {hasCustomTether && (
+              <button
+                type="button"
+                onClick={() => resetLoreTetherRouting(parentId, section)}
+                aria-label={`Reset custom leader line for ${sectionLabel}`}
+                title="Reset custom leader line"
+                className="p-1 rounded border border-sky-300/90 dark:border-sky-700/80 text-sky-600 dark:text-sky-300 hover:bg-sky-100/80 dark:hover:bg-sky-900/50 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-500"
+              >
+                <RotateCcw size={11} aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => resetLoreCalloutPlacement(parentId, section)}
+              aria-label={`Reset size and position of ${sectionLabel} box`}
+              title="Reset box size & position"
+              className="p-1 rounded border border-slate-300/80 dark:border-slate-600/80 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-500"
+            >
+              <Maximize2 size={11} aria-hidden="true" />
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={isPinned}
+          aria-label={
+            isPinned ? `Hide ${sectionLabel} box from map` : `Show ${sectionLabel} box on map`
+          }
+          title={
+            isPinned
+              ? `Pinned on canvas — click to hide (links remain on ${parentTitle})`
+              : `Pin ${sectionLabel} as an interactive text box on the map`
+          }
+          onClick={() => toggleLoreCallout(parentId, section)}
+          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-500 ${
+            isPinned
+              ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+              : 'bg-white/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600 hover:border-blue-400'
+          }`}
+        >
+          <MapPin size={10} aria-hidden="true" />
+          <span>{isPinned ? 'On Map' : 'Map'}</span>
+        </button>
+      </div>
+    )
+  }
+
+  if (selectedNodes.length === 0 && !selectedEdge && !loreParentNode) {
     return null
   }
 
   const closeSidebar = () => {
     if (selectedNodes.length > 0) setNodes(nodes.map((n) => ({ ...n, selected: false })))
     if (selectedEdge) setEdges(edges.map((e) => ({ ...e, selected: false })))
+    if (selectedLoreBoxId) setSelectedLoreBoxId(null)
+    if (selectedLoreTetherId) setSelectedLoreTetherId(null)
   }
 
   if (selectedNodes.length >= 2) {
@@ -949,6 +1100,8 @@ export default function Sidebar({
     const hasCustomRouting = Boolean(
       data.sourceAnchor ||
         data.targetAnchor ||
+        data.sourceLoreSection ||
+        data.targetLoreSection ||
         selectedEdge.sourceHandle?.startsWith('cp-') ||
         selectedEdge.targetHandle?.startsWith('cp-') ||
         (data.waypoints && data.waypoints.length > 0) ||
@@ -1521,6 +1674,8 @@ export default function Sidebar({
                   const hasCustomEndpoints = Boolean(
                     data.sourceAnchor ||
                       data.targetAnchor ||
+                      data.sourceLoreSection ||
+                      data.targetLoreSection ||
                       selectedEdge.sourceHandle?.startsWith('cp-') ||
                       selectedEdge.targetHandle?.startsWith('cp-')
                   )
@@ -1535,6 +1690,23 @@ export default function Sidebar({
                       : undefined
                     if (!endpointNode && !parentEdge) return null
 
+                    const endpointLoreSection =
+                      which === 'source' ? data.sourceLoreSection : data.targetLoreSection
+                    const isPinnedLoreVisible = Boolean(
+                      endpointLoreSection &&
+                        (parentEdge
+                          ? isEdgeLoreCalloutVisible(parentEdge, endpointLoreSection, isPlayerEdition)
+                          : endpointNode &&
+                            endpointNode.data?.loreCallouts?.[endpointLoreSection]?.visible &&
+                            (!isPlayerEdition || endpointLoreSection !== 'dm') &&
+                            (endpointLoreSection !== 'pov' || activeMapStack.length > 0))
+                    )
+                    const pinnedLoreConfig =
+                      isPinnedLoreVisible && endpointLoreSection
+                        ? parentEdge
+                          ? parentEdge.data?.loreCallouts?.[endpointLoreSection]
+                          : endpointNode?.data?.loreCallouts?.[endpointLoreSection]
+                        : undefined
                     const handleId =
                       which === 'source' ? selectedEdge.sourceHandle : selectedEdge.targetHandle
                     const explicitAnchor =
@@ -1543,17 +1715,20 @@ export default function Sidebar({
                     const resolved = resolveEffectiveEdgePerimeterAnchor({
                       handleId,
                       explicitAnchor,
-                      nodeData: endpointNode?.data,
-                      edgeLabelData: parentEdge?.data,
+                      nodeData: isPinnedLoreVisible ? undefined : endpointNode?.data,
+                      edgeLabelData: isPinnedLoreVisible ? undefined : parentEdge?.data,
+                      loreCalloutConfig: pinnedLoreConfig,
                       fallbackSide
                     })
                     const endpointIsGroup = Boolean(
                       endpointNode &&
                         (endpointNode.type === 'groupRegion' || endpointNode.data?.isGroup)
                     )
-                    const activePorts = parentEdge
-                      ? resolveActiveEdgeLabelPorts(parentEdge.data)
-                      : resolveActivePerimeterPorts(endpointNode!.data, endpointIsGroup)
+                    const activePorts = isPinnedLoreVisible
+                      ? resolveActiveLoreBoxPorts(pinnedLoreConfig)
+                      : parentEdge
+                        ? resolveActiveEdgeLabelPorts(parentEdge.data)
+                        : resolveActivePerimeterPorts(endpointNode!.data, endpointIsGroup)
                     const pct = Math.round(resolved.anchor.offset * 100)
                     const selectId = `${baseId}-edge-${which}-side`
                     const sliderId = `${baseId}-edge-${which}-offset`
@@ -1567,6 +1742,32 @@ export default function Sidebar({
 
                     return (
                       <div className="flex flex-col gap-1.5 p-2.5 rounded-lg bg-slate-50/90 dark:bg-[#0a1022]/80 border border-slate-200 dark:border-slate-700/80">
+                        {endpointLoreSection && (endpointNode || parentEdge) && (
+                          <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-blue-500/10 border border-blue-500/25 text-[10px]">
+                            <span className="flex items-center gap-1 font-semibold text-blue-700 dark:text-blue-300 truncate">
+                              <MapPin size={10} className="shrink-0" aria-hidden="true" />
+                              <span className="truncate">
+                                Lore Box: {LORE_SECTION_META[endpointLoreSection].shortLabel}
+                                {!isPinnedLoreVisible ? ' (Box Hidden)' : ''}
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateEdgeData(
+                                  selectedEdge.id,
+                                  which === 'source'
+                                    ? { sourceLoreSection: undefined, sourceAnchor: undefined }
+                                    : { targetLoreSection: undefined, targetAnchor: undefined },
+                                  true
+                                )
+                              }
+                              className="shrink-0 font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                            >
+                              {parentEdge ? 'Attach to Connection' : 'Attach to Card'}
+                            </button>
+                          </div>
+                        )}
                         <div className="flex items-center justify-between gap-2">
                           <label
                             htmlFor={selectId}
@@ -1945,66 +2146,119 @@ export default function Sidebar({
               </div>
             )}
 
-            {activeEdgeTab === 'notes' && (
-              <div
-                role="tabpanel"
-                aria-labelledby={`${baseId}-edge-tab-notes`}
-                className="p-4 flex flex-col gap-3.5 [&>*]:shrink-0"
-              >
-                <div className="flex flex-col gap-1">
-                  <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
-                    <Globe size={12} className="text-sky-500" aria-hidden="true" />{' '}
-                    {isPlayerEdition ? 'Theory Summary' : 'Public Relationship Notes'}
-                  </label>
-                  <WikiLinkTextarea
-                    rows={3}
-                    placeholder="Known history between these entities (use [[Name]] to link)..."
-                    value={data.publicNotes || ''}
-                    nodes={nodes}
-                    globalNodes={globalNodes}
-                    activeMapId={activeMapId}
-                    hideSecrets={isPlayerEdition}
-                    onCommitStart={() => useStore.getState().pushHistory(true)}
-                    onChange={(val) => updateEdgeData(selectedEdge.id, { publicNotes: val }, false)}
-                  />
-                </div>
+            {activeEdgeTab === 'notes' &&
+              (() => {
+                const edgeProxyId = makeEdgeProxyParentId(selectedEdge.id)
+                const highlightedSection =
+                  activeLoreTarget?.parentId === edgeProxyId ? activeLoreTarget.section : null
+                const renderEdgeLoreMapToggle = (section: LoreSectionKey, sectionLabel: string) =>
+                  renderLoreMapToggleControls({
+                    parentId: edgeProxyId,
+                    section,
+                    sectionLabel,
+                    callout: data.loreCallouts?.[section],
+                    canToggle:
+                      !isPlayerEdition || section === 'party' || Boolean(data.isPlayerCreated),
+                    parentTitle: 'connection'
+                  })
 
-                <div className="flex flex-col gap-1 p-2.5 rounded-lg bg-indigo-50/75 dark:bg-indigo-950/25 border border-indigo-200 dark:border-indigo-800/60">
-                  <label className="text-xs font-bold text-indigo-800 dark:text-indigo-300 flex items-center gap-1.5">
-                    <MessageSquareText size={12} aria-hidden="true" /> Party Notes &amp; Theories
-                  </label>
-                  <WikiLinkTextarea
-                    rows={3}
-                    placeholder="Player clues, hypotheses, or questions about this link..."
-                    value={data.partyNotes || ''}
-                    nodes={nodes}
-                    globalNodes={globalNodes}
-                    activeMapId={activeMapId}
-                    hideSecrets={isPlayerEdition}
-                    onCommitStart={() => useStore.getState().pushHistory(true)}
-                    onChange={(val) => updateEdgeData(selectedEdge.id, { partyNotes: val }, false)}
-                  />
-                </div>
+                return (
+                  <div
+                    role="tabpanel"
+                    aria-labelledby={`${baseId}-edge-tab-notes`}
+                    className="p-4 flex flex-col gap-3.5 [&>*]:shrink-0"
+                  >
+                    <div
+                      className={`flex flex-col gap-1 rounded-lg ${
+                        highlightedSection === 'public'
+                          ? 'p-2 ring-2 ring-blue-500/70 bg-sky-50/40 dark:bg-sky-950/20'
+                          : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1.5 min-w-0 truncate">
+                          <Globe size={12} className="text-sky-500 shrink-0" aria-hidden="true" />
+                          <span className="truncate">
+                            {isPlayerEdition ? 'Theory Summary' : 'Public Relationship Notes'}
+                          </span>
+                        </label>
+                        {renderEdgeLoreMapToggle(
+                          'public',
+                          isPlayerEdition ? 'Theory Summary' : 'Public Notes'
+                        )}
+                      </div>
+                      <WikiLinkTextarea
+                        rows={3}
+                        placeholder="Known history between these entities (use [[Name]] to link)..."
+                        value={data.publicNotes || ''}
+                        nodes={nodes}
+                        globalNodes={globalNodes}
+                        activeMapId={activeMapId}
+                        hideSecrets={isPlayerEdition}
+                        onCommitStart={() => useStore.getState().pushHistory(true)}
+                        onChange={(val) =>
+                          updateEdgeData(selectedEdge.id, { publicNotes: val }, false)
+                        }
+                      />
+                    </div>
 
-                {!isPlayerEdition && (
-                  <div className="flex flex-col gap-1 p-2.5 rounded-lg bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/60">
-                    <label className="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
-                      <VenetianMask size={15} aria-hidden="true" /> DM Secret Notes
-                    </label>
-                    <WikiLinkTextarea
-                      rows={3}
-                      placeholder="Hidden motives, blackmail, true allegiance..."
-                      value={data.dmNotes || ''}
-                      nodes={nodes}
-                      globalNodes={globalNodes}
-                      activeMapId={activeMapId}
-                      onCommitStart={() => useStore.getState().pushHistory(true)}
-                      onChange={(val) => updateEdgeData(selectedEdge.id, { dmNotes: val }, false)}
-                    />
+                    <div
+                      className={`flex flex-col gap-1 p-2.5 rounded-lg bg-indigo-50/75 dark:bg-indigo-950/25 border border-indigo-200 dark:border-indigo-800/60 ${
+                        highlightedSection === 'party' ? 'ring-2 ring-blue-500/70' : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <label className="text-xs font-bold text-indigo-800 dark:text-indigo-300 flex items-center gap-1.5 min-w-0 truncate">
+                          <MessageSquareText size={12} className="shrink-0" aria-hidden="true" />
+                          <span className="truncate">Party Notes &amp; Theories</span>
+                        </label>
+                        {renderEdgeLoreMapToggle('party', 'Party Notes')}
+                      </div>
+                      <WikiLinkTextarea
+                        rows={3}
+                        placeholder="Player clues, hypotheses, or questions about this link..."
+                        value={data.partyNotes || ''}
+                        nodes={nodes}
+                        globalNodes={globalNodes}
+                        activeMapId={activeMapId}
+                        hideSecrets={isPlayerEdition}
+                        onCommitStart={() => useStore.getState().pushHistory(true)}
+                        onChange={(val) =>
+                          updateEdgeData(selectedEdge.id, { partyNotes: val }, false)
+                        }
+                      />
+                    </div>
+
+                    {!isPlayerEdition && (
+                      <div
+                        className={`flex flex-col gap-1 p-2.5 rounded-lg bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/60 ${
+                          highlightedSection === 'dm' ? 'ring-2 ring-blue-500/70' : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <label className="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5 min-w-0 truncate">
+                            <VenetianMask size={15} className="shrink-0" aria-hidden="true" />
+                            <span className="truncate">DM Secret Notes</span>
+                          </label>
+                          {renderEdgeLoreMapToggle('dm', 'DM Secrets')}
+                        </div>
+                        <WikiLinkTextarea
+                          rows={3}
+                          placeholder="Hidden motives, blackmail, true allegiance..."
+                          value={data.dmNotes || ''}
+                          nodes={nodes}
+                          globalNodes={globalNodes}
+                          activeMapId={activeMapId}
+                          onCommitStart={() => useStore.getState().pushHistory(true)}
+                          onChange={(val) =>
+                            updateEdgeData(selectedEdge.id, { dmNotes: val }, false)
+                          }
+                        />
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            )}
+                )
+              })()}
           </div>
 
           {/* Sticky Bottom Action Strip (Always Reachable Without Scrolling) */}
@@ -2754,6 +3008,16 @@ export default function Sidebar({
     </div>
   )
 
+  const renderLoreMapToggle = (section: LoreSectionKey, sectionLabel: string) =>
+    renderLoreMapToggleControls({
+      parentId: node.id,
+      section,
+      sectionLabel,
+      callout: data.loreCallouts?.[section],
+      canToggle: !isPlayerEdition || section === 'party' || Boolean(data.isPlayerCreated),
+      parentTitle: isGroupInspector ? 'group' : 'entity'
+    })
+
   const renderLoreEditorSection = (publicLabel: string, rowsPublic = 5, rowsSecrets = 5) => (
     <div className="flex flex-col gap-3.5">
       <div className="flex items-center justify-between">
@@ -2776,14 +3040,24 @@ export default function Sidebar({
 
       {/* Local POV Notes (Unique to This Sub-Map on Linked Entities or When Present) */}
       {(Boolean(data.linkedEntityId) || (activeMapStack.length > 0 && Boolean(data.povNotes?.trim()))) && (
-        <div className="flex flex-col gap-1 p-2.5 rounded-lg bg-violet-50/80 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-800/60">
+        <div
+          className={`flex flex-col gap-1 p-2.5 rounded-lg bg-violet-50/80 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-800/60 ${
+            activeLoreTarget?.parentId === node.id && activeLoreTarget.section === 'pov'
+              ? 'ring-2 ring-blue-500/70'
+              : ''
+          }`}
+        >
           <div className="flex items-center justify-between gap-1.5">
-            <label className="text-xs font-bold text-violet-800 dark:text-violet-300 flex items-center gap-1.5">
-              <Layers size={12} aria-hidden="true" /> POV Notes (This Sub-Map Only)
+            <label className="text-xs font-bold text-violet-800 dark:text-violet-300 flex items-center gap-1.5 min-w-0 truncate">
+              <Layers size={12} className="shrink-0" aria-hidden="true" />{' '}
+              <span className="truncate">POV Notes (Sub-Map)</span>
             </label>
-            <span className="text-[9px] font-semibold uppercase tracking-wider text-violet-600/80 dark:text-violet-400/90">
-              Local
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="text-[9px] font-semibold uppercase tracking-wider text-violet-600/80 dark:text-violet-400/90">
+                Local
+              </span>
+              {renderLoreMapToggle('pov', 'POV Notes')}
+            </div>
           </div>
           {previewLore ? (
             <RichLoreView
@@ -2813,29 +3087,40 @@ export default function Sidebar({
       )}
 
       {/* Public Lore */}
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center justify-between">
-          <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
-            <Globe size={12} className="text-blue-500" aria-hidden="true" />{' '}
-            {data.linkedEntityId ? `${publicLabel} (Synced)` : publicLabel}
+      <div
+        className={`flex flex-col gap-1 rounded-lg ${
+          activeLoreTarget?.parentId === node.id && activeLoreTarget.section === 'public'
+            ? 'p-2 ring-2 ring-blue-500/70 bg-sky-50/40 dark:bg-sky-950/20'
+            : ''
+        }`}
+      >
+        <div className="flex items-center justify-between gap-1.5">
+          <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1.5 min-w-0 truncate">
+            <Globe size={12} className="text-blue-500 shrink-0" aria-hidden="true" />{' '}
+            <span className="truncate">
+              {data.linkedEntityId ? `${publicLabel} (Synced)` : publicLabel}
+            </span>
           </label>
-          {!isPlayerEdition && publicValue && !previewLore && (
-            <button
-              type="button"
-              onClick={() => {
-                const merged = dmValue ? `${dmValue}\n\n${publicValue}` : publicValue
-                updateNodeData(
-                  node.id,
-                  { publicNotes: '', description: undefined, dmNotes: merged },
-                  true
-                )
-              }}
-              title="Move public text into private DM Secrets"
-              className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 hover:underline flex items-center gap-0.5 cursor-pointer"
-            >
-              <ArrowDownToLine size={10} aria-hidden="true" /> Move to DM
-            </button>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!isPlayerEdition && publicValue && !previewLore && (
+              <button
+                type="button"
+                onClick={() => {
+                  const merged = dmValue ? `${dmValue}\n\n${publicValue}` : publicValue
+                  updateNodeData(
+                    node.id,
+                    { publicNotes: '', description: undefined, dmNotes: merged },
+                    true
+                  )
+                }}
+                title="Move public text into private DM Secrets"
+                className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 hover:underline flex items-center gap-0.5 cursor-pointer"
+              >
+                <ArrowDownToLine size={10} aria-hidden="true" /> To DM
+              </button>
+            )}
+            {renderLoreMapToggle('public', publicLabel)}
+          </div>
         </div>
 
         {previewLore ? (
@@ -2869,10 +3154,20 @@ export default function Sidebar({
       </div>
 
       {/* Party Notes & Theories */}
-      <div className="flex flex-col gap-1 p-2.5 rounded-lg bg-indigo-50/75 dark:bg-indigo-950/25 border border-indigo-200 dark:border-indigo-800/60">
-        <label className="text-xs font-bold text-indigo-800 dark:text-indigo-300 flex items-center gap-1.5">
-          <MessageSquareText size={12} aria-hidden="true" /> Party Notes &amp; Theories
-        </label>
+      <div
+        className={`flex flex-col gap-1 p-2.5 rounded-lg bg-indigo-50/75 dark:bg-indigo-950/25 border border-indigo-200 dark:border-indigo-800/60 ${
+          activeLoreTarget?.parentId === node.id && activeLoreTarget.section === 'party'
+            ? 'ring-2 ring-blue-500/70'
+            : ''
+        }`}
+      >
+        <div className="flex items-center justify-between gap-1.5">
+          <label className="text-xs font-bold text-indigo-800 dark:text-indigo-300 flex items-center gap-1.5 min-w-0 truncate">
+            <MessageSquareText size={12} className="shrink-0" aria-hidden="true" />{' '}
+            <span className="truncate">Party Notes &amp; Theories</span>
+          </label>
+          {renderLoreMapToggle('party', 'Party Notes')}
+        </div>
         {previewLore ? (
           <RichLoreView
             text={data.partyNotes || ''}
@@ -2901,10 +3196,20 @@ export default function Sidebar({
 
       {/* DM Secrets */}
       {!isPlayerEdition && (
-        <div className="flex flex-col gap-1 p-2.5 rounded-lg bg-amber-50/75 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/60">
-          <label className="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
-            <VenetianMask size={15} aria-hidden="true" /> DM Secrets (Never Shown in Player View)
-          </label>
+        <div
+          className={`flex flex-col gap-1 p-2.5 rounded-lg bg-amber-50/75 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/60 ${
+            activeLoreTarget?.parentId === node.id && activeLoreTarget.section === 'dm'
+              ? 'ring-2 ring-blue-500/70'
+              : ''
+          }`}
+        >
+          <div className="flex items-center justify-between gap-1.5">
+            <label className="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5 min-w-0 truncate">
+              <VenetianMask size={15} className="shrink-0" aria-hidden="true" />{' '}
+              <span className="truncate">DM Secrets</span>
+            </label>
+            {renderLoreMapToggle('dm', 'DM Secrets')}
+          </div>
           {previewLore ? (
             <RichLoreView
               text={dmValue}
@@ -3005,10 +3310,7 @@ export default function Sidebar({
 
   const renderNestedMapSection = () => {
     const canModify = !isPlayerEdition || Boolean(data.isPlayerCreated)
-    const attachedSubMap = data.subMapId ? subMaps[data.subMapId] : undefined
-    const canViewSubMap = Boolean(
-      attachedSubMap && (!isPlayerEdition || attachedSubMap.playerVisible)
-    )
+    const visibleAttachedMaps = getVisibleAttachedSubMaps(data, subMaps, isPlayerEdition)
     const isInsideSubMap = activeMapStack.length > 0
     const canonicalCandidates = isInsideSubMap && !data.linkedEntityId
       ? campaignGraphs.rootNodes.filter((n) => !n.data?.linkedEntityId && n.id !== node.id)
@@ -3022,266 +3324,323 @@ export default function Sidebar({
             (!isPlayerEdition || !n.data?.isHidden)
         )
       : []
-    const missingMembersCount =
-      isGroupInspector && attachedSubMap
-        ? (() => {
-            const repIds = new Set<string>()
-            for (const sn of attachedSubMap.nodes || []) {
-              repIds.add(sn.id)
-              if (sn.data?.linkedEntityId) repIds.add(sn.data.linkedEntityId)
-            }
-            return groupMembersForNested.filter(
-              (m) =>
-                !repIds.has(m.id) &&
-                !(m.data?.linkedEntityId && repIds.has(m.data.linkedEntityId))
-            ).length
-          })()
-        : 0
 
     return (
       <div className="flex flex-col gap-2 p-2.5 rounded-lg bg-slate-50/90 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
             <Layers size={13} className="text-sky-500 shrink-0" aria-hidden="true" />
-            <span>Nested Mind Map</span>
+            <span>
+              {visibleAttachedMaps.length > 1
+                ? `Nested Mind Maps (${visibleAttachedMaps.length})`
+                : 'Nested Mind Map'}
+            </span>
           </span>
-          {canViewSubMap && attachedSubMap && (
-            <span
-              className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider inline-flex items-center gap-1 ${
-                attachedSubMap.playerVisible
-                  ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
-              }`}
-            >
-              {attachedSubMap.playerVisible ? (
-                <>
-                  <Globe size={9} aria-hidden="true" /> Public
-                </>
-              ) : (
-                <>
-                  <Lock size={9} aria-hidden="true" /> Private
-                </>
-              )}
+          {visibleAttachedMaps.length > 3 && (
+            <span className="text-[10px] font-medium text-slate-400 dark:text-slate-400">
+              Top 3 show on canvas
             </span>
           )}
         </div>
 
-        {canViewSubMap && attachedSubMap ? (
-          <>
-            {canModify && (
-              <div className="flex flex-col gap-1">
-                <label
-                  htmlFor={`${baseId}-submap-title`}
-                  className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400"
-                >
-                  Sub-Map Title
-                </label>
-                <input
-                  id={`${baseId}-submap-title`}
-                  type="text"
-                  placeholder={`${data.label || (isGroupInspector ? 'Group' : 'Entity')}'s Map`}
-                  onFocus={beginEditSession}
-                  value={attachedSubMap.title ?? ''}
-                  onChange={(e) => {
-                    ensureHistoryOnce()
-                    updateSubMapMeta(attachedSubMap.id, { title: e.target.value }, false)
-                  }}
-                  onBlur={(e) => {
-                    const trimmed = e.currentTarget.value.trim()
-                    if (trimmed !== (attachedSubMap.title ?? '')) {
-                      updateSubMapMeta(attachedSubMap.id, { title: trimmed }, false)
+        {visibleAttachedMaps.length > 0 ? (
+          <div className="flex flex-col gap-2">
+            {visibleAttachedMaps.map(({ subMap }, idx) => {
+              const missingForMap = isGroupInspector
+                ? (() => {
+                    const repIds = new Set<string>()
+                    for (const sn of subMap.nodes || []) {
+                      repIds.add(sn.id)
+                      if (sn.data?.linkedEntityId) repIds.add(sn.data.linkedEntityId)
                     }
-                  }}
-                  className="border border-slate-300 dark:border-slate-700 rounded p-1.5 text-xs bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 placeholder-slate-400 outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-            )}
+                    return groupMembersForNested.filter(
+                      (m) =>
+                        !repIds.has(m.id) &&
+                        !(m.data?.linkedEntityId && repIds.has(m.data.linkedEntityId))
+                    ).length
+                  })()
+                : 0
+              const displayTitle =
+                subMap.title?.trim() || `${data.label || (isGroupInspector ? 'Group' : 'Entity')}'s Map`
+              const canMoveUp = canModify && visibleAttachedMaps.length > 1 && idx > 0
+              const canMoveDown =
+                canModify && visibleAttachedMaps.length > 1 && idx < visibleAttachedMaps.length - 1
+              const orderedIds = visibleAttachedMaps.map((entry) => entry.subMap.id)
+              const moveBy = (delta: -1 | 1) => {
+                const targetIdx = idx + delta
+                if (targetIdx < 0 || targetIdx >= orderedIds.length) return
+                const next = [...orderedIds]
+                const [moved] = next.splice(idx, 1)
+                next.splice(targetIdx, 0, moved)
+                reorderSubMaps(node.id, next)
+              }
 
-            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-              <strong>
-                {attachedSubMap.title?.trim() || `${data.label || 'Unnamed'}'s Map`}
-              </strong>{' '}
-              — {attachedSubMap.nodes.length}{' '}
-              {attachedSubMap.nodes.length === 1 ? 'entity' : 'entities'},{' '}
-              {attachedSubMap.edges.length}{' '}
-              {attachedSubMap.edges.length === 1 ? 'connection' : 'connections'}.
-            </p>
-
-            {!isPlayerEdition && data.isHidden && attachedSubMap.playerVisible && (
-              <div className="px-2 py-1.5 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-300/80 dark:border-amber-700/70 text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-1.5">
-                <EyeOff size={12} className="shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                <span>
-                  This {isGroupInspector ? 'group' : 'entity'} is hidden from players, so its
-                  Player-Visible nested map stays hidden on Player View &amp; Player TV until
-                  revealed.
-                </span>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => enterSubMap(node.id)}
-                className="px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
-              >
-                <Layers size={11} aria-hidden="true" />
-                <span>Open Map</span>
-              </button>
-              {isGroupInspector && canModify && missingMembersCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => syncGroupMembersToSubMap(node.id)}
-                  title="Append newly added group members as linked cards inside this nested map"
-                  className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+              return (
+                <div
+                  key={subMap.id}
+                  className="flex flex-col gap-1.5 p-2 rounded-md bg-white/80 dark:bg-slate-950/50 border border-slate-200/80 dark:border-slate-700/80"
                 >
-                  <RefreshCw size={11} aria-hidden="true" />
-                  <span>
-                    Sync +{missingMembersCount}{' '}
-                    {missingMembersCount === 1 ? 'Member' : 'Members'}
-                  </span>
-                </button>
-              )}
-              {canModify && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateSubMapMeta(attachedSubMap.id, {
-                      playerVisible: !attachedSubMap.playerVisible
-                    })
-                  }
-                  className="px-2 py-1 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                >
-                  {attachedSubMap.playerVisible ? (
-                    <>
-                      <Lock size={11} className="text-amber-500" aria-hidden="true" />
-                      <span>Make Private</span>
-                    </>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider inline-flex items-center gap-1 shrink-0 ${
+                          subMap.playerVisible
+                            ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                        }`}
+                      >
+                        {subMap.playerVisible ? (
+                          <>
+                            <Globe size={9} aria-hidden="true" /> Public
+                          </>
+                        ) : (
+                          <>
+                            <Lock size={9} aria-hidden="true" /> Private
+                          </>
+                        )}
+                      </span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                        {subMap.nodes.length} {subMap.nodes.length === 1 ? 'entity' : 'entities'} ·{' '}
+                        {subMap.edges.length}{' '}
+                        {subMap.edges.length === 1 ? 'connection' : 'connections'}
+                      </span>
+                    </div>
+                    {canModify && visibleAttachedMaps.length > 1 && (
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={!canMoveUp}
+                          onClick={() => moveBy(-1)}
+                          title="Move map earlier (top 3 show directly on canvas)"
+                          aria-label={`Move ${displayTitle} up`}
+                          className="p-0.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 text-slate-600 dark:text-slate-300 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <ArrowUp size={10} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canMoveDown}
+                          onClick={() => moveBy(1)}
+                          title="Move map later"
+                          aria-label={`Move ${displayTitle} down`}
+                          className="p-0.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 text-slate-600 dark:text-slate-300 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <ArrowDown size={10} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {canModify ? (
+                    <input
+                      id={`${baseId}-submap-title-${subMap.id}`}
+                      type="text"
+                      aria-label={`Title for nested map ${idx + 1}`}
+                      placeholder={`${data.label || (isGroupInspector ? 'Group' : 'Entity')}'s Map`}
+                      onFocus={beginEditSession}
+                      value={subMap.title ?? ''}
+                      onChange={(e) => {
+                        ensureHistoryOnce()
+                        updateSubMapMeta(subMap.id, { title: e.target.value }, false)
+                      }}
+                      onBlur={(e) => {
+                        const trimmed = e.currentTarget.value.trim()
+                        if (trimmed !== (subMap.title ?? '')) {
+                          updateSubMapMeta(subMap.id, { title: trimmed }, false)
+                        }
+                      }}
+                      className="border border-slate-300 dark:border-slate-700 rounded p-1.5 text-xs bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 placeholder-slate-400 outline-none focus:ring-2 focus:ring-blue-500"
+                    />
                   ) : (
-                    <>
-                      <Globe size={11} className="text-emerald-500" aria-hidden="true" />
-                      <span>Make Public</span>
-                    </>
+                    <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                      {displayTitle}
+                    </div>
                   )}
-                </button>
-              )}
-              {canModify && onRequestImportSubMap && (
-                <button
-                  type="button"
-                  onClick={() => onRequestImportSubMap(node.id)}
-                  className="px-2 py-1 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                >
-                  <Upload size={11} aria-hidden="true" />
-                  <span>Import / Merge</span>
-                </button>
-              )}
-              {onRequestExportSubMap && (
-                <button
-                  type="button"
-                  onClick={() => onRequestExportSubMap(node.id)}
-                  className="px-2 py-1 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                >
-                  <Download size={11} aria-hidden="true" />
-                  <span>Export .json</span>
-                </button>
-              )}
-              {canModify && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setConfirmState({
-                      title: 'Detach Nested Sub-Map?',
-                      message: `Detach "${attachedSubMap.title?.trim() || `${data.label}'s Map`}" from "${data.label}"? (You can press Ctrl+Z to undo.)`,
-                      confirmLabel: 'Detach Sub-Map',
-                      onConfirm: () => detachSubMap(node.id)
-                    })
-                  }
-                  className="px-2 py-1 rounded-md bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-900/40 border border-rose-200 dark:border-rose-800/60 text-rose-600 dark:text-rose-400 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                >
-                  <Unlink size={11} aria-hidden="true" />
-                  <span>Detach</span>
-                </button>
-              )}
-            </div>
-          </>
-        ) : canModify ? (
-          <>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-              {isGroupInspector ? (
+
+                  {!isPlayerEdition && data.isHidden && subMap.playerVisible && (
+                    <div className="px-2 py-1 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-300/80 dark:border-amber-700/70 text-[10px] text-amber-900 dark:text-amber-200 flex items-start gap-1.5">
+                      <EyeOff
+                        size={11}
+                        className="shrink-0 mt-0.5 text-amber-600 dark:text-amber-400"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        Parent {isGroupInspector ? 'group' : 'entity'} is hidden, so players cannot
+                        open this public map until revealed.
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => enterSubMap(node.id, subMap.id)}
+                      className="px-2 py-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                    >
+                      <Layers size={11} aria-hidden="true" />
+                      <span>Open</span>
+                    </button>
+                    {isGroupInspector && canModify && missingForMap > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => syncGroupMembersToSubMap(node.id, subMap.id)}
+                        title="Append newly added group members into this nested map"
+                        className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                      >
+                        <RefreshCw size={11} aria-hidden="true" />
+                        <span>Sync +{missingForMap}</span>
+                      </button>
+                    )}
+                    {canModify && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSubMapMeta(subMap.id, {
+                            playerVisible: !subMap.playerVisible
+                          })
+                        }
+                        className="px-2 py-1 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                      >
+                        {subMap.playerVisible ? (
+                          <>
+                            <Lock size={11} className="text-amber-500" aria-hidden="true" />
+                            <span>Make Private</span>
+                          </>
+                        ) : (
+                          <>
+                            <Globe size={11} className="text-emerald-500" aria-hidden="true" />
+                            <span>Make Public</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                    {canModify && onRequestImportSubMap && (
+                      <button
+                        type="button"
+                        onClick={() => onRequestImportSubMap(node.id, subMap.id)}
+                        className="px-2 py-1 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                      >
+                        <Upload size={11} aria-hidden="true" />
+                        <span>Merge</span>
+                      </button>
+                    )}
+                    {onRequestExportSubMap && (
+                      <button
+                        type="button"
+                        onClick={() => onRequestExportSubMap(node.id, subMap.id)}
+                        className="px-2 py-1 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                      >
+                        <Download size={11} aria-hidden="true" />
+                        <span>Export</span>
+                      </button>
+                    )}
+                    {canModify && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmState({
+                            title: 'Detach Nested Sub-Map?',
+                            message: `Detach "${displayTitle}" from "${data.label}"? (You can press Ctrl+Z to undo.)`,
+                            confirmLabel: 'Detach Sub-Map',
+                            onConfirm: () => detachSubMap(node.id, subMap.id)
+                          })
+                        }
+                        className="px-2 py-1 rounded-md bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-900/40 border border-rose-200 dark:border-rose-800/60 text-rose-600 dark:text-rose-400 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                      >
+                        <Unlink size={11} aria-hidden="true" />
+                        <span>Detach</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        ) : !canModify ? (
+          <p className="text-[11px] italic text-slate-400">No public nested map attached.</p>
+        ) : (
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+            {isGroupInspector ? (
+              groupMembersForNested.length > 0 ? (
                 <>
-                  {groupMembersForNested.length > 0 ? (
-                    <>
-                      Pack <strong>{data.label || 'this group'}</strong>&apos;s members into a nested
-                      map (move inside or copy), start a blank map, or import a{' '}
-                      <code>.json</code> file.
-                    </>
-                  ) : (
-                    <>
-                      Create a nested faction, city, or dungeon map inside{' '}
-                      <strong>{data.label || 'this group'}</strong> without cluttering the main board.
-                    </>
-                  )}
+                  Pack <strong>{data.label || 'this group'}</strong>&apos;s members into a nested
+                  map, start a blank map, or import a <code>.dcmind</code> / <code>.json</code>{' '}
+                  file.
                 </>
               ) : (
                 <>
-                  Stack a personal POV map, faction web, or interior sub-map inside{' '}
-                  <strong>{data.label || 'this item'}</strong> without cluttering the main board.
+                  Create nested faction, city, or dungeon maps inside{' '}
+                  <strong>{data.label || 'this group'}</strong> without cluttering the main board.
                 </>
-              )}
-            </p>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {isGroupInspector && groupMembersForNested.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onRequestPackGroupToSubMap) {
-                      onRequestPackGroupToSubMap(node.id)
-                    } else {
-                      createGroupSubMapFromMembers(node.id, {
-                        mode: 'pack-move',
-                        playerVisible: false,
-                        autoEnter: true
-                      })
-                    }
-                  }}
-                  title="Pack group members into a nested map (choose to move inside, keep linked copies, or make independent copies)"
-                  className="px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                >
-                  <Package size={11} aria-hidden="true" />
-                  <span>Pack Members into Sub-Map ({groupMembersForNested.length})…</span>
-                </button>
-              )}
+              )
+            ) : (
+              <>
+                Stack personal POV maps, public histories, or secret plots inside{' '}
+                <strong>{data.label || 'this item'}</strong> without cluttering the main board.
+              </>
+            )}
+          </p>
+        )}
+
+        {canModify && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+            {isGroupInspector && groupMembersForNested.length > 0 && (
               <button
                 type="button"
-                onClick={() =>
-                  createBlankSubMap(node.id, { playerVisible: false, autoEnter: true })
-                }
-                className={
-                  isGroupInspector && groupMembersForNested.length > 0
-                    ? 'px-2.5 py-1 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer'
-                    : 'px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer'
-                }
+                onClick={() => {
+                  if (onRequestPackGroupToSubMap) {
+                    onRequestPackGroupToSubMap(node.id)
+                  } else {
+                    createGroupSubMapFromMembers(node.id, {
+                      mode: 'pack-move',
+                      playerVisible: false,
+                      autoEnter: true
+                    })
+                  }
+                }}
+                title="Pack group members into a new nested map"
+                className="px-2 py-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
               >
-                <FolderPlus size={11} aria-hidden="true" />
+                <Package size={11} aria-hidden="true" />
                 <span>
-                  {isGroupInspector && groupMembersForNested.length > 0
-                    ? 'Blank Map'
-                    : 'Create Blank Map'}
+                  {visibleAttachedMaps.length > 0
+                    ? `Pack New Map (${groupMembersForNested.length})…`
+                    : `Pack Members (${groupMembersForNested.length})…`}
                 </span>
               </button>
-              {onRequestImportSubMap && (
-                <button
-                  type="button"
-                  onClick={() => onRequestImportSubMap(node.id)}
-                  className="px-2.5 py-1 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                >
-                  <Upload size={11} aria-hidden="true" />
-                  <span>Import .json…</span>
-                </button>
-              )}
-            </div>
-          </>
-        ) : (
-          <p className="text-[11px] italic text-slate-400">No public nested map attached.</p>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                createBlankSubMap(node.id, { playerVisible: false, autoEnter: true })
+              }
+              className={
+                visibleAttachedMaps.length === 0 &&
+                !(isGroupInspector && groupMembersForNested.length > 0)
+                  ? 'px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer'
+                  : 'px-2 py-1 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer'
+              }
+            >
+              <FolderPlus size={11} aria-hidden="true" />
+              <span>
+                {visibleAttachedMaps.length > 0
+                  ? 'Add Blank Map'
+                  : isGroupInspector && groupMembersForNested.length > 0
+                    ? 'Blank Map'
+                    : 'Create Blank Map'}
+              </span>
+            </button>
+            {onRequestImportSubMap && (
+              <button
+                type="button"
+                onClick={() => onRequestImportSubMap(node.id)}
+                className="px-2 py-1 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <Upload size={11} aria-hidden="true" />
+                <span>{visibleAttachedMaps.length > 0 ? 'Import New .dcmind…' : 'Import .dcmind…'}</span>
+              </button>
+            )}
+          </div>
         )}
 
         {/* Sub-Map Entity Linking & Overmap Promotion Controls */}

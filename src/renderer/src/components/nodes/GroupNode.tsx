@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import {
   NodeProps,
   NodeResizer,
@@ -28,6 +28,11 @@ import {
   resolveNodeShapeKey
 } from '../../utils/graphPipeline'
 import { CustomPerimeterHandles } from './CustomPerimeterHandles'
+import SubMapPickerPopover, {
+  decodeAttachedSubMapBadges,
+  MAX_INLINE_SUBMAP_PILLS,
+  selectEncodedAttachedSubMapBadges
+} from '../SubMapPickerPopover'
 import {
   ArrowUpRight,
   Compass,
@@ -299,24 +304,24 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
     (s) =>
       s.nodes.filter((n) => n.data?.groupId === id && (!hideSecrets || !n.data?.isHidden)).length
   )
-  const attachedSubMapBadge = useStore(
-    useShallow((s) => {
-      if (!data.subMapId || s.activeSnapshotId !== null) return null
-      const sm = s.subMaps[data.subMapId]
-      if (!sm) return null
-      const hideLocal = s.isPlayerView || s.campaignEdition === 'player'
-      if (hideLocal && !sm.playerVisible) return null
-      const subCount = hideLocal
-        ? sm.nodes.filter((n) => !n.data?.isHidden).length
-        : sm.nodes.length
-      return {
-        title: sm.title || '',
-        playerVisible: Boolean(sm.playerVisible),
-        subCount,
-        hideLocal
-      }
-    })
+  const encodedSubMapBadges = useStore(
+    useShallow((s) =>
+      selectEncodedAttachedSubMapBadges({
+        data,
+        subMaps: s.subMaps,
+        activeSnapshotId: s.activeSnapshotId,
+        isPlayerView: s.isPlayerView,
+        campaignEdition: s.campaignEdition
+      })
+    )
   )
+  const attachedSubMapBadges = useMemo(
+    () => decodeAttachedSubMapBadges(encodedSubMapBadges),
+    [encodedSubMapBadges]
+  )
+  const [subMapPickerAnchor, setSubMapPickerAnchor] = useState<DOMRect | null>(null)
+  const headerOverflowBtnRef = useRef<HTMLButtonElement>(null)
+  const emptyPortalBtnRef = useRef<HTMLButtonElement>(null)
   const updateNodeInternals = useUpdateNodeInternals()
   const hasMountedRef = useRef(false)
 
@@ -409,38 +414,64 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
   const isTheoryGroup = Boolean(data.isPlayerCreated)
   const isFaded = Boolean(data.isSearchFaded || data.isDegreeFaded)
   const isNarrowHeaderShape = isCircleShape || groupShape === 'hexagon' || groupShape === 'octagon'
+  const hasAttachedSubMaps = attachedSubMapBadges.length > 0
   const hasSubBadges = Boolean(
-    disposition || questStatus || scopeBadge || dmQuickStats || (isNarrowHeaderShape && attachedSubMapBadge)
+    disposition || questStatus || scopeBadge || dmQuickStats || (isNarrowHeaderShape && hasAttachedSubMaps)
   )
 
-  const subMapPortalPill = attachedSubMapBadge ? (
-    <button
-      type="button"
+  const subMapPortalPill = hasAttachedSubMaps ? (
+    <div
+      className="nodrag nopan inline-flex items-center gap-0.5 shrink-0"
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
-      onClick={(e) => {
-        e.stopPropagation()
-        enterSubMap(id)
-      }}
-      title={
-        attachedSubMapBadge.playerVisible
-          ? `Open nested map "${attachedSubMapBadge.title || `${data.label || 'Group'}'s Map`}" (${attachedSubMapBadge.subCount} items · Player-Visible)`
-          : `Open nested map "${attachedSubMapBadge.title || `${data.label || 'Group'}'s Map`}" (${attachedSubMapBadge.subCount} items · Private DM Only)`
-      }
-      aria-label={`Open ${data.label || 'group'} nested map (${attachedSubMapBadge.subCount} items)`}
-      className={cn(
-        'nodrag nopan inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-white text-[9px] font-bold transition-colors cursor-pointer shrink-0',
-        attachedSubMapBadge.playerVisible
-          ? 'bg-emerald-600 hover:bg-emerald-500'
-          : 'bg-indigo-700 hover:bg-indigo-600'
-      )}
     >
-      <Layers size={9} strokeWidth={2.5} aria-hidden="true" />
-      <span>{attachedSubMapBadge.subCount}</span>
-      {!attachedSubMapBadge.hideLocal && !attachedSubMapBadge.playerVisible && (
-        <EyeOff size={8} strokeWidth={2.5} className="text-amber-300" aria-hidden="true" />
+      {attachedSubMapBadges.slice(0, MAX_INLINE_SUBMAP_PILLS).map((badge) => (
+        <button
+          key={badge.subMapId}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            enterSubMap(id, badge.subMapId)
+          }}
+          title={
+            badge.playerVisible
+              ? `Open nested map "${badge.title || `${data.label || 'Group'}'s Map`}" (${badge.visibleSubCount} items · Player-Visible)`
+              : `Open nested map "${badge.title || `${data.label || 'Group'}'s Map`}" (${badge.visibleSubCount} items · Private DM Only)`
+          }
+          aria-label={`Open ${badge.title || `${data.label || 'group'}'s`} nested map (${badge.visibleSubCount} items)`}
+          className={cn(
+            'nodrag nopan inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-white text-[9px] font-bold transition-colors cursor-pointer shrink-0',
+            badge.playerVisible
+              ? 'bg-emerald-600 hover:bg-emerald-500'
+              : 'bg-indigo-700 hover:bg-indigo-600'
+          )}
+        >
+          <Layers size={9} strokeWidth={2.5} aria-hidden="true" />
+          <span>{badge.visibleSubCount}</span>
+          {!badge.hideLocal && !badge.playerVisible && (
+            <EyeOff size={8} strokeWidth={2.5} className="text-amber-300" aria-hidden="true" />
+          )}
+        </button>
+      ))}
+      {attachedSubMapBadges.length > MAX_INLINE_SUBMAP_PILLS && (
+        <button
+          ref={headerOverflowBtnRef}
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={Boolean(subMapPickerAnchor)}
+          onClick={(e) => {
+            e.stopPropagation()
+            const rect = (headerOverflowBtnRef.current || e.currentTarget).getBoundingClientRect()
+            setSubMapPickerAnchor((prev) => (prev ? null : rect))
+          }}
+          title={`Show ${attachedSubMapBadges.length - MAX_INLINE_SUBMAP_PILLS} more nested maps (${attachedSubMapBadges.length} total)`}
+          aria-label={`Show all ${attachedSubMapBadges.length} nested maps for ${data.label || 'group'}`}
+          className="nodrag nopan inline-flex items-center px-1.5 py-0.5 rounded-full bg-slate-800 hover:bg-slate-700 text-sky-200 border border-sky-400/70 text-[9px] font-extrabold transition-colors cursor-pointer shrink-0"
+        >
+          +{attachedSubMapBadges.length - MAX_INLINE_SUBMAP_PILLS}
+        </button>
       )}
-    </button>
+    </div>
   ) : null
 
   const canResize = selected && !isReadOnly && !data.isLocked
@@ -753,56 +784,95 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
       )}
 
       {/* Empty Portal Callout when group acts as a collapsed/dedicated sub-map gateway */}
-      {memberCount === 0 && attachedSubMapBadge && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4 z-10">
-          <button
-            type="button"
-            onMouseDown={(e) => e.stopPropagation()}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation()
-              enterSubMap(id)
-            }}
-            title={
-              attachedSubMapBadge.playerVisible
-                ? `Open nested map "${attachedSubMapBadge.title || `${data.label || 'Group'}'s Map`}" (${attachedSubMapBadge.subCount} items · Player-Visible)`
-                : `Open nested map "${attachedSubMapBadge.title || `${data.label || 'Group'}'s Map`}" (${attachedSubMapBadge.subCount} items · Private DM Only)`
-            }
-            aria-label={`Open ${data.label || 'group'} nested map (${attachedSubMapBadge.subCount} items)`}
-            style={{ borderColor }}
-            className={cn(
-              'pointer-events-auto nodrag nopan inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border shadow-sm transition-colors cursor-pointer max-w-[85%]',
-              isDarkCanvas
-                ? 'bg-slate-900/90 hover:bg-slate-800 text-slate-100'
-                : 'bg-white/92 hover:bg-slate-50 text-slate-800'
-            )}
-          >
-            <Layers
-              size={14}
-              aria-hidden="true"
-              className={
-                attachedSubMapBadge.playerVisible
-                  ? 'text-emerald-600 dark:text-emerald-400 shrink-0'
-                  : 'text-indigo-600 dark:text-indigo-400 shrink-0'
+      {memberCount === 0 && attachedSubMapBadges.length > 0 && (() => {
+        const isSingle = attachedSubMapBadges.length === 1
+        const primary = attachedSubMapBadges[0]
+        const publicCount = attachedSubMapBadges.filter((b) => b.playerVisible).length
+        return (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4 z-10">
+            <button
+              ref={emptyPortalBtnRef}
+              type="button"
+              onMouseDown={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation()
+                if (isSingle) {
+                  enterSubMap(id, primary.subMapId)
+                } else {
+                  const rect = (emptyPortalBtnRef.current || e.currentTarget).getBoundingClientRect()
+                  setSubMapPickerAnchor((prev) => (prev ? null : rect))
+                }
+              }}
+              title={
+                isSingle
+                  ? primary.playerVisible
+                    ? `Open nested map "${primary.title || `${data.label || 'Group'}'s Map`}" (${primary.visibleSubCount} items · Player-Visible)`
+                    : `Open nested map "${primary.title || `${data.label || 'Group'}'s Map`}" (${primary.visibleSubCount} items · Private DM Only)`
+                  : `Choose from ${attachedSubMapBadges.length} nested maps (${publicCount} public, ${attachedSubMapBadges.length - publicCount} private)`
               }
-            />
-            <span className="text-xs font-bold truncate">
-              {attachedSubMapBadge.title || `${data.label || 'Group'}'s Map`}
-            </span>
-            <span className="text-[11px] font-semibold opacity-75 shrink-0">
-              · {attachedSubMapBadge.subCount}{' '}
-              {attachedSubMapBadge.subCount === 1 ? 'item' : 'items'}
-            </span>
-            {!attachedSubMapBadge.hideLocal && !attachedSubMapBadge.playerVisible && (
-              <EyeOff
-                size={11}
+              aria-label={
+                isSingle
+                  ? `Open ${data.label || 'group'} nested map (${primary.visibleSubCount} items)`
+                  : `Choose from ${attachedSubMapBadges.length} nested maps for ${data.label || 'group'}`
+              }
+              style={{ borderColor }}
+              className={cn(
+                'pointer-events-auto nodrag nopan inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border shadow-sm transition-colors cursor-pointer max-w-[85%]',
+                isDarkCanvas
+                  ? 'bg-slate-900/90 hover:bg-slate-800 text-slate-100'
+                  : 'bg-white/92 hover:bg-slate-50 text-slate-800'
+              )}
+            >
+              <Layers
+                size={14}
                 aria-hidden="true"
-                className="text-amber-500 shrink-0"
+                className={
+                  isSingle
+                    ? primary.playerVisible
+                      ? 'text-emerald-600 dark:text-emerald-400 shrink-0'
+                      : 'text-indigo-600 dark:text-indigo-400 shrink-0'
+                    : 'text-sky-600 dark:text-sky-400 shrink-0'
+                }
               />
-            )}
-          </button>
-        </div>
-      )}
+              <span className="text-xs font-bold truncate">
+                {isSingle
+                  ? primary.title || `${data.label || 'Group'}'s Map`
+                  : `${attachedSubMapBadges.length} Nested Maps`}
+              </span>
+              <span className="text-[11px] font-semibold opacity-75 shrink-0">
+                {isSingle
+                  ? `· ${primary.visibleSubCount} ${primary.visibleSubCount === 1 ? 'item' : 'items'}`
+                  : hideSecrets
+                    ? '· Choose Map'
+                    : `· ${publicCount} Public / ${attachedSubMapBadges.length - publicCount} DM`}
+              </span>
+              {isSingle && !primary.hideLocal && !primary.playerVisible && (
+                <EyeOff
+                  size={11}
+                  aria-hidden="true"
+                  className="text-amber-500 shrink-0"
+                />
+              )}
+            </button>
+          </div>
+        )
+      })()}
+
+      <SubMapPickerPopover
+        open={Boolean(subMapPickerAnchor)}
+        anchorRect={subMapPickerAnchor}
+        ownerLabel={data.label || 'Group'}
+        items={attachedSubMapBadges.map((b) => ({
+          id: b.subMapId,
+          title: b.title || `${data.label || 'Group'}'s Map`,
+          count: b.visibleSubCount,
+          playerVisible: b.playerVisible
+        }))}
+        hideSecrets={hideSecrets}
+        onSelect={(smId) => enterSubMap(id, smId)}
+        onClose={() => setSubMapPickerAnchor(null)}
+      />
 
       {/* Group Title Header Stack (Main Pill + Optional Standing / Quest / Quick Stat Sub-Badges) */}
       <div
@@ -811,9 +881,14 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
       >
         <div
           onDoubleClick={(e) => {
-            if (!attachedSubMapBadge) return
+            if (attachedSubMapBadges.length === 0) return
             e.stopPropagation()
-            enterSubMap(id)
+            if (attachedSubMapBadges.length === 1) {
+              enterSubMap(id, attachedSubMapBadges[0].subMapId)
+            } else {
+              const rect = e.currentTarget.getBoundingClientRect()
+              setSubMapPickerAnchor(rect)
+            }
           }}
           style={{
             backgroundColor: isDarkCanvas ? tint.headerBgDark : tint.headerBgLight,

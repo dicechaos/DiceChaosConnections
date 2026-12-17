@@ -9,7 +9,9 @@ import {
   CustomPerimeterPort,
   DndEdge,
   DndNode,
+  EntityNodeData,
   FieldDiffEntry,
+  LoreSectionKey,
   PerimeterAnchor,
   SubMapDocument
 } from '../types'
@@ -19,154 +21,43 @@ import {
   getDefaultLabelPortStyleForId,
   getDefaultPortStyleForId,
   getLabelBuiltinPortSpec,
-  isBuiltinPerimeterPortId,
   isBuiltinPortModified,
-  isLabelBuiltinPortId,
   isLabelBuiltinPortModified,
-  sanitizeCustomPortShape,
-  sanitizeCustomPortSize,
-  sanitizeCustomPortVisibility,
   sanitizePerimeterSide
 } from './graphPipeline'
-import { normalizeHexColor } from './colorUtils'
+import {
+  ALL_LORE_SECTIONS,
+  LORE_EDGE_SECTIONS,
+  LORE_SECTION_META,
+  sanitizeLoreCallouts,
+  sanitizeLoreSectionKey,
+  sanitizePortCollection
+} from './loreCalloutUtils'
+import { CAMPAIGN_FILE_FORMAT_ID } from '../../../shared/campaignFileUtils'
 
 export function sanitizeCustomPorts(
   raw: unknown,
   isGroup = false,
   hideSecrets = false
 ): CustomPerimeterPort[] | undefined {
-  if (!Array.isArray(raw) || raw.length === 0) return undefined
-  const seenIds = new Set<string>()
-  const cleaned: CustomPerimeterPort[] = []
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue
-    const id = typeof (item as any).id === 'string' ? (item as any).id.trim() : ''
-    if (!id || seenIds.has(id)) continue
-    seenIds.add(id)
-
-    const builtinSpec = getBuiltinPortSpec(id)
-    const defaults = getDefaultPortStyleForId(id, isGroup)
-    const side = sanitizePerimeterSide((item as any).side, builtinSpec?.side ?? 'right')
-    const rawOffset = Number((item as any).offset)
-    const offset = clampPerimeterOffset(
-      Number.isFinite(rawOffset) ? rawOffset : (builtinSpec?.offset ?? 0.5)
-    )
-    const disabled = Boolean(builtinSpec && (item as any).disabled)
-
-    if (!builtinSpec && Boolean((item as any).disabled)) {
-      continue
-    }
-
-    const visibility = sanitizeCustomPortVisibility((item as any).visibility, defaults.visibility)
-    const isPublic = visibility === 'public' && !disabled
-    const label =
-      (!hideSecrets || isPublic) &&
-      typeof (item as any).label === 'string' &&
-      (item as any).label.trim()
-        ? (item as any).label.trim()
-        : undefined
-    const shape =
-      !hideSecrets || isPublic
-        ? sanitizeCustomPortShape((item as any).shape, defaults.shape)
-        : defaults.shape
-    const color =
-      !hideSecrets || isPublic ? normalizeHexColor((item as any).color) : undefined
-    const size =
-      !hideSecrets || isPublic
-        ? sanitizeCustomPortSize((item as any).size, defaults.size)
-        : defaults.size
-    const effectiveVisibility = !hideSecrets || isPublic ? visibility : defaults.visibility
-    const showLabel = Boolean((!hideSecrets || isPublic) && (item as any).showLabel)
-
-    const entry: CustomPerimeterPort = {
-      id,
-      side,
-      offset,
-      ...(label ? { label } : {}),
-      ...(shape !== defaults.shape ? { shape } : {}),
-      ...(color ? { color } : {}),
-      ...(size !== defaults.size ? { size } : {}),
-      ...(effectiveVisibility !== defaults.visibility ? { visibility: effectiveVisibility } : {}),
-      ...(showLabel ? { showLabel: true } : {}),
-      ...(disabled ? { disabled: true } : {})
-    }
-
-    if (isBuiltinPerimeterPortId(id) && !isBuiltinPortModified(entry, isGroup)) {
-      continue
-    }
-
-    cleaned.push(entry)
-  }
-  return cleaned.length > 0 ? cleaned : undefined
+  return sanitizePortCollection(raw, {
+    getBuiltinSpec: getBuiltinPortSpec,
+    getDefaults: (id) => getDefaultPortStyleForId(id, isGroup),
+    isBuiltinModified: (entry) => isBuiltinPortModified(entry, isGroup),
+    hideSecrets
+  })
 }
 
 export function sanitizeLabelPorts(
   raw: unknown,
   hideSecrets = false
 ): CustomPerimeterPort[] | undefined {
-  if (!Array.isArray(raw) || raw.length === 0) return undefined
-  const seenIds = new Set<string>()
-  const cleaned: CustomPerimeterPort[] = []
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue
-    const id = typeof (item as any).id === 'string' ? (item as any).id.trim() : ''
-    if (!id || seenIds.has(id)) continue
-    seenIds.add(id)
-
-    const builtinSpec = getLabelBuiltinPortSpec(id)
-    const defaults = getDefaultLabelPortStyleForId(id)
-    const side = sanitizePerimeterSide((item as any).side, builtinSpec?.side ?? 'top')
-    const rawOffset = Number((item as any).offset)
-    const offset = clampPerimeterOffset(
-      Number.isFinite(rawOffset) ? rawOffset : (builtinSpec?.offset ?? 0.5)
-    )
-    const disabled = Boolean(builtinSpec && (item as any).disabled)
-
-    if (!builtinSpec && Boolean((item as any).disabled)) {
-      continue
-    }
-
-    const visibility = sanitizeCustomPortVisibility((item as any).visibility, defaults.visibility)
-    const isPublic = visibility === 'public' && !disabled
-    const label =
-      (!hideSecrets || isPublic) &&
-      typeof (item as any).label === 'string' &&
-      (item as any).label.trim()
-        ? (item as any).label.trim()
-        : undefined
-    const shape =
-      !hideSecrets || isPublic
-        ? sanitizeCustomPortShape((item as any).shape, defaults.shape)
-        : defaults.shape
-    const color =
-      !hideSecrets || isPublic ? normalizeHexColor((item as any).color) : undefined
-    const size =
-      !hideSecrets || isPublic
-        ? sanitizeCustomPortSize((item as any).size, defaults.size)
-        : defaults.size
-    const effectiveVisibility = !hideSecrets || isPublic ? visibility : defaults.visibility
-    const showLabel = Boolean((!hideSecrets || isPublic) && (item as any).showLabel)
-
-    const entry: CustomPerimeterPort = {
-      id,
-      side,
-      offset,
-      ...(label ? { label } : {}),
-      ...(shape !== defaults.shape ? { shape } : {}),
-      ...(color ? { color } : {}),
-      ...(size !== defaults.size ? { size } : {}),
-      ...(effectiveVisibility !== defaults.visibility ? { visibility: effectiveVisibility } : {}),
-      ...(showLabel ? { showLabel: true } : {}),
-      ...(disabled ? { disabled: true } : {})
-    }
-
-    if (isLabelBuiltinPortId(id) && !isLabelBuiltinPortModified(entry)) {
-      continue
-    }
-
-    cleaned.push(entry)
-  }
-  return cleaned.length > 0 ? cleaned : undefined
+  return sanitizePortCollection(raw, {
+    getBuiltinSpec: getLabelBuiltinPortSpec,
+    getDefaults: getDefaultLabelPortStyleForId,
+    isBuiltinModified: isLabelBuiltinPortModified,
+    hideSecrets
+  })
 }
 
 function sanitizePerimeterAnchor(
@@ -204,6 +95,87 @@ function formatBannerPositionX(raw: unknown): string {
   return `${normalized}%`
 }
 
+export function getNodeSubMapIds(
+  data?: Pick<EntityNodeData, 'subMapId' | 'subMapIds'> | null
+): string[] {
+  if (!data) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  const addId = (raw: unknown) => {
+    if (typeof raw !== 'string') return
+    const trimmed = raw.trim()
+    if (!trimmed || seen.has(trimmed)) return
+    seen.add(trimmed)
+    out.push(trimmed)
+  }
+  if (Array.isArray(data.subMapIds)) {
+    for (const id of data.subMapIds) addId(id)
+  }
+  if (typeof data.subMapId === 'string') {
+    const trimmed = data.subMapId.trim()
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed)
+      out.unshift(trimmed)
+    }
+  }
+  return out
+}
+
+export function withNodeSubMapIds(
+  data: EntityNodeData,
+  nextIds: ReadonlyArray<string>
+): EntityNodeData {
+  const { subMapId: _dropId, subMapIds: _dropArr, ...rest } = data
+  const seen = new Set<string>()
+  const clean: string[] = []
+  for (const raw of nextIds) {
+    if (typeof raw !== 'string') continue
+    const trimmed = raw.trim()
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    clean.push(trimmed)
+  }
+  if (clean.length === 0) return rest
+  return {
+    ...rest,
+    subMapIds: clean,
+    subMapId: clean[0]
+  }
+}
+
+export function getVisibleAttachedSubMaps(
+  ownerData: Pick<EntityNodeData, 'subMapId' | 'subMapIds' | 'isHidden'> | undefined,
+  subMaps: Record<string, SubMapDocument>,
+  hideSecrets: boolean
+): Array<{ subMap: SubMapDocument; visibleNodeCount: number }> {
+  if (!ownerData) return []
+  if (hideSecrets && ownerData.isHidden) return []
+  const ids = getNodeSubMapIds(ownerData)
+  const out: Array<{ subMap: SubMapDocument; visibleNodeCount: number }> = []
+  for (const id of ids) {
+    const sm = subMaps[id]
+    if (!sm) continue
+    if (hideSecrets && !sm.playerVisible) continue
+    const visibleNodeCount = hideSecrets
+      ? (sm.nodes || []).filter((n) => !n.data?.isHidden).length
+      : (sm.nodes || []).length
+    out.push({ subMap: sm, visibleNodeCount })
+  }
+  return out
+}
+
+export function resolveDefaultSubMapTitle(
+  ownerLabel: string,
+  existingSubMaps: ReadonlyArray<SubMapDocument>
+): string {
+  const base = `${ownerLabel}'s Map`
+  const used = new Set(existingSubMaps.map((sm) => (sm.title || '').trim().toLowerCase()))
+  if (!used.has(base.toLowerCase())) return base
+  let idx = 2
+  while (used.has(`${base} ${idx}`.toLowerCase())) idx++
+  return `${base} ${idx}`
+}
+
 export function cleanNodeForPersistence(node: DndNode): DndNode {
   const {
     isSearchFaded: _sf,
@@ -227,6 +199,7 @@ export function cleanNodeForPersistence(node: DndNode): DndNode {
       ? Math.round(restData.entityHeight)
       : undefined
   const sanitizedCustomPorts = sanitizeCustomPorts(restData.customPorts, isGroupNode, false)
+  const sanitizedLoreCallouts = sanitizeLoreCallouts(restData.loreCallouts, false)
   const sanitizedBannerPositionX = isGroupNode
     ? sanitizeBannerPositionX(restData.groupBannerPositionX)
     : undefined
@@ -234,9 +207,16 @@ export function cleanNodeForPersistence(node: DndNode): DndNode {
     entityWidth: _ew,
     entityHeight: _eh,
     customPorts: _cp,
+    loreCallouts: _lc,
     groupBannerPositionX: _gbpx,
+    subMapId: rawSubMapId,
+    subMapIds: rawSubMapIds,
     ...cleanRestData
   } = restData
+  const normalizedSubMapIds = getNodeSubMapIds({
+    subMapId: rawSubMapId,
+    subMapIds: rawSubMapIds
+  })
 
   return {
     id: node.id,
@@ -247,9 +227,13 @@ export function cleanNodeForPersistence(node: DndNode): DndNode {
     },
     data: {
       ...cleanRestData,
+      ...(normalizedSubMapIds.length > 0
+        ? { subMapIds: normalizedSubMapIds, subMapId: normalizedSubMapIds[0] }
+        : {}),
       ...(sanitizedEntityWidth !== undefined ? { entityWidth: sanitizedEntityWidth } : {}),
       ...(sanitizedEntityHeight !== undefined ? { entityHeight: sanitizedEntityHeight } : {}),
       ...(sanitizedCustomPorts ? { customPorts: sanitizedCustomPorts } : {}),
+      ...(sanitizedLoreCallouts ? { loreCallouts: sanitizedLoreCallouts } : {}),
       ...(sanitizedBannerPositionX !== undefined
         ? { groupBannerPositionX: sanitizedBannerPositionX }
         : {}),
@@ -267,12 +251,18 @@ export function cleanEdgeForPersistence(edge: DndEdge): DndEdge {
     diffStatus: _ds,
     sourceAnchor: rawSourceAnchor,
     targetAnchor: rawTargetAnchor,
+    sourceLoreSection: rawSourceLoreSection,
+    targetLoreSection: rawTargetLoreSection,
+    loreCallouts: rawLoreCallouts,
     labelPorts: rawLabelPorts,
     ...restData
   } = edge.data || {}
 
   const sanitizedSourceAnchor = sanitizePerimeterAnchor(rawSourceAnchor, 'right')
   const sanitizedTargetAnchor = sanitizePerimeterAnchor(rawTargetAnchor, 'left')
+  const sanitizedSourceLoreSection = sanitizeLoreSectionKey(rawSourceLoreSection, false)
+  const sanitizedTargetLoreSection = sanitizeLoreSectionKey(rawTargetLoreSection, false)
+  const sanitizedLoreCallouts = sanitizeLoreCallouts(rawLoreCallouts, false, LORE_EDGE_SECTIONS)
   const sanitizedLabelPorts = restData.label ? sanitizeLabelPorts(rawLabelPorts, false) : undefined
 
   return {
@@ -286,6 +276,9 @@ export function cleanEdgeForPersistence(edge: DndEdge): DndEdge {
       ...restData,
       ...(sanitizedSourceAnchor ? { sourceAnchor: sanitizedSourceAnchor } : {}),
       ...(sanitizedTargetAnchor ? { targetAnchor: sanitizedTargetAnchor } : {}),
+      ...(sanitizedSourceLoreSection ? { sourceLoreSection: sanitizedSourceLoreSection } : {}),
+      ...(sanitizedTargetLoreSection ? { targetLoreSection: sanitizedTargetLoreSection } : {}),
+      ...(sanitizedLoreCallouts ? { loreCallouts: sanitizedLoreCallouts } : {}),
       ...(sanitizedLabelPorts ? { labelPorts: sanitizedLabelPorts } : {})
     }
   }
@@ -357,6 +350,7 @@ export function serializeCampaign(params: {
   const cleanedSubMaps = cleanSubMapsRegistry(params.subMaps)
   const payload: CampaignFileV2 = {
     version: 2,
+    format: CAMPAIGN_FILE_FORMAT_ID,
     ...(params.edition === 'player' ? { edition: 'player' } : {}),
     campaignTitle: params.campaignTitle,
     canvasTheme: params.canvasTheme,
@@ -383,7 +377,7 @@ export function serializeCampaign(params: {
 
 /**
  * Exports a single nested `SubMapDocument` (plus any deeper nested descendant sub-maps it owns)
- * as a clean standalone `CampaignFileV2` `.json` file so players or DMs can open and edit it independently.
+ * as a clean standalone `CampaignFileV2` `.dcmind` file so players or DMs can open and edit it independently.
  */
 export function serializeSubMapAsStandaloneCampaign(params: {
   subMap: SubMapDocument
@@ -400,11 +394,12 @@ export function serializeSubMapAsStandaloneCampaign(params: {
 
   while (queue.length > 0) {
     const n = queue.shift()!
-    const childId = n.data?.subMapId
-    if (childId && !visited.has(childId) && registry[childId]) {
-      visited.add(childId)
-      nestedDescendants[childId] = cleanSubMapForPersistence(registry[childId])
-      queue.push(...(registry[childId].nodes || []))
+    for (const childId of getNodeSubMapIds(n.data)) {
+      if (!visited.has(childId) && registry[childId]) {
+        visited.add(childId)
+        nestedDescendants[childId] = cleanSubMapForPersistence(registry[childId])
+        queue.push(...(registry[childId].nodes || []))
+      }
     }
   }
 
@@ -686,7 +681,30 @@ export function computeNodeDiffFields(
     }
   }
 
+  const bPinned = formatPinnedBoxesSummary(b.loreCallouts, hideSecrets, ALL_LORE_SECTIONS)
+  const aPinned = formatPinnedBoxesSummary(a.loreCallouts, hideSecrets, ALL_LORE_SECTIONS)
+  if (bPinned !== aPinned) {
+    entries.push({
+      field: 'Pinned Lore Boxes',
+      before: bPinned,
+      after: aPinned
+    })
+  }
+
   return entries
+}
+
+function formatPinnedBoxesSummary(
+  rawCallouts: unknown,
+  hideSecrets: boolean,
+  allowedSections: readonly LoreSectionKey[]
+): string {
+  const clean = sanitizeLoreCallouts(rawCallouts, hideSecrets, allowedSections)
+  if (!clean) return 'None'
+  const labels = allowedSections
+    .filter((k) => Boolean(clean[k]?.visible))
+    .map((k) => LORE_SECTION_META[k].shortLabel)
+  return labels.length > 0 ? labels.join(', ') : 'None'
 }
 
 export function computeEdgeDiffFields(
@@ -752,6 +770,15 @@ export function computeEdgeDiffFields(
       })
     }
   }
+  const bPinned = formatPinnedBoxesSummary(b.loreCallouts, hideSecrets, LORE_EDGE_SECTIONS)
+  const aPinned = formatPinnedBoxesSummary(a.loreCallouts, hideSecrets, LORE_EDGE_SECTIONS)
+  if (bPinned !== aPinned) {
+    entries.push({
+      field: 'Pinned Lore Boxes',
+      before: bPinned,
+      after: aPinned
+    })
+  }
   return entries
 }
 
@@ -792,6 +819,7 @@ function nodeSignature(n: DndNode, hideSecrets: boolean): string {
     aliases: [...(d.aliases || [])],
     tags: [...(d.tags || [])],
     customPorts: sanitizeCustomPorts(d.customPorts, Boolean(d.isGroup), hideSecrets) || [],
+    loreCallouts: sanitizeLoreCallouts(d.loreCallouts, hideSecrets) || null,
     ...(hideSecrets
       ? {}
       : {
@@ -812,6 +840,9 @@ function edgeSignature(e: DndEdge, hideSecrets: boolean): string {
     targetCustomPort: e.targetHandle?.startsWith('cp-') ? e.targetHandle : null,
     sourceAnchor: sanitizePerimeterAnchor(d.sourceAnchor, 'right') || null,
     targetAnchor: sanitizePerimeterAnchor(d.targetAnchor, 'left') || null,
+    sourceLoreSection: sanitizeLoreSectionKey(d.sourceLoreSection, hideSecrets) || null,
+    targetLoreSection: sanitizeLoreSectionKey(d.targetLoreSection, hideSecrets) || null,
+    loreCallouts: sanitizeLoreCallouts(d.loreCallouts, hideSecrets, LORE_EDGE_SECTIONS) || null,
     labelPorts: sanitizeLabelPorts(d.labelPorts, hideSecrets) || null,
     label: d.label || '',
     color: d.color || '',

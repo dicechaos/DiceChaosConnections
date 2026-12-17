@@ -28,6 +28,7 @@ import {
 interface EdgeLabelProxyNodeData extends Partial<DndEdgeData> {
   edgeId?: string
   selected?: boolean
+  isInvisibleAnchor?: boolean
 }
 
 export interface EdgeLabelProxyNodeProps extends NodeProps {
@@ -182,6 +183,10 @@ function EdgeLabelProxyNodeComponent({
   }
 
   let customIdxCounter = 0
+
+  if (proxyData.isInvisibleAnchor) {
+    return <div className="w-full h-full pointer-events-none" aria-hidden="true" />
+  }
 
   return (
     <div className="w-full h-full pointer-events-none relative group">

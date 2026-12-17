@@ -13,15 +13,34 @@ const api = {
   askSaveNewMap: () => ipcRenderer.invoke('dialog:askSaveNewMap'),
   setDirtyState: (dirty: boolean) => ipcRenderer.send('campaign:setDirtyState', dirty),
 
-  // Player Handout .json & Party Notes Merge
+  // Player Handout .dcmind & Party Notes Merge
   savePlayerJson: (data: string, suggestedTitle?: string) =>
     ipcRenderer.invoke('dialog:savePlayerJson', data, suggestedTitle),
   importPartyNotesFile: () => ipcRenderer.invoke('dialog:importPartyNotesFile'),
+  consumePendingOpenFile: () => ipcRenderer.invoke('campaign:consumePendingOpenFile'),
+  onExternalFileOpened: (callback: (payload: { data: string; filePath: string }) => void) => {
+    const handler = (_: unknown, payload: { data: string; filePath: string }) => callback(payload)
+    ipcRenderer.on('campaign:externalFileOpened', handler)
+    return () => ipcRenderer.removeListener('campaign:externalFileOpened', handler)
+  },
+  onSaveBeforeExternalOpen: (callback: () => void) => {
+    const handler = () => callback()
+    ipcRenderer.on('trigger-save-before-external-open', handler)
+    return () => ipcRenderer.removeListener('trigger-save-before-external-open', handler)
+  },
+  confirmSaveBeforeExternalOpen: () => ipcRenderer.send('campaign:confirmSaveBeforeExternalOpen'),
 
   // Stacked Sub-Map Import / Export (never modifies active master campaign path)
   importSubMapFile: () => ipcRenderer.invoke('dialog:importSubMapFile'),
   exportSubMapFile: (data: string, suggestedTitle?: string) =>
     ipcRenderer.invoke('dialog:exportSubMapFile', data, suggestedTitle),
+
+  // Data Import Studio Pickers
+  pickObsidianFolder: () => ipcRenderer.invoke('dialog:pickObsidianFolder'),
+  pickImportFile: (kind: 'canvas' | 'csv' | 'text') =>
+    ipcRenderer.invoke('dialog:pickImportFile', kind),
+  saveCsvTemplate: (csvContent: string, suggestedName: string) =>
+    ipcRenderer.invoke('dialog:saveCsvTemplate', csvContent, suggestedName),
 
   // PNG & Campaign Dossiers (.md, Obsidian Vault, .pdf)
   savePng: (dataUrl: string, suggestedName?: string) =>
