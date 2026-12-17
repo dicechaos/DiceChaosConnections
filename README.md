@@ -28,8 +28,8 @@
 
 ## Download & Install
 
-1. Grab the latest installer (`dice-chaos-connections-1.2.0-setup.exe` or self-contained portable `dice-chaos-connections-1.2.0-win-x64-portable.zip`, plus macOS `.dmg` and Linux `.AppImage` / `.deb`) from **[GitHub Releases](https://github.com/dicechaos/DiceChaosConnections/releases/latest)**.
-2. Launch **`DiceChaosConnections.exe`**—it opens out of the box with an interactive ***The Hobbit: Eve of Five Armies*** showcase campaign (43 Overmap nodes across 7 group shapes + 8 nested maps, alongside a built-in ***Dune: Imperium of Arrakis*** multi-map showcase in `File ▾ → Load Showcase Map…`) and an opt-in **5-Step Feature Tour** (`Tour` button in the top bar).
+1. Grab the latest installer (`dice-chaos-connections-1.3.0-setup.exe` or self-contained portable `dice-chaos-connections-1.3.0-win-x64-portable.zip`, plus macOS `.dmg` and Linux `.AppImage` / `.deb`) from **[GitHub Releases](https://github.com/dicechaos/DiceChaosConnections/releases/latest)**.
+2. Launch **`DiceChaosConnections.exe`**—it opens out of the box with the 3-pass polished interactive ***The Hobbit: Eve of Five Armies*** showcase campaign (43 Overmap nodes across 7 group shapes + 8 nested maps + on-canvas Pinned Lore Boxes, alongside an expanded built-in ***Dune: Chronicles of Muad'Dib (Dune & Messiah)*** multi-map showcase with 57 Overmap nodes, 17 nested maps up to 3 levels deep, and 7 chapters in `File ▾ → Load Showcase Map…`) and an opt-in **5-Step Feature Tour** (`Tour` button in the top bar).
 
 > **Windows SmartScreen / macOS Gatekeeper Note:** Because builds are not yet signed with a commercial EV certificate:
 > - **Windows:** If *"Windows protected your PC"* appears on first launch, click **More info** -> **Run anyway**.
@@ -47,31 +47,33 @@
 - **Manual Card Resizing & Layer Stacking (`[` / `]`):** Drag corners/edges (`140×52 px` to `640×520 px`), batch-match dimensions across selected cards, and step overlapping cards *Forward*, *Backward*, *To Front* (`Ctrl+]`), or *To Back* (`Ctrl+[`) across a strict 5-band z-index pipeline so connection lines never sink behind group backgrounds.
 - **7 Shapes, Custom Colors & 40 Status Icons:** Customize shapes (*Rounded*, *Box*, *Sticky*, *Pill*, *Leaf*, *Arch*, *Oval*), background colors with automatic WCAG light/dark text contrast, and 40 TTRPG status markers (`Skull`, `Crown`, `Flame`, `Swords`, `Lock`, etc.).
 - **Edge-to-Edge ("Conspiracy") Links:** Connect entities *directly to another relationship pill* (`Alt+Drag` around label pill borders with entity-parity connection points), with directional/bidirectional arrowheads (`→`, `←`, `↔`), draggable spline waypoints, and movable labels.
+- **On-Canvas Pinned Lore Boxes (Entities & Connections):** Toggle any **Public**, **DM Secret**, **Party**, or **POV** lore block on an entity or connection onto the canvas as a movable, resizable lore card tied directly to the parent entity/connection in the underlying graph—with toggleable curved/straight/dashed/solid/dotted leader lines, curve waypoints, `Alt+Drag` perimeter port sliding, right-click context menu parity, inline editing, and clickable `[[Wiki-Links]]`.
 
 ### Connectable Group Regions & Factions
 - **True Connectable Containers (`Ctrl+G`) & 7 Group Shapes:** Group cities, factions, dungeon wards, or army hosts in **7 geometric frame shapes** (`Rounded`, `Sharp Box`, `Beveled Banner`, `Arch`, `Circle / Oval`, `Hexagon`, `Octagon`) with editable perimeter connection points, synchronized member + waypoint dragging, and position locking.
 - **Rich Region Styling & 2D Crest / Banner Framing:** 7 tabletop region tints + custom hex colors & opacity (`8%–50%`), crest badges or frame banners with **Size (`10%–100%`)**, **Fit** (`Fill` vs. `Fit Crest`), **Vertical** (`Top` / `Center` / `Bottom`), and **Horizontal** (`Left` / `Center` / `Right` + `0%–100%` slider) positioning, status markers, and 1-click **Tidy Grid** / **Fit Bounds** / **Select All**.
 
 ### Stacked / Nested ("Inception") Entity & Group Mind Maps
-- **Drill Into Any Entity or Group:** Right-click any character, faction, or region group to **Create Blank Sub-Map**, **Attach / Import Sub-Map (`.json`)**, or **Pack Members into Sub-Map…** (*Move Inside* with external link re-attachment onto the group frame, *Linked Copies*, or *Independent Copies*), with an empty-group portal button and Anchor group badge in the breadcrumb bar.
+- **Multiple Nested Sub-Maps per Entity & Group:** Attach one or more public or secret POV sub-maps to any character, faction, or region group (`Create Blank Sub-Map`, `Attach / Import Sub-Map (.dcmind / .json)` with `Attach as New`, `Merge Updates`, or `Replace Existing`, or `Pack Members into Sub-Map…`), browse up to 3 inline color-coded pills + `+N` overflow portal popover, reorder maps in the Sidebar (`↑`/`↓`), switch siblings directly from the Breadcrumb bar, and use Anchor group badges & empty-group portals cleanly.
 - **Live Overmap Entity Sync & Local POV Notes:** Auto-matches shared entities by **Name** and **Alias** on import (`Merge` or `Replace` modes), keeps core identity & lore live-synced with the Overmap (`↗ Overmap` quick-jump pill), preserves local sub-map layout plus private **`POV Notes (This Sub-Map Only)`**, lets you **Promote to Overmap** in 1 click, and prompts cleanly (**This Map Only** vs. **Delete From All Maps**) whenever deleting a linked entity.
-- **Global Search, `[[Wiki-Links]]` & Zero-Spoiler Privacy:** `Ctrl+K` search, `[[` autocomplete, backlinks, and rename refactoring span the Overmap and all accessible sub-maps; Private sub-maps are strictly stripped before reaching Player View, the 2nd-Screen Player TV, Player Handout `.json`s, or Player Dossiers, while Public sub-maps remain browsable and export neatly into Markdown, Obsidian (`Sub-Maps/<Owner>/`), and PDF dossiers.
+- **Global Search, `[[Wiki-Links]]` & Zero-Spoiler Privacy:** `Ctrl+K` search, `[[` autocomplete, backlinks, and rename refactoring span the Overmap and all accessible sub-maps; Private sub-maps are strictly stripped before reaching Player View, the 2nd-Screen Player TV, Player Handout `.dcmind` files, or Player Dossiers, while Public sub-maps remain browsable and export neatly into Markdown, Obsidian (`Sub-Maps/<Owner>/`), and PDF dossiers.
 
 ### TTRPG Sheets, Portraits & `[[Wiki-Links]]`
 - **Built-In + Custom Categories:** Ships with *PC*, *NPC*, *Location*, *Item*, *Organization*, and *Event*, plus unlimited custom categories mapped to 5 structured sheet archetypes (Party Standing, Ancestry, Class/Role, AC/HP, Voice Cue, Rarity, Attunement, Danger Tier, Quest Status, etc.).
 - **3-Tier Notes:** Separate **Public Lore**, **DM Secret Notes** (never exposed to players), and collaborative **Party Notes**.
-- **Self-Contained WebP Portraits:** Embedded directly inside your `.json` file (*Circular Token*, *Full-Bleed Card Banner*, or *Handout Only*) so campaigns stay single-file portable with zero broken image paths.
+- **Self-Contained WebP Portraits:** Embedded directly inside your `.dcmind` campaign file (*Circular Token*, *Full-Bleed Card Banner*, or *Handout Only*) so campaigns stay single-file portable with zero broken image paths and double-click open directly into the studio (with full legacy `.json` compatibility).
 - **Obsidian-Style `[[Wiki-Links]]` & Backlinks:** Type `[[` in any note for live autocomplete supporting `[[Aliases]]` and `[[Target|Display Text]]`, automatic rename refactoring across the entire graph, and an automatic **Mentioned-In Backlinks** panel.
 
 ### Zero-Spoiler 2nd-Screen Player Window & Home Conspiracy Edition
 - **Pop-Out Player Screen:** Dedicated secondary window for table TVs, projectors, or Discord/OBS screen-sharing. Hidden items, DM secrets, and non-public connection point labels are stripped *before* leaving the GM state.
 - **Live Table Controls:** Pause/resume live sync while making secret edits, sync the players' camera to your view, pop up cinematic **Spotlight Cards**, or tease **`???` Mystery Portraits** with 1-click *Reveal True Identity*.
-- **Two-Way Party Conspiracy Workflow:** Export a **Spoiler-Free Player Handout `.json`** for players to explore at home, add **Party Notes**, and pin **`Theory` Cards/Links**—then non-destructively **Merge Party Notes** back into your master DM file.
+- **Two-Way Party Conspiracy Workflow:** Export a **Spoiler-Free Player Handout `.dcmind`** for players to explore at home, add **Party Notes**, and pin **`Theory` Cards/Links**—then non-destructively **Merge Party Notes** back into your master DM file.
 
 ### Campaign Timeline ("Session Time Machine")
 - **Session Checkpoints & Visual Diffs:** Save snapshots after each session, preview past sessions safely in read-only mode, compare any two checkpoints with `+ New`, `~ Changed` (field-by-field before/after diffs), and `Removed` highlights, or restore a checkpoint to live.
 
-### Dossier Exports, Obsidian Vaults & High-DPI Posters
+### Dossier Exports, Data Import Studio & High-DPI Posters
+- **Import Data Studio (`File ▾ → Import Data…`):** Bootstrap or enrich maps in seconds from **Obsidian Vaults** (`.md` + YAML frontmatter + DM Secrets isolation + local portraits + toggleable `[[Wiki-Links]]`), **Obsidian JSON Canvas (`.canvas`)** with native positions/groups preserved, **CSV / TSV Spreadsheets** (Entities + Kumu-style Connections with column mapping & starter templates), or **Pasted Outlines & Mermaid Diagrams** (`flowchart` / `subgraph` / `mindmap`)—with **Clustered / Layered / Grid** auto-layout, smart Name/Alias merging into open space, and single-step `Ctrl+Z` undo.
 - Export in either **Player-Safe** or **Full DM** scope:
   - **Obsidian Vault Folder:** Markdown notes sorted by category with YAML frontmatter, native `[[Wiki-Links]]`, and extracted `assets/` art ready for Obsidian's Graph View.
   - **Markdown Compendium (`.md`)** & **Print-Styled Lorebook (`.pdf`)**.
@@ -103,7 +105,7 @@
 | **`Alt+←`** | Navigate up one level from a nested entity sub-map |
 | **`Alt+1` … `Alt+9`** | Fly camera to saved View Bookmark `1`–`9` |
 | **`M`** | Toggle corner MiniMap radar |
-| **`Ctrl+S` / `Ctrl+Shift+S`** | Save active `.json` / Save Campaign As new `.json` |
+| **`Ctrl+S` / `Ctrl+Shift+S`** | Save active campaign / Save Campaign As new `.dcmind` (supports legacy `.json`) |
 | **`Ctrl+Z` / `Ctrl+Y`** | Undo / Redo (50 steps) |
 | **`Ctrl+C` / `Ctrl+V` / `Ctrl+D`** | Copy, Paste, or Duplicate selection with internal links |
 | **`?`** | Open Studio Shortcuts, Tour & Starter Demo loader |
