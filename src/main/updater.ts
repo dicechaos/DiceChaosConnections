@@ -209,7 +209,7 @@ export function registerUpdaterIpc({
   getMainWindow,
   prepareForQuitAndInstall
 }: RegisterUpdaterOptions): void {
-  const currentVersion = normalizeVersionString(app.getVersion()) || '1.3.0'
+  const currentVersion = normalizeVersionString(app.getVersion()) || '1.4.0'
   const userAgent = `DiceChaosConnections/${currentVersion}`
   const capability = detectUpdateInstallMode()
 
