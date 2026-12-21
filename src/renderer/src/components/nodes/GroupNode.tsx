@@ -10,6 +10,7 @@ import {
   GroupBannerFit,
   GroupBannerPosition,
   GroupHeaderAlign,
+  GroupHeaderPosition,
   GroupPortraitMode,
   GroupShape,
   GroupTintKey,
@@ -33,6 +34,15 @@ import SubMapPickerPopover, {
   MAX_INLINE_SUBMAP_PILLS,
   selectEncodedAttachedSubMapBadges
 } from '../SubMapPickerPopover'
+import PortalLinksPopover, {
+  decodePortalLinks,
+  dispatchRequestAddPortalLink,
+  dispatchWarpPortal,
+  formatPortalChipTitle,
+  MAX_INLINE_PORTAL_CHIPS,
+  PORTAL_OVERFLOW_BTN_CLASS,
+  selectEncodedPortalLinks
+} from '../PortalLinksPopover'
 import {
   ArrowUpRight,
   Compass,
@@ -275,7 +285,7 @@ const groupShapeRadiusClass: Record<GroupShape, string> = {
   octagon: ''
 }
 
-function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
+function GroupNode({ id, data, selected, positionAbsoluteX, positionAbsoluteY }: NodeProps<DndNode>) {
   const {
     isPlayerView,
     campaignEdition,
@@ -319,9 +329,28 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
     () => decodeAttachedSubMapBadges(encodedSubMapBadges),
     [encodedSubMapBadges]
   )
+  const canAddPortal = !hideSecrets && activeSnapshotId === null
+  const rawPortalLinks = data.portalLinks
+  const encodedGroupPortals = useStore((s) =>
+    selectEncodedPortalLinks({
+      portalLinks: rawPortalLinks,
+      subMaps: s.subMaps,
+      rootNodes: s.rootNodes,
+      activeNodes: s.nodes,
+      isAtOvermap: s.activeMapStack.length === 0,
+      isPlayerView: s.isPlayerView,
+      campaignEdition: s.campaignEdition
+    })
+  )
+  const visibleGroupPortals = useMemo(
+    () => decodePortalLinks(encodedGroupPortals),
+    [encodedGroupPortals]
+  )
   const [subMapPickerAnchor, setSubMapPickerAnchor] = useState<DOMRect | null>(null)
+  const [portalPickerAnchor, setPortalPickerAnchor] = useState<DOMRect | null>(null)
+  const [isGroupHovered, setIsGroupHovered] = useState(false)
   const headerOverflowBtnRef = useRef<HTMLButtonElement>(null)
-  const emptyPortalBtnRef = useRef<HTMLButtonElement>(null)
+  const portalOverflowBtnRef = useRef<HTMLButtonElement>(null)
   const updateNodeInternals = useUpdateNodeInternals()
   const hasMountedRef = useRef(false)
 
@@ -382,7 +411,9 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
   const polygonClipPath = isPolygonShape
     ? formatCssClipPolygon(computeGroupPolygonPoints(groupShape, width, height, 0), width, height)
     : undefined
-  const headerAlign: GroupHeaderAlign = data.groupHeaderAlign || 'left'
+  const headerPosition: GroupHeaderPosition = data.groupHeaderPosition || 'top'
+  const headerAlign: GroupHeaderAlign =
+    data.groupHeaderAlign || (isCircleShape ? 'center' : 'left')
   const portraitMode: GroupPortraitMode = data.groupPortraitMode || 'badge'
   const hasCustomBannerCoverage =
     typeof data.groupBannerCoverage === 'number' && Number.isFinite(data.groupBannerCoverage)
@@ -413,10 +444,14 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
     !hideSecrets && Boolean(data.dmNotes?.trim() || f.dangerTier?.trim())
   const isTheoryGroup = Boolean(data.isPlayerCreated)
   const isFaded = Boolean(data.isSearchFaded || data.isDegreeFaded)
-  const isNarrowHeaderShape = isCircleShape || groupShape === 'hexagon' || groupShape === 'octagon'
   const hasAttachedSubMaps = attachedSubMapBadges.length > 0
   const hasSubBadges = Boolean(
-    disposition || questStatus || scopeBadge || dmQuickStats || (isNarrowHeaderShape && hasAttachedSubMaps)
+    hasAttachedSubMaps ||
+      visibleGroupPortals.length > 0 ||
+      disposition ||
+      questStatus ||
+      scopeBadge ||
+      dmQuickStats
   )
 
   const subMapPortalPill = hasAttachedSubMaps ? (
@@ -435,8 +470,8 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
           }}
           title={
             badge.playerVisible
-              ? `Open nested map "${badge.title || `${data.label || 'Group'}'s Map`}" (${badge.visibleSubCount} items · Player-Visible)`
-              : `Open nested map "${badge.title || `${data.label || 'Group'}'s Map`}" (${badge.visibleSubCount} items · Private DM Only)`
+              ? `Open nested map "${badge.title || `${data.label || 'Group'}'s Map`}"${badge.lensTag ? ` [${badge.lensTag}]` : ''} (${badge.visibleSubCount} items · Player-Visible)`
+              : `Open nested map "${badge.title || `${data.label || 'Group'}'s Map`}"${badge.lensTag ? ` [${badge.lensTag}]` : ''} (${badge.visibleSubCount} items · Private DM Only)`
           }
           aria-label={`Open ${badge.title || `${data.label || 'group'}'s`} nested map (${badge.visibleSubCount} items)`}
           className={cn(
@@ -545,19 +580,38 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
     )
   })()
 
+  const vEdgeClass =
+    headerPosition === 'bottom'
+      ? isCircleShape
+        ? 'bottom-4'
+        : 'bottom-2.5'
+      : isCircleShape
+        ? 'top-4'
+        : 'top-2.5'
+
   const headerPositionClass = isCircleShape
-    ? 'top-4 left-1/2 -translate-x-1/2 items-center max-w-[70%]'
+    ? headerAlign === 'left'
+      ? `${vEdgeClass} left-[16%] items-start max-w-[68%]`
+      : headerAlign === 'right'
+        ? `${vEdgeClass} right-[16%] items-end max-w-[68%]`
+        : `${vEdgeClass} left-1/2 -translate-x-1/2 items-center max-w-[70%]`
     : groupShape === 'hexagon'
       ? headerAlign === 'center'
-        ? 'top-2.5 left-1/2 -translate-x-1/2 items-center max-w-[52%]'
-        : 'top-2.5 items-start'
+        ? `${vEdgeClass} left-1/2 -translate-x-1/2 items-center max-w-[52%]`
+        : headerAlign === 'right'
+          ? `${vEdgeClass} items-end`
+          : `${vEdgeClass} items-start`
       : groupShape === 'octagon'
         ? headerAlign === 'center'
-          ? 'top-2.5 left-1/2 -translate-x-1/2 items-center'
-          : 'top-2.5 items-start'
+          ? `${vEdgeClass} left-1/2 -translate-x-1/2 items-center`
+          : headerAlign === 'right'
+            ? `${vEdgeClass} items-end`
+            : `${vEdgeClass} items-start`
         : headerAlign === 'center'
-          ? 'top-2.5 left-1/2 -translate-x-1/2 items-center max-w-[calc(100%-24px)]'
-          : 'top-2.5 left-3 items-start max-w-[calc(100%-24px)]'
+          ? `${vEdgeClass} left-1/2 -translate-x-1/2 items-center max-w-[calc(100%-24px)]`
+          : headerAlign === 'right'
+            ? `${vEdgeClass} right-3 items-end max-w-[calc(100%-24px)]`
+            : `${vEdgeClass} left-3 items-start max-w-[calc(100%-24px)]`
 
   const headerPositionStyle: React.CSSProperties | undefined =
     groupShape === 'hexagon' && headerAlign === 'left'
@@ -565,29 +619,48 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
           left: Math.round(width * 0.25) + 6,
           maxWidth: Math.max(120, Math.round(width * 0.5) - 12)
         }
-      : groupShape === 'octagon'
-        ? headerAlign === 'center'
-          ? { maxWidth: Math.max(120, Math.round(width - octCut * 2) - 16) }
-          : {
-              left: Math.round(octCut) + 8,
-              maxWidth: Math.max(120, Math.round(width - octCut * 2) - 16)
-            }
-        : undefined
+      : groupShape === 'hexagon' && headerAlign === 'right'
+        ? {
+            right: Math.round(width * 0.25) + 6,
+            maxWidth: Math.max(120, Math.round(width * 0.5) - 12)
+          }
+        : groupShape === 'octagon'
+          ? headerAlign === 'center'
+            ? { maxWidth: Math.max(120, Math.round(width - octCut * 2) - 16) }
+            : headerAlign === 'right'
+              ? {
+                  right: Math.round(octCut) + 8,
+                  maxWidth: Math.max(120, Math.round(width - octCut * 2) - 16)
+                }
+              : {
+                  left: Math.round(octCut) + 8,
+                  maxWidth: Math.max(120, Math.round(width - octCut * 2) - 16)
+                }
+          : undefined
 
   const statusPillStyle: React.CSSProperties | undefined = isCircleShape
-    ? { top: Math.round(height * 0.08), right: Math.round(width * 0.14) }
+    ? {
+        top: Math.round(height * 0.1464),
+        right: Math.round(width * 0.1464),
+        transform: 'translate(50%, -50%)'
+      }
     : groupShape === 'hexagon'
       ? { top: -12, right: Math.round(width * 0.24) }
       : groupShape === 'octagon'
         ? { top: -12, right: Math.round(octCut) + 6 }
         : undefined
 
+  const containerOpacity =
+    data.diffStatus === 'removed' ? 0.4 : isFaded ? 0.18 : data.isHidden ? 0.78 : 1
+
   return (
     <div
+      onMouseEnter={() => setIsGroupHovered(true)}
+      onMouseLeave={() => setIsGroupHovered(false)}
       style={{
         width,
         height,
-        opacity: data.diffStatus === 'removed' ? 0.4 : isFaded ? 0.18 : data.isHidden ? 0.78 : 1
+        opacity: containerOpacity
       }}
       className={cn('group relative select-none', radiusClass)}
     >
@@ -783,82 +856,6 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
         </div>
       )}
 
-      {/* Empty Portal Callout when group acts as a collapsed/dedicated sub-map gateway */}
-      {memberCount === 0 && attachedSubMapBadges.length > 0 && (() => {
-        const isSingle = attachedSubMapBadges.length === 1
-        const primary = attachedSubMapBadges[0]
-        const publicCount = attachedSubMapBadges.filter((b) => b.playerVisible).length
-        return (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4 z-10">
-            <button
-              ref={emptyPortalBtnRef}
-              type="button"
-              onMouseDown={(e) => e.stopPropagation()}
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation()
-                if (isSingle) {
-                  enterSubMap(id, primary.subMapId)
-                } else {
-                  const rect = (emptyPortalBtnRef.current || e.currentTarget).getBoundingClientRect()
-                  setSubMapPickerAnchor((prev) => (prev ? null : rect))
-                }
-              }}
-              title={
-                isSingle
-                  ? primary.playerVisible
-                    ? `Open nested map "${primary.title || `${data.label || 'Group'}'s Map`}" (${primary.visibleSubCount} items · Player-Visible)`
-                    : `Open nested map "${primary.title || `${data.label || 'Group'}'s Map`}" (${primary.visibleSubCount} items · Private DM Only)`
-                  : `Choose from ${attachedSubMapBadges.length} nested maps (${publicCount} public, ${attachedSubMapBadges.length - publicCount} private)`
-              }
-              aria-label={
-                isSingle
-                  ? `Open ${data.label || 'group'} nested map (${primary.visibleSubCount} items)`
-                  : `Choose from ${attachedSubMapBadges.length} nested maps for ${data.label || 'group'}`
-              }
-              style={{ borderColor }}
-              className={cn(
-                'pointer-events-auto nodrag nopan inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border shadow-sm transition-colors cursor-pointer max-w-[85%]',
-                isDarkCanvas
-                  ? 'bg-slate-900/90 hover:bg-slate-800 text-slate-100'
-                  : 'bg-white/92 hover:bg-slate-50 text-slate-800'
-              )}
-            >
-              <Layers
-                size={14}
-                aria-hidden="true"
-                className={
-                  isSingle
-                    ? primary.playerVisible
-                      ? 'text-emerald-600 dark:text-emerald-400 shrink-0'
-                      : 'text-indigo-600 dark:text-indigo-400 shrink-0'
-                    : 'text-sky-600 dark:text-sky-400 shrink-0'
-                }
-              />
-              <span className="text-xs font-bold truncate">
-                {isSingle
-                  ? primary.title || `${data.label || 'Group'}'s Map`
-                  : `${attachedSubMapBadges.length} Nested Maps`}
-              </span>
-              <span className="text-[11px] font-semibold opacity-75 shrink-0">
-                {isSingle
-                  ? `· ${primary.visibleSubCount} ${primary.visibleSubCount === 1 ? 'item' : 'items'}`
-                  : hideSecrets
-                    ? '· Choose Map'
-                    : `· ${publicCount} Public / ${attachedSubMapBadges.length - publicCount} DM`}
-              </span>
-              {isSingle && !primary.hideLocal && !primary.playerVisible && (
-                <EyeOff
-                  size={11}
-                  aria-hidden="true"
-                  className="text-amber-500 shrink-0"
-                />
-              )}
-            </button>
-          </div>
-        )
-      })()}
-
       <SubMapPickerPopover
         open={Boolean(subMapPickerAnchor)}
         anchorRect={subMapPickerAnchor}
@@ -867,17 +864,35 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
           id: b.subMapId,
           title: b.title || `${data.label || 'Group'}'s Map`,
           count: b.visibleSubCount,
-          playerVisible: b.playerVisible
+          playerVisible: b.playerVisible,
+          lensTag: b.lensTag,
+          lensColor: b.lensColor
         }))}
         hideSecrets={hideSecrets}
         onSelect={(smId) => enterSubMap(id, smId)}
         onClose={() => setSubMapPickerAnchor(null)}
       />
+      <PortalLinksPopover
+        open={Boolean(portalPickerAnchor)}
+        anchorRect={portalPickerAnchor}
+        triggerRef={portalOverflowBtnRef}
+        ownerLabel={data.label || 'Group'}
+        items={visibleGroupPortals}
+        hideSecrets={hideSecrets}
+        canAdd={canAddPortal}
+        onWarp={(pl) => dispatchWarpPortal(pl.targetSubMapId, pl.targetNodeId)}
+        onAddPortal={() => dispatchRequestAddPortalLink('node', id)}
+        onClose={() => setPortalPickerAnchor(null)}
+      />
 
-      {/* Group Title Header Stack (Main Pill + Optional Standing / Quest / Quick Stat Sub-Badges) */}
+      {/* Group Title Header Stack (Main Pill + Optional Sub-Map & Standing / Quest / Quick Stat Sub-Badges) */}
       <div
         style={headerPositionStyle}
-        className={cn('absolute flex flex-col gap-1 z-10', headerPositionClass)}
+        className={cn(
+          'absolute flex gap-1 z-10',
+          headerPosition === 'bottom' ? 'flex-col-reverse' : 'flex-col',
+          headerPositionClass
+        )}
       >
         <div
           onDoubleClick={(e) => {
@@ -955,7 +970,6 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
                 <span>Overmap</span>
               </button>
             )}
-            {!isNarrowHeaderShape && subMapPortalPill}
             {isTheoryGroup && (
               <span
                 title="Player Theory Group"
@@ -1021,10 +1035,69 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
           <div
             className={cn(
               'dcc-group-interactive flex flex-wrap items-center gap-1 max-w-full',
-              headerAlign === 'center' ? 'justify-center' : 'justify-start'
+              headerAlign === 'center'
+                ? 'justify-center'
+                : headerAlign === 'right'
+                  ? 'justify-end'
+                  : 'justify-start'
             )}
           >
-            {isNarrowHeaderShape && subMapPortalPill}
+            {subMapPortalPill}
+            {visibleGroupPortals.length > 0 && (
+              <span className="inline-flex items-center gap-1 max-w-full min-w-0">
+                {visibleGroupPortals.slice(0, MAX_INLINE_PORTAL_CHIPS).map((pl) => (
+                  <button
+                    key={pl.id}
+                    type="button"
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      dispatchWarpPortal(pl.targetSubMapId, pl.targetNodeId)
+                    }}
+                    title={formatPortalChipTitle(pl)}
+                    aria-label={`Warp to cross-map portal ${pl.label}`}
+                    className={cn(
+                      'nodrag nopan px-1.5 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white shadow-2xs inline-flex items-center gap-0.5 text-[9px] font-bold leading-tight tracking-wide transition-colors cursor-pointer min-w-0 max-w-36',
+                      pl.dmOnly
+                        ? 'border border-dashed border-amber-300'
+                        : 'border border-indigo-400/70'
+                    )}
+                  >
+                    <ArrowUpRight size={9} strokeWidth={2.5} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">{pl.label}</span>
+                    {!hideSecrets && (!pl.playerVisible || pl.dmOnly) && (
+                      <EyeOff
+                        size={8}
+                        strokeWidth={2.5}
+                        className="text-amber-300 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                ))}
+                {visibleGroupPortals.length > MAX_INLINE_PORTAL_CHIPS && (
+                  <button
+                    ref={portalOverflowBtnRef}
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={Boolean(portalPickerAnchor)}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      const rect = (portalOverflowBtnRef.current || e.currentTarget).getBoundingClientRect()
+                      setPortalPickerAnchor((prev) => (prev ? null : rect))
+                    }}
+                    title={`Show ${visibleGroupPortals.length - MAX_INLINE_PORTAL_CHIPS} more portal links (${visibleGroupPortals.length} total)`}
+                    aria-label={`Show all ${visibleGroupPortals.length} portal links on ${data.label || 'Group'}`}
+                    className={cn('dcc-group-interactive', PORTAL_OVERFLOW_BTN_CLASS)}
+                  >
+                    +{visibleGroupPortals.length - MAX_INLINE_PORTAL_CHIPS}
+                  </button>
+                )}
+              </span>
+            )}
             {disposition && groupDispositionMeta[disposition] && (
               <span
                 className={cn(
@@ -1090,6 +1163,10 @@ function GroupNode({ id, data, selected }: NodeProps<DndNode>) {
         isReadOnly={isReadOnly}
         isLocked={Boolean(data.isLocked)}
         isGroup
+        worldOrigin={{ x: positionAbsoluteX, y: positionAbsoluteY }}
+        headerPosition={headerPosition}
+        containerOpacity={containerOpacity}
+        isHostHovered={isGroupHovered}
       />
     </div>
   )

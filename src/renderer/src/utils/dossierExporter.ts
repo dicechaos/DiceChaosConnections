@@ -43,6 +43,7 @@ interface ResolvedRelation {
   isHidden: boolean
   isPlayerCreated: boolean
   publicNotes: string
+  rumorsNotes: string
   partyNotes: string
   dmNotes: string
 }
@@ -245,6 +246,7 @@ function prepareDossierModel(rawInput: DossierSourceInput, scope: DossierScope):
         isHidden: !!d.isHidden,
         isPlayerCreated: !!d.isPlayerCreated,
         publicNotes: d.publicNotes || '',
+        rumorsNotes: d.rumorsNotes || '',
         partyNotes: d.partyNotes || '',
         dmNotes: scope === 'dm' ? d.dmNotes || '' : ''
       })
@@ -262,6 +264,7 @@ function prepareDossierModel(rawInput: DossierSourceInput, scope: DossierScope):
         isHidden: !!d.isHidden,
         isPlayerCreated: !!d.isPlayerCreated,
         publicNotes: d.publicNotes || '',
+        rumorsNotes: d.rumorsNotes || '',
         partyNotes: d.partyNotes || '',
         dmNotes: scope === 'dm' ? d.dmNotes || '' : ''
       })
@@ -296,6 +299,7 @@ function prepareDossierModel(rawInput: DossierSourceInput, scope: DossierScope):
       )
       const hasNotes = Boolean(
         n.data.publicNotes?.trim() ||
+          n.data.rumorsNotes?.trim() ||
           n.data.partyNotes?.trim() ||
           (scope === 'dm' && n.data.dmNotes?.trim())
       )
@@ -482,6 +486,13 @@ export function generateMarkdownDossier(rawInput: DossierSourceInput, scope: Dos
         lines.push('')
       }
 
+      const rumors = scrubMissingWikiLinksMarkdown((d.rumorsNotes || '').trim(), model.allGlobalNodes, scope)
+      if (rumors) {
+        lines.push('> **Rumors & Whispers:**')
+        rumors.split('\n').forEach((l) => lines.push(`> ${l}`))
+        lines.push('')
+      }
+
       const party = scrubMissingWikiLinksMarkdown((d.partyNotes || '').trim(), model.allGlobalNodes, scope)
       if (party) {
         lines.push('> **Party Notes & Theories:**')
@@ -529,6 +540,9 @@ export function generateMarkdownDossier(rawInput: DossierSourceInput, scope: Dos
           lines.push(`- **${r.label}** ${r.arrowSymbol} ${targetWiki}${rf}`)
           if (r.publicNotes.trim()) {
             lines.push(`  - *Lore:* ${scrubMissingWikiLinksMarkdown(r.publicNotes.trim(), model.allGlobalNodes, scope)}`)
+          }
+          if (r.rumorsNotes.trim()) {
+            lines.push(`  - *Rumor:* ${scrubMissingWikiLinksMarkdown(r.rumorsNotes.trim(), model.allGlobalNodes, scope)}`)
           }
           if (r.partyNotes.trim()) {
             lines.push(`  - *Party Note:* ${scrubMissingWikiLinksMarkdown(r.partyNotes.trim(), model.allGlobalNodes, scope)}`)
@@ -602,6 +616,12 @@ export function generateMarkdownDossier(rawInput: DossierSourceInput, scope: Dos
             lines.push(snPub)
             lines.push('')
           }
+          const snRumors = scrubMissingWikiLinksMarkdown((sd.rumorsNotes || '').trim(), model.allGlobalNodes, scope)
+          if (snRumors) {
+            lines.push('> **Rumors & Whispers:**')
+            snRumors.split('\n').forEach((l) => lines.push(`> ${l}`))
+            lines.push('')
+          }
           const snParty = scrubMissingWikiLinksMarkdown((sd.partyNotes || '').trim(), model.allGlobalNodes, scope)
           if (snParty) {
             lines.push('> **Party Notes & Theories:**')
@@ -642,6 +662,9 @@ export function generateMarkdownDossier(rawInput: DossierSourceInput, scope: Dos
           lines.push(`- [[${sLabel}]] **${lbl}** ${arrow} [[${tLabel}]]`)
           if (se.data?.publicNotes?.trim()) {
             lines.push(`  - *Lore:* ${scrubMissingWikiLinksMarkdown(se.data.publicNotes.trim(), model.allGlobalNodes, scope)}`)
+          }
+          if (se.data?.rumorsNotes?.trim()) {
+            lines.push(`  - *Rumor:* ${scrubMissingWikiLinksMarkdown(se.data.rumorsNotes.trim(), model.allGlobalNodes, scope)}`)
           }
           if (se.data?.partyNotes?.trim()) {
             lines.push(`  - *Party Note:* ${scrubMissingWikiLinksMarkdown(se.data.partyNotes.trim(), model.allGlobalNodes, scope)}`)
@@ -814,6 +837,16 @@ export function generateObsidianVaultEntries(
       body.push('', '## Lore & Notes')
       body.push(pub || '*No public lore recorded yet.*')
 
+      const rumors = scrubMissingWikiLinksMarkdown(
+        (d.rumorsNotes || '').trim(),
+        model.allGlobalNodes,
+        scope,
+        stemByNodeId
+      )
+      if (rumors) {
+        body.push('', '## Rumors & Whispers', rumors)
+      }
+
       const party = scrubMissingWikiLinksMarkdown(
         (d.partyNotes || '').trim(),
         model.allGlobalNodes,
@@ -863,6 +896,11 @@ export function generateObsidianVaultEntries(
           if (r.publicNotes.trim()) {
             body.push(
               `  - ${scrubMissingWikiLinksMarkdown(r.publicNotes.trim(), model.allGlobalNodes, scope, stemByNodeId)}`
+            )
+          }
+          if (r.rumorsNotes.trim()) {
+            body.push(
+              `  - *Rumor:* ${scrubMissingWikiLinksMarkdown(r.rumorsNotes.trim(), model.allGlobalNodes, scope, stemByNodeId)}`
             )
           }
           if (r.partyNotes.trim()) {
@@ -1021,6 +1059,13 @@ export function generateObsidianVaultEntries(
             scrubMissingWikiLinksMarkdown(sd.povNotes.trim(), model.allGlobalNodes, scope, stemByNodeId)
           )
         }
+        if (sd.rumorsNotes?.trim()) {
+          body.push(
+            '',
+            '## Rumors & Whispers',
+            scrubMissingWikiLinksMarkdown(sd.rumorsNotes.trim(), model.allGlobalNodes, scope, stemByNodeId)
+          )
+        }
         if (sd.partyNotes?.trim()) {
           body.push(
             '',
@@ -1164,6 +1209,7 @@ export function generatePdfDossierHtml(rawInput: DossierSourceInput, scope: Doss
             model.allGlobalNodes,
             hideSecrets
           )
+          const rumorsHtml = renderParagraphsHtml(d.rumorsNotes || '', model.allGlobalNodes, hideSecrets)
           const partyHtml = renderParagraphsHtml(d.partyNotes || '', model.allGlobalNodes, hideSecrets)
           const dmHtml =
             scope === 'dm'
@@ -1236,6 +1282,11 @@ export function generatePdfDossierHtml(rawInput: DossierSourceInput, scope: Doss
                               formatInlineHtml(r.publicNotes.trim(), model.allGlobalNodes, hideSecrets)
                             )
                           }
+                          if (r.rumorsNotes.trim()) {
+                            notesParts.push(
+                              `<em>Rumor:</em> ${formatInlineHtml(r.rumorsNotes.trim(), model.allGlobalNodes, hideSecrets)}`
+                            )
+                          }
                           if (r.partyNotes.trim()) {
                             notesParts.push(
                               `<em>Party:</em> ${formatInlineHtml(r.partyNotes.trim(), model.allGlobalNodes, hideSecrets)}`
@@ -1305,6 +1356,14 @@ export function generatePdfDossierHtml(rawInput: DossierSourceInput, scope: Doss
               </div>
             </div>
             ${pubHtml ? `<div class="lore-block">${pubHtml}</div>` : ''}
+            ${
+              rumorsHtml
+                ? `<div class="callout party-callout" style="border-left-color:#0d9488;background:#f0fdfa;">
+                    <div class="callout-title" style="color:#0f766e;">Rumors &amp; Whispers</div>
+                    ${rumorsHtml}
+                  </div>`
+                : ''
+            }
             ${
               partyHtml
                 ? `<div class="callout party-callout">

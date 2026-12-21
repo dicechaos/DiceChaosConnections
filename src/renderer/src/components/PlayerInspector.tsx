@@ -8,14 +8,19 @@ import {
   SubMapDocument
 } from '../types'
 import { getVisibleAttachedSubMaps, MaterializedCampaignGraphs } from '../utils/subMapPipeline'
+import { getLensBadgeClasses } from '../utils/subMapLens'
+import { SiblingPovComparisonResult } from '../utils/siblingPovDiff'
 import { RichLoreView, WikiLinkTextarea } from './RichLoreView'
 import ConnectionsBacklinksSection from './ConnectionsBacklinksSection'
+import EntityPovMatrixSection from './EntityPovMatrixSection'
+import SiblingPovComparePanel from './SiblingPovComparePanel'
 import {
   X,
   ArrowRight,
   ArrowUpRight,
   VenetianMask,
   Globe,
+  MessageCircleQuestion,
   MessageSquareText,
   Eye,
   Edit3,
@@ -60,6 +65,8 @@ interface PlayerInspectorProps {
   onOpenSubMap?: (ownerNodeId: string, subMapId?: string) => void
   onNavigateGlobal?: (target: { nodeId?: string; edgeId?: string; mapPath: MapStackFrame[] }) => void
   onJumpCanonicalNode?: (canonicalNodeId: string) => void
+  siblingComparison?: SiblingPovComparisonResult | null
+  onOpenComparedMapB?: () => void
 }
 
 function DiffBreakdownCard({
@@ -170,7 +177,9 @@ export default function PlayerInspector({
   subMaps,
   onOpenSubMap,
   onNavigateGlobal,
-  onJumpCanonicalNode
+  onJumpCanonicalNode,
+  siblingComparison = null,
+  onOpenComparedMapB
 }: PlayerInspectorProps) {
   const [previewPartyLinks, setPreviewPartyLinks] = useState(false)
   const [expandedPlayerSubMaps, setExpandedPlayerSubMaps] = useState(false)
@@ -182,6 +191,7 @@ export default function PlayerInspector({
     const sourceNode = allNodes.find((n) => n.id === selectedEdge.source)
     const targetNode = allNodes.find((n) => n.id === selectedEdge.target)
     const publicText = data.publicNotes || ''
+    const rumorsText = data.rumorsNotes || ''
     const partyText = data.partyNotes || ''
     const dmText = !isPlayerView ? data.dmNotes || '' : ''
 
@@ -212,6 +222,54 @@ export default function PlayerInspector({
             diffEntries={diffEntries}
             compareLabel={diffCompareLabel}
           />
+          {siblingComparison && onOpenComparedMapB && (
+            <SiblingPovComparePanel
+              comparison={siblingComparison}
+              selectedEdge={selectedEdge}
+              onOpenMapB={onOpenComparedMapB}
+              onSelectNodeA={onNavigateToNode}
+            />
+          )}
+          {(() => {
+            const visiblePortals = (data.portalLinks || []).filter((pl) => {
+              if (isPlayerView && pl.dmOnly) return false
+              const tid = (pl.targetSubMapId || '').trim()
+              if (!tid) return false
+              if (tid === '__overmap__') return true
+              const sm = subMaps?.[tid]
+              return Boolean(sm && (!isPlayerView || sm.playerVisible))
+            })
+            if (visiblePortals.length === 0) return null
+            return (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {visiblePortals.map((pl) => {
+                  const isOvermap = pl.targetSubMapId === '__overmap__'
+                  const sm = !isOvermap ? subMaps?.[pl.targetSubMapId] : undefined
+                  const labelText = pl.label || (isOvermap ? 'Overmap' : sm?.title || 'Sub-Map')
+                  return (
+                    <button
+                      key={pl.id}
+                      type="button"
+                      onClick={() =>
+                        window.dispatchEvent(
+                          new CustomEvent('dcc:warp-portal', {
+                            detail: {
+                              targetSubMapId: pl.targetSubMapId,
+                              targetNodeId: pl.targetNodeId
+                            }
+                          })
+                        )
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-sm transition-colors cursor-pointer"
+                    >
+                      <ArrowUpRight size={13} aria-hidden="true" />
+                      <span className="truncate max-w-48">{labelText}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )
+          })()}
 
           <div className="text-xs text-slate-700 dark:text-slate-200 flex items-center justify-between gap-2 bg-slate-100 dark:bg-slate-700/70 p-2.5 rounded-md border border-slate-200 dark:border-slate-600">
             {sourceNode ? (
@@ -243,14 +301,28 @@ export default function PlayerInspector({
             <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
               <Globe size={12} /> Known Details
             </span>
-            <RichLoreView
-              text={publicText}
-              nodes={allNodes}
-              isPlayerView={isPlayerView}
-              onNavigateToNode={onNavigateToNode}
-              emptyText="No public details recorded for this relationship."
-            />
-          </div>
+              <RichLoreView
+                text={publicText}
+                nodes={allNodes}
+                isPlayerView={isPlayerView}
+                onNavigateToNode={onNavigateToNode}
+                emptyText="No public details recorded for this relationship."
+              />
+            </div>
+
+          {rumorsText.trim() && (
+            <div className="flex flex-col gap-1.5 p-3 rounded-lg bg-teal-50/85 dark:bg-teal-950/35 border border-teal-200 dark:border-teal-800/60">
+              <span className="text-xs font-bold text-teal-800 dark:text-teal-300 uppercase tracking-wider flex items-center gap-1.5">
+                <MessageCircleQuestion size={12} /> Rumors &amp; Whispers
+              </span>
+              <RichLoreView
+                text={rumorsText}
+                nodes={allNodes}
+                isPlayerView={isPlayerView}
+                onNavigateToNode={onNavigateToNode}
+              />
+            </div>
+          )}
 
           {/* Party Notes & Theories */}
           {(editablePartyNotes || partyText.trim()) && (
@@ -382,6 +454,7 @@ export default function PlayerInspector({
   const data = node.data
   const f = data.dndFields || {}
   const publicText = data.publicNotes ?? data.description ?? ''
+  const rumorsText = data.rumorsNotes || ''
   const partyText = data.partyNotes || ''
   const dmText = !isPlayerView ? data.dmNotes || '' : ''
   const isGroupNode = node.type === 'groupRegion' || Boolean(data.isGroup)
@@ -467,6 +540,14 @@ export default function PlayerInspector({
           diffEntries={diffEntries}
           compareLabel={diffCompareLabel}
         />
+        {siblingComparison && onOpenComparedMapB && (
+          <SiblingPovComparePanel
+            comparison={siblingComparison}
+            selectedNode={node}
+            onOpenMapB={onOpenComparedMapB}
+            onSelectNodeA={onNavigateToNode}
+          />
+        )}
 
         {/* Nested Sub-Map / Linked Overmap Quick Navigation */}
         {(() => {
@@ -474,7 +555,19 @@ export default function PlayerInspector({
             !isSnapshotPreview && onOpenSubMap && subMaps
               ? getVisibleAttachedSubMaps(data, subMaps, isPlayerView)
               : []
-          if (visibleSubMaps.length === 0 && !data.linkedEntityId) return null
+          const visiblePortals = !isSnapshotPreview
+            ? (data.portalLinks || []).filter((pl) => {
+                if (isPlayerView && pl.dmOnly) return false
+                const tid = (pl.targetSubMapId || '').trim()
+                if (!tid) return false
+                if (tid === '__overmap__') return true
+                const sm = subMaps?.[tid]
+                return Boolean(sm && (!isPlayerView || sm.playerVisible))
+              })
+            : []
+          if (visibleSubMaps.length === 0 && visiblePortals.length === 0 && !data.linkedEntityId) {
+            return null
+          }
           const maxInline = 3
           const shown = expandedPlayerSubMaps ? visibleSubMaps : visibleSubMaps.slice(0, maxInline)
           const remaining = Math.max(0, visibleSubMaps.length - shown.length)
@@ -491,6 +584,15 @@ export default function PlayerInspector({
                   <span>
                     Open {subMap.title || 'Nested Map'} ({visibleNodeCount})
                   </span>
+                  {subMap.lensTag && (
+                    <span
+                      className={`px-1.5 py-0 rounded-full border text-[9px] font-bold leading-tight ${getLensBadgeClasses(
+                        subMap.lensColor
+                      )}`}
+                    >
+                      {subMap.lensTag}
+                    </span>
+                  )}
                 </button>
               ))}
               {visibleSubMaps.length > maxInline && (
@@ -502,6 +604,31 @@ export default function PlayerInspector({
                   {expandedPlayerSubMaps ? 'Show fewer' : `+${remaining} more`}
                 </button>
               )}
+              {visiblePortals.map((pl) => {
+                const isOvermap = pl.targetSubMapId === '__overmap__'
+                const sm = !isOvermap ? subMaps?.[pl.targetSubMapId] : undefined
+                const labelText = pl.label || (isOvermap ? 'Overmap' : sm?.title || 'Sub-Map')
+                return (
+                  <button
+                    key={pl.id}
+                    type="button"
+                    onClick={() =>
+                      window.dispatchEvent(
+                        new CustomEvent('dcc:warp-portal', {
+                          detail: {
+                            targetSubMapId: pl.targetSubMapId,
+                            targetNodeId: pl.targetNodeId
+                          }
+                        })
+                      )
+                    }
+                    className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-sm transition-colors cursor-pointer"
+                  >
+                    <ArrowUpRight size={13} aria-hidden="true" />
+                    <span className="truncate max-w-48">{labelText}</span>
+                  </button>
+                )
+              })}
               {data.linkedEntityId && (
                 <button
                   type="button"
@@ -541,6 +668,16 @@ export default function PlayerInspector({
               {parentGroup.data.label}
             </button>
           </div>
+        )}
+
+        {!isSnapshotPreview && campaignGraphs && !isGroupNode && (
+          <EntityPovMatrixSection
+            node={node}
+            campaignGraphs={campaignGraphs}
+            activeMapId={activeMapId}
+            hideSecrets={isPlayerView}
+            onNavigateGlobal={onNavigateGlobal}
+          />
         )}
 
         {(data.statusIcons || []).length > 0 && (
@@ -676,6 +813,23 @@ export default function PlayerInspector({
             emptyText="No known lore available yet."
           />
         </div>
+
+        {rumorsText.trim() && (
+          <div className="flex flex-col gap-1.5 p-3 rounded-lg bg-teal-50/85 dark:bg-teal-950/35 border border-teal-200 dark:border-teal-800/60">
+            <span className="text-xs font-bold text-teal-800 dark:text-teal-300 uppercase tracking-wider flex items-center gap-1.5">
+              <MessageCircleQuestion size={12} /> Rumors &amp; Whispers
+            </span>
+            <RichLoreView
+              text={rumorsText}
+              nodes={allNodes}
+              globalNodes={globalNodes}
+              activeMapId={activeMapId}
+              onNavigateGlobal={onNavigateGlobal}
+              isPlayerView={isPlayerView}
+              onNavigateToNode={onNavigateToNode}
+            />
+          </div>
+        )}
 
         {/* Party Notes & Theories */}
         {(editablePartyNotes || partyText.trim()) && (

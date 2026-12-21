@@ -41,19 +41,22 @@ export function applyPerfModeAttribute(mode: CanvasPerfMode): void {
 /**
  * Determines whether React Flow viewport virtualization (`onlyRenderVisibleElements`)
  * should be enabled for the active map.
- * - Always `false` during PNG poster export so off-screen cards are captured cleanly.
- * - `auto`: enables automatically above 75 rendered nodes (avoids mid-pan mount/unmount churn
- *   on small/medium maps while keeping huge 100–400 node conspiracy boards smooth).
- * - `low-spec`: enables above 40 rendered nodes for weak integrated GPUs / older laptops.
- * - `quality`: enables only on extreme graphs (> 150 rendered nodes).
+ *
+ * Always returns `false`: `@xyflow/react` v12's internal `isEdgeVisible` culls edges
+ * solely by the bounding box of `sourceNode` and `targetNode`, ignoring custom
+ * waypoints (`data.waypoints`), dragged label offsets (`data.labelPos`), curved
+ * Bezier arches, and `EdgeLabelProxyNode` / Connection Lore Box attachments. Enabling
+ * it causes visible connection labels and curves to disappear when zooming into
+ * waypointed or curved arcs while leaving orphaned proxy handles and Lore tethers.
+ *
+ * Pan/zoom 60fps performance is instead handled outside React by `.dcc-viewport-moving`
+ * compositor fast-path, `contain: layout style`, `FastCanvasGrid`, `SharedEdgeMarkers`,
+ * `lazyEdgeProxies`, `Low-Spec` shadow/animation overrides, and Chromium's GPU tile culling.
  */
 export function shouldVirtualizeViewport(
-  renderedNodeCount: number,
-  perfMode: CanvasPerfMode,
-  isExportingRender = false
+  _renderedNodeCount: number,
+  _perfMode: CanvasPerfMode,
+  _isExportingRender = false
 ): boolean {
-  if (isExportingRender) return false
-  if (perfMode === 'low-spec') return renderedNodeCount > 40
-  if (perfMode === 'quality') return renderedNodeCount > 150
-  return renderedNodeCount > 75
+  return false
 }

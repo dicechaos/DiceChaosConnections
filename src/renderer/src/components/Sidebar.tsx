@@ -13,12 +13,14 @@ import {
   GroupBannerPosition,
   GroupBorderStyle,
   GroupHeaderAlign,
+  GroupHeaderPosition,
   GroupPortraitMode,
   GroupShape,
   ItemRarity,
   LabelBuiltinPortId,
   LoreSectionKey,
   MapStackFrame,
+  MetaLinkMarkerVariant,
   PartyDisposition,
   PerimeterSide,
   PortraitMode,
@@ -43,6 +45,7 @@ import {
   ArrowDownToLine,
   Files,
   Sparkles,
+  MessageCircleQuestion,
   MessageSquareText,
   HelpCircle,
   Tag,
@@ -73,8 +76,25 @@ import {
   Package,
   EyeOff,
   MapPin,
-  Unlink2
+  Unlink2,
+  Copy,
+  Compass
 } from 'lucide-react'
+import {
+  getLensBadgeClasses,
+  inferLensColorForTag,
+  SUBMAP_LENS_PRESETS
+} from '../utils/subMapLens'
+import {
+  getAllMetaLinkVerbs,
+  getMetaLinkVerbSpec,
+  isProxyMetaLink,
+  META_LINK_MARKER_VARIANTS
+} from '../utils/metaLinkVerbs'
+import { SiblingPovComparisonResult } from '../utils/siblingPovDiff'
+import EntityPovMatrixSection from './EntityPovMatrixSection'
+import SiblingPovComparePanel from './SiblingPovComparePanel'
+import { collectAccessibleMaps } from '../utils/subMapPipeline'
 import { availableIcons, getIconColor } from '../utils/icons'
 import {
   CUSTOM_PORT_SWATCHES,
@@ -83,7 +103,11 @@ import {
   normalizeHexColor,
   resolveDefaultNodePortAccent
 } from '../utils/colorUtils'
-import { OTHER_EDGE_FILTER_KEY, resolveEdgeFilterKey } from '../utils/edgeFilters'
+import {
+  META_LINK_FILTER_KEY,
+  OTHER_EDGE_FILTER_KEY,
+  resolveEdgeFilterKey
+} from '../utils/edgeFilters'
 import {
   computeNextDefaultWaypointPosition,
   CUSTOM_PORT_SHAPES,
@@ -117,7 +141,10 @@ import {
   sanitizeCustomPortSize,
   sanitizeCustomPortVisibility
 } from '../utils/graphPipeline'
-import { PortShapePreviewGlyph } from './nodes/CustomPerimeterHandles'
+import {
+  PortShapePreviewGlyph,
+  resolveEffectivePortLabelPlacement
+} from './nodes/CustomPerimeterHandles'
 import { compressImageFile } from '../utils/imageCompressor'
 import {
   computeEntityConnectionsAndBacklinks,
@@ -509,6 +536,35 @@ function PerimeterPortEditorRow({
                 </button>
               )}
             </div>
+
+            {port.showLabel && (
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                  Label Side
+                </span>
+                <div className="grid grid-cols-2 gap-1 w-32">
+                  {(['inside', 'outside'] as const).map((sideOpt) => {
+                    const active =
+                      resolveEffectivePortLabelPlacement(port, { isGroup: false }) === sideOpt
+                    return (
+                      <button
+                        key={sideOpt}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onUpdate({ labelPlacement: sideOpt }, true)}
+                        className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold capitalize transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-blue-600 text-white border-blue-500'
+                            : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {sideOpt}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -549,9 +605,13 @@ interface SidebarProps {
   onRequestDeleteGroupWithContents?: (groupId: string) => void
   onRequestUngroup?: (groupId: string) => void
   onRequestPackGroupToSubMap?: (groupId: string) => void
+  onRequestDuplicateSubMap?: (ownerNodeId: string, sourceSubMapId: string) => void
   onRequestImportSubMap?: (ownerNodeId: string, targetSubMapId?: string) => void
   onRequestExportSubMap?: (ownerNodeId: string, subMapId?: string) => void
   onJumpCanonicalNode?: (canonicalNodeId: string) => void
+  siblingComparison?: SiblingPovComparisonResult | null
+  onOpenComparedMapB?: () => void
+  onRequestAddPortalLink?: (target: { kind: 'node' | 'edge'; id: string }) => void
 }
 
 export default function Sidebar({
@@ -565,9 +625,13 @@ export default function Sidebar({
   onRequestDeleteGroupWithContents,
   onRequestUngroup,
   onRequestPackGroupToSubMap,
+  onRequestDuplicateSubMap,
   onRequestImportSubMap,
   onRequestExportSubMap,
-  onJumpCanonicalNode
+  onJumpCanonicalNode,
+  siblingComparison = null,
+  onOpenComparedMapB,
+  onRequestAddPortalLink
 }: SidebarProps) {
   const {
     campaignEdition,
@@ -586,6 +650,9 @@ export default function Sidebar({
     detachSubMap,
     reorderSubMaps,
     updateSubMapMeta,
+    removePortalLinkFromNode,
+    removePortalLinkFromEdge,
+    createReturnPortal,
     linkNodeToCanonical,
     unlinkNodeFromCanonical,
     promoteNodeToOvermap,
@@ -624,6 +691,10 @@ export default function Sidebar({
     addCustomEntityType,
     updateCustomEntityType,
     removeCustomEntityType,
+    customMetaVerbs,
+    addCustomMetaVerb,
+    updateCustomMetaVerb,
+    removeCustomMetaVerb,
     connectionPresets,
     saveConnectionPreset,
     deleteConnectionPreset
@@ -646,6 +717,16 @@ export default function Sidebar({
   const [lastAddedPortId, setLastAddedPortId] = useState<string | null>(null)
   const [labelPortsExpanded, setLabelPortsExpanded] = useState(false)
   const [lastAddedLabelPortId, setLastAddedLabelPortId] = useState<string | null>(null)
+  const [syncVerbStyle, setSyncVerbStyle] = useState(false)
+  const [verbEditorMode, setVerbEditorMode] = useState<'closed' | 'create' | 'edit'>('closed')
+  const [editingVerbId, setEditingVerbId] = useState<string | null>(null)
+  const [verbLabel, setVerbLabel] = useState('')
+  const [verbSymbol, setVerbSymbol] = useState('⚡')
+  const [verbColor, setVerbColor] = useState('#f59e0b')
+  const [verbLineStyle, setVerbLineStyle] = useState<'solid' | 'dashed' | 'dotted'>('dashed')
+  const [verbMarkerVariant, setVerbMarkerVariant] = useState<MetaLinkMarkerVariant>('weaponizes')
+  const [verbDescription, setVerbDescription] = useState('')
+  const [returnPortalNotice, setReturnPortalNotice] = useState<string | null>(null)
 
   // Confirmation modal state
   const [confirmState, setConfirmState] = useState<{
@@ -705,6 +786,10 @@ export default function Sidebar({
     singleSelectedNode &&
       (singleSelectedNode.type === 'groupRegion' || singleSelectedNode.data?.isGroup)
   )
+
+  useEffect(() => {
+    setReturnPortalNotice(null)
+  }, [singleSelectedNode?.id])
 
   const activeMapId =
     activeMapStack.length > 0 ? activeMapStack[activeMapStack.length - 1].subMapId : null
@@ -775,6 +860,12 @@ export default function Sidebar({
   useEffect(() => {
     if (edgeScrollRef.current) edgeScrollRef.current.scrollTop = 0
   }, [activeEdgeTab, selectedEdge?.id])
+
+  useEffect(() => {
+    setVerbEditorMode('closed')
+    setEditingVerbId(null)
+    setSyncVerbStyle(selectedEdge ? isProxyMetaLink(selectedEdge) : false)
+  }, [selectedEdge?.id])
 
   // Sync manual entity dimension draft inputs when selection or canvas resize changes
   useEffect(() => {
@@ -1090,10 +1181,64 @@ export default function Sidebar({
 
     const resolvedFilterKey = resolveEdgeFilterKey(selectedEdge, connectionPresets)
     const resolvedFilterName =
-      resolvedFilterKey === OTHER_EDGE_FILTER_KEY ? 'Other / Custom' : resolvedFilterKey
+      resolvedFilterKey === OTHER_EDGE_FILTER_KEY
+        ? 'Other / Custom'
+        : resolvedFilterKey === META_LINK_FILTER_KEY
+          ? 'Meta-Links'
+          : resolvedFilterKey
+    const isProxyEdge = isProxyMetaLink(selectedEdge)
+    const allMetaVerbs = getAllMetaLinkVerbs(customMetaVerbs)
+    const activeVerbSpec = getMetaLinkVerbSpec(data.metaVerb, customMetaVerbs)
+    const openCreateVerbEditor = () => {
+      setVerbEditorMode('create')
+      setEditingVerbId(null)
+      setVerbLabel('')
+      setVerbSymbol('⚡')
+      setVerbColor('#f59e0b')
+      setVerbLineStyle('dashed')
+      setVerbMarkerVariant('weaponizes')
+      setVerbDescription('')
+    }
+    const openEditVerbEditor = (spec: (typeof allMetaVerbs)[number]) => {
+      setVerbEditorMode('edit')
+      setEditingVerbId(spec.verb)
+      setVerbLabel(spec.label)
+      setVerbSymbol(spec.shortSymbol)
+      setVerbColor(spec.color)
+      setVerbLineStyle(spec.lineStyle)
+      setVerbMarkerVariant(spec.markerVariant)
+      setVerbDescription(spec.description === 'Custom campaign semantic verb' ? '' : spec.description)
+    }
+    const applyVerbSpecToEdge = (spec: (typeof allMetaVerbs)[number], forceSync?: boolean) => {
+      const doSync = forceSync ?? syncVerbStyle
+      const currentDir = data.direction || 'none'
+      const currentTrimmed = (data.label || '').trim()
+      const shouldSetLabel =
+        isProxyEdge &&
+        (!currentTrimmed ||
+          allMetaVerbs.some((v) => v.label.toLowerCase() === currentTrimmed.toLowerCase()))
+      updateEdgeData(
+        selectedEdge.id,
+        {
+          metaVerb: spec.verb,
+          ...(doSync
+            ? {
+                color: spec.color,
+                lineStyle: spec.lineStyle,
+                direction: 'forward'
+              }
+            : currentDir === 'none'
+              ? { direction: 'forward' }
+              : {}),
+          ...(shouldSetLabel ? { label: spec.label } : {})
+        },
+        true
+      )
+    }
 
     const hasEdgeNotes = Boolean(
       data.publicNotes?.trim() ||
+        data.rumorsNotes?.trim() ||
         data.partyNotes?.trim() ||
         (!isPlayerEdition && data.dmNotes?.trim())
     )
@@ -1192,6 +1337,18 @@ export default function Sidebar({
             </div>
           </div>
 
+          {/* Pinned Rashomon POV Diff (Visible Across All Edge Tabs) */}
+          {siblingComparison && onOpenComparedMapB && (
+            <div className="px-3 py-2 border-b border-violet-200/80 dark:border-violet-800/60 shrink-0 max-h-[38%] overflow-y-auto dcc-scroll-y dcc-surface-panel">
+              <SiblingPovComparePanel
+                comparison={siblingComparison}
+                selectedEdge={selectedEdge}
+                onOpenMapB={onOpenComparedMapB}
+                onSelectNodeA={onNavigateToNode}
+              />
+            </div>
+          )}
+
           {/* 3-Tab Bar (`Style` | `Routing` | `Notes`) */}
           <div
             ref={edgeTablistRef}
@@ -1242,6 +1399,325 @@ export default function Sidebar({
                 aria-labelledby={`${baseId}-edge-tab-style`}
                 className="p-4 flex flex-col gap-3.5 [&>*]:shrink-0"
               >
+                {!isPlayerEdition && (
+                  <details
+                    key={`verb-details-${selectedEdge.id}`}
+                    open={isProxyEdge || Boolean(data.metaVerb) || verbEditorMode !== 'closed'}
+                    className="group rounded-lg bg-purple-50/75 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800/70 overflow-hidden"
+                  >
+                    <summary className="list-none px-2.5 py-2 flex items-center justify-between gap-2 cursor-pointer select-none">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-purple-900 dark:text-purple-200">
+                        <ChevronRight
+                          size={12}
+                          aria-hidden="true"
+                          className="shrink-0 transition-transform group-open:rotate-90"
+                        />
+                        <span>Semantic Verb Tag</span>
+                      </span>
+                      {activeVerbSpec ? (
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[9.5px] font-extrabold uppercase border truncate max-w-44"
+                          style={{
+                            color: activeVerbSpec.color,
+                            borderColor: `${activeVerbSpec.color}66`,
+                            backgroundColor: `${activeVerbSpec.color}1a`
+                          }}
+                        >
+                          {activeVerbSpec.shortSymbol} {activeVerbSpec.label}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-semibold text-purple-600/80 dark:text-purple-300/80">
+                          Optional
+                        </span>
+                      )}
+                    </summary>
+                    <div className="px-2.5 pb-2.5 pt-1.5 border-t border-purple-200/70 dark:border-purple-800/60 flex flex-col gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <label className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-purple-900/90 dark:text-purple-200 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={syncVerbStyle}
+                            onChange={(e) => setSyncVerbStyle(e.target.checked)}
+                            className="rounded border-purple-300 dark:border-purple-700 accent-purple-600"
+                          />
+                          <span>Sync line color &amp; dashes</span>
+                        </label>
+                        <div className="flex items-center gap-2">
+                          {data.metaVerb && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateEdgeData(selectedEdge.id, { metaVerb: undefined }, true)
+                              }
+                              className="text-[10px] font-semibold text-purple-700 dark:text-purple-300 hover:underline cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              verbEditorMode === 'create'
+                                ? setVerbEditorMode('closed')
+                                : openCreateVerbEditor()
+                            }
+                            className="px-1.5 py-0.5 rounded bg-purple-600 hover:bg-purple-700 text-white text-[10px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                          >
+                            <Plus size={10} aria-hidden="true" />
+                            <span>Add Verb</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {activeVerbSpec && !syncVerbStyle && (
+                        <button
+                          type="button"
+                          onClick={() => applyVerbSpecToEdge(activeVerbSpec, true)}
+                          className="self-start text-[10px] font-semibold text-sky-700 dark:text-sky-300 hover:underline cursor-pointer"
+                        >
+                          Apply &lsquo;{activeVerbSpec.label}&rsquo; color &amp; dashes now
+                        </button>
+                      )}
+
+                      {verbEditorMode !== 'closed' && (
+                        <div className="p-2 rounded-md bg-white/90 dark:bg-slate-900/90 border border-purple-300/80 dark:border-purple-700/70 flex flex-col gap-2 text-[11px]">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-purple-900 dark:text-purple-200">
+                              {verbEditorMode === 'edit'
+                                ? 'Edit Custom Verb'
+                                : 'New Custom Semantic Verb'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setVerbEditorMode('closed')
+                                setEditingVerbId(null)
+                              }}
+                              className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                              aria-label="Close verb editor"
+                            >
+                              <X size={13} aria-hidden="true" />
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-[1fr_56px] gap-1.5">
+                            <input
+                              type="text"
+                              maxLength={28}
+                              value={verbLabel}
+                              onChange={(e) => setVerbLabel(e.target.value)}
+                              placeholder="e.g. Betrays, Binds, Shields"
+                              aria-label="Custom verb name"
+                              className="dcc-surface-input border rounded px-2 py-1 text-xs"
+                            />
+                            <input
+                              type="text"
+                              maxLength={4}
+                              value={verbSymbol}
+                              onChange={(e) => setVerbSymbol(e.target.value)}
+                              placeholder="⚡"
+                              aria-label="Custom verb symbol"
+                              className="dcc-surface-input border rounded px-1.5 py-1 text-xs text-center"
+                            />
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {['⚡', '✦', '✕', '☍', '◈', '⚔', '⛓', '👁', '🜂', '⛨'].map((glyph) => (
+                              <button
+                                key={glyph}
+                                type="button"
+                                onClick={() => setVerbSymbol(glyph)}
+                                className={`w-6 h-6 rounded border text-xs flex items-center justify-center cursor-pointer ${
+                                  verbSymbol === glyph
+                                    ? 'bg-purple-600 text-white border-purple-600'
+                                    : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+                                }`}
+                              >
+                                {glyph}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="grid grid-cols-[38px_1fr_1fr] gap-1.5 items-center">
+                            <input
+                              type="color"
+                              value={verbColor}
+                              onChange={(e) => setVerbColor(e.target.value)}
+                              aria-label="Custom verb color"
+                              className="w-full h-7 rounded border border-slate-300 dark:border-slate-600 cursor-pointer bg-transparent p-0"
+                            />
+                            <select
+                              value={verbLineStyle}
+                              onChange={(e) =>
+                                setVerbLineStyle(e.target.value as 'solid' | 'dashed' | 'dotted')
+                              }
+                              aria-label="Custom verb line style"
+                              className="dcc-surface-input border rounded px-1.5 py-1 text-[11px] [color-scheme:light] dark:[color-scheme:dark]"
+                            >
+                              <option value="solid">Solid</option>
+                              <option value="dashed">Dashed</option>
+                              <option value="dotted">Dotted</option>
+                            </select>
+                            <select
+                              value={verbMarkerVariant}
+                              onChange={(e) =>
+                                setVerbMarkerVariant(e.target.value as MetaLinkMarkerVariant)
+                              }
+                              aria-label="Custom verb arrowhead shape"
+                              className="dcc-surface-input border rounded px-1.5 py-1 text-[11px] [color-scheme:light] dark:[color-scheme:dark]"
+                            >
+                              {META_LINK_MARKER_VARIANTS.map((mv) => (
+                                <option key={mv.variant} value={mv.variant}>
+                                  {mv.glyph} {mv.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <input
+                            type="text"
+                            maxLength={140}
+                            value={verbDescription}
+                            onChange={(e) => setVerbDescription(e.target.value)}
+                            placeholder="Optional short tooltip description…"
+                            aria-label="Custom verb description"
+                            className="dcc-surface-input border rounded px-2 py-1 text-[11px]"
+                          />
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setVerbEditorMode('closed')
+                                setEditingVerbId(null)
+                              }}
+                              className="px-2 py-1 rounded border border-slate-300 dark:border-slate-600 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!verbLabel.trim()}
+                              onClick={() => {
+                                if (!verbLabel.trim()) return
+                                if (verbEditorMode === 'edit' && editingVerbId) {
+                                  updateCustomMetaVerb(editingVerbId, {
+                                    label: verbLabel,
+                                    shortSymbol: verbSymbol || '✦',
+                                    color: verbColor,
+                                    lineStyle: verbLineStyle,
+                                    markerVariant: verbMarkerVariant,
+                                    description: verbDescription || undefined
+                                  })
+                                  const updated = getMetaLinkVerbSpec(
+                                    editingVerbId,
+                                    useStore.getState().customMetaVerbs
+                                  )
+                                  if (updated && data.metaVerb === editingVerbId) {
+                                    applyVerbSpecToEdge(updated)
+                                  }
+                                } else {
+                                  const created = addCustomMetaVerb({
+                                    label: verbLabel,
+                                    shortSymbol: verbSymbol || '✦',
+                                    color: verbColor,
+                                    lineStyle: verbLineStyle,
+                                    markerVariant: verbMarkerVariant,
+                                    description: verbDescription || undefined
+                                  })
+                                  if (created) {
+                                    applyVerbSpecToEdge({
+                                      ...created,
+                                      description:
+                                        created.description || 'Custom campaign semantic verb',
+                                      isCustom: true
+                                    })
+                                  }
+                                }
+                                setVerbEditorMode('closed')
+                                setEditingVerbId(null)
+                              }}
+                              className="px-2.5 py-1 rounded bg-purple-600 hover:bg-purple-700 disabled:opacity-45 text-white text-[10.5px] font-bold cursor-pointer"
+                            >
+                              Save &amp; Apply
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {allMetaVerbs.map((spec) => {
+                          const active = data.metaVerb === spec.verb
+                          return (
+                            <div
+                              key={spec.verb}
+                              className={`flex items-stretch rounded-md border overflow-hidden transition-all ${
+                                spec.isCustom ? 'col-span-2 ' : ''
+                              }${
+                                active
+                                  ? 'text-white shadow-xs'
+                                  : 'bg-white dark:bg-slate-900/80 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                              }`}
+                              style={
+                                active
+                                  ? { backgroundColor: spec.color, borderColor: spec.color }
+                                  : { borderLeftWidth: 3, borderLeftColor: spec.color }
+                              }
+                            >
+                              <button
+                                type="button"
+                                title={spec.description}
+                                aria-pressed={active}
+                                onClick={() => applyVerbSpecToEdge(spec)}
+                                className="flex-1 min-w-0 px-2 py-1.5 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer text-left"
+                              >
+                                <span aria-hidden="true" className="shrink-0">
+                                  {spec.shortSymbol}
+                                </span>
+                                <span className="truncate">{spec.label}</span>
+                              </button>
+                              {spec.isCustom && (
+                                <div className="flex items-center pr-1 gap-0.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    title={`Edit "${spec.label}" verb`}
+                                    aria-label={`Edit ${spec.label} verb`}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      openEditVerbEditor(spec)
+                                    }}
+                                    className={`p-0.5 rounded cursor-pointer ${
+                                      active
+                                        ? 'hover:bg-white/25 text-white'
+                                        : 'hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                                    }`}
+                                  >
+                                    <Pencil size={10} aria-hidden="true" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title={`Delete "${spec.label}" verb`}
+                                    aria-label={`Delete ${spec.label} verb`}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      removeCustomMetaVerb(spec.verb)
+                                      if (editingVerbId === spec.verb) {
+                                        setVerbEditorMode('closed')
+                                        setEditingVerbId(null)
+                                      }
+                                    }}
+                                    className={`p-0.5 rounded cursor-pointer ${
+                                      active
+                                        ? 'hover:bg-white/25 text-white'
+                                        : 'hover:bg-red-100 dark:hover:bg-red-900/50 text-slate-400 hover:text-red-600 dark:hover:text-red-300'
+                                    }`}
+                                  >
+                                    <Trash2 size={10} aria-hidden="true" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  </details>
+                )}
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between">
                     <label
@@ -1274,6 +1750,7 @@ export default function Sidebar({
                         {p.label}
                       </option>
                     ))}
+                    <option value={META_LINK_FILTER_KEY}>Meta-Links</option>
                     <option value={OTHER_EDGE_FILTER_KEY}>Other / Custom</option>
                   </select>
                 </div>
@@ -2200,6 +2677,73 @@ export default function Sidebar({
                           updateEdgeData(selectedEdge.id, { publicNotes: val }, false)
                         }
                       />
+                      {data.loreCallouts?.public?.visible &&
+                        (!isPlayerEdition || Boolean(data.isPlayerCreated)) && (
+                          <input
+                            type="text"
+                            maxLength={140}
+                            value={data.loreCallouts.public.attribution || ''}
+                            onFocus={beginEditSession}
+                            onChange={(e) => {
+                              ensureHistoryOnce()
+                              updateLoreCalloutConfig(
+                                edgeProxyId,
+                                'public',
+                                { attribution: e.target.value },
+                                false
+                              )
+                            }}
+                            placeholder="— Epigraph Source / Attribution (optional)"
+                            className="dcc-surface-input border rounded px-2 py-1 text-[11px] font-serif italic"
+                          />
+                        )}
+                    </div>
+
+                    <div
+                      className={`flex flex-col gap-1 p-2.5 rounded-lg bg-teal-50/75 dark:bg-teal-950/25 border border-teal-200 dark:border-teal-800/60 ${
+                        highlightedSection === 'rumors' ? 'ring-2 ring-teal-500/70' : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <label className="text-xs font-bold text-teal-800 dark:text-teal-300 flex items-center gap-1.5 min-w-0 truncate">
+                          <MessageCircleQuestion size={12} className="shrink-0" aria-hidden="true" />
+                          <span className="truncate">Rumors &amp; Whispers</span>
+                        </label>
+                        {renderEdgeLoreMapToggle('rumors', 'Rumors')}
+                      </div>
+                      <WikiLinkTextarea
+                        rows={3}
+                        placeholder="Tavern gossip, bazaar whispers, unverified legends (visible to players)..."
+                        value={data.rumorsNotes || ''}
+                        nodes={nodes}
+                        globalNodes={globalNodes}
+                        activeMapId={activeMapId}
+                        hideSecrets={isPlayerEdition}
+                        onCommitStart={() => useStore.getState().pushHistory(true)}
+                        onChange={(val) =>
+                          updateEdgeData(selectedEdge.id, { rumorsNotes: val }, false)
+                        }
+                      />
+                      {data.loreCallouts?.rumors?.visible &&
+                        (!isPlayerEdition || Boolean(data.isPlayerCreated)) && (
+                          <input
+                            type="text"
+                            maxLength={140}
+                            value={data.loreCallouts.rumors.attribution || ''}
+                            onFocus={beginEditSession}
+                            onChange={(e) => {
+                              ensureHistoryOnce()
+                              updateLoreCalloutConfig(
+                                edgeProxyId,
+                                'rumors',
+                                { attribution: e.target.value },
+                                false
+                              )
+                            }}
+                            placeholder="— Rumor Source / Attribution (optional)"
+                            className="dcc-surface-input border rounded px-2 py-1 text-[11px] font-serif italic"
+                          />
+                        )}
                     </div>
 
                     <div
@@ -2256,6 +2800,112 @@ export default function Sidebar({
                         />
                       </div>
                     )}
+                    {/* Cross-Map Portal Chips on Edge */}
+                    <div className="flex flex-col gap-1.5 p-2.5 rounded-lg bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-indigo-900 dark:text-indigo-200 inline-flex items-center gap-1.5">
+                          <Compass size={12} className="text-indigo-500" aria-hidden="true" />
+                          Cross-Map Portals ({(data.portalLinks || []).length})
+                        </span>
+                        {!isPlayerEdition && onRequestAddPortalLink && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onRequestAddPortalLink({ kind: 'edge', id: selectedEdge.id })
+                            }
+                            className="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold cursor-pointer"
+                          >
+                            + Add Portal…
+                          </button>
+                        )}
+                      </div>
+                      {(data.portalLinks || []).length > 0 ? (
+                        <div className="flex flex-col gap-1">
+                          {(data.portalLinks || []).map((pl) => {
+                            const sm =
+                              pl.targetSubMapId !== '__overmap__'
+                                ? subMaps[pl.targetSubMapId]
+                                : undefined
+                            const titleText =
+                              pl.label ||
+                              (pl.targetSubMapId === '__overmap__'
+                                ? 'Overmap'
+                                : sm?.title || pl.targetSubMapId)
+                            return (
+                              <div
+                                key={pl.id}
+                                className="flex items-center justify-between gap-1.5 px-2 py-1 rounded bg-white/85 dark:bg-slate-900/70 border border-indigo-200/80 dark:border-indigo-800/60 text-[11px]"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    window.dispatchEvent(
+                                      new CustomEvent('dcc:warp-portal', {
+                                        detail: {
+                                          targetSubMapId: pl.targetSubMapId,
+                                          targetNodeId: pl.targetNodeId
+                                        }
+                                      })
+                                    )
+                                  }
+                                  className="truncate font-semibold text-indigo-700 dark:text-indigo-300 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <ArrowUpRight size={10} />
+                                  <span className="truncate">{titleText}</span>
+                                </button>
+                                {!isPlayerEdition && (
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      aria-pressed={Boolean(pl.dmOnly)}
+                                      title={
+                                        pl.dmOnly
+                                          ? 'DM-Only Shortcut (hidden from players, silences warning) — click to make public-eligible'
+                                          : 'Mark as DM-Only Shortcut (hides from players & silences warning)'
+                                      }
+                                      onClick={() =>
+                                        updateEdgeData(
+                                          selectedEdge.id,
+                                          {
+                                            portalLinks: (data.portalLinks || []).map((item) =>
+                                              item.id === pl.id
+                                                ? { ...item, dmOnly: !item.dmOnly || undefined }
+                                                : item
+                                            )
+                                          },
+                                          true
+                                        )
+                                      }
+                                      className={`px-1 py-0.5 rounded text-[9px] font-bold border cursor-pointer ${
+                                        pl.dmOnly
+                                          ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-400/70'
+                                          : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-300 dark:border-slate-700'
+                                      }`}
+                                    >
+                                      DM
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label={`Remove portal ${titleText}`}
+                                      onClick={() =>
+                                        removePortalLinkFromEdge(selectedEdge.id, pl.id)
+                                      }
+                                      className="text-slate-400 hover:text-rose-500 cursor-pointer"
+                                    >
+                                      <X size={11} />
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      ) : (
+                        <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                          Attach a jump chip straight onto this connection pill.
+                        </p>
+                      )}
+                    </div>
                   </div>
                 )
               })()}
@@ -2314,6 +2964,247 @@ export default function Sidebar({
     )
   }
 
+  // ==================== PORTAL GATEWAY INSPECTOR ====================
+  const candidatePortalNode = singleSelectedNode!
+  if (candidatePortalNode.type === 'portal' || candidatePortalNode.data?.isPortal) {
+    const pData = candidatePortalNode.data
+    const targetSmId = (pData.portalTargetSubMapId || '__overmap__').trim()
+    const accessibleMapsForPortal = collectAccessibleMaps(campaignGraphs, isPlayerEdition)
+    const selectedDestEntry = accessibleMapsForPortal.find(
+      (m) => (m.mapId || '__overmap__') === targetSmId
+    )
+    const arrivalNodes = (selectedDestEntry?.nodes || []).filter(
+      (n) => n.type !== 'portal' && !n.data?.isPortal
+    )
+    const canWarp = Boolean(selectedDestEntry)
+
+    return (
+      <>
+        <aside
+          aria-label="Portal gateway editor"
+          className={`h-full w-[352px] shrink-0 dcc-surface-panel dcc-panel-contain shadow-xl border-l z-20 flex flex-col ${className || ''}`}
+        >
+          <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-700/60 flex justify-between items-center dcc-chrome-bar shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <Compass size={16} className="text-indigo-500 shrink-0" aria-hidden="true" />
+              <h2 className="font-bold text-base text-slate-800 dark:text-slate-100 truncate">
+                Cross-Map Portal
+              </h2>
+            </div>
+            <button
+              type="button"
+              aria-label="Close portal editor"
+              className="p-1 rounded-md text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-[#1f2e54] cursor-pointer"
+              onClick={closeSidebar}
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="dcc-scroll-y p-4 flex flex-col gap-4 flex-1 min-h-0 overflow-y-auto">
+            <button
+              type="button"
+              disabled={!canWarp}
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent('dcc:warp-portal', {
+                    detail: {
+                      targetSubMapId: targetSmId,
+                      targetNodeId: pData.portalTargetNodeId
+                    }
+                  })
+                )
+              }
+              className="w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-45 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+            >
+              <Compass size={14} aria-hidden="true" />
+              <span>Warp to Destination Map</span>
+            </button>
+
+            {!isPlayerEdition && (
+              <button
+                type="button"
+                data-testid="create-return-portal-btn"
+                disabled={!canWarp}
+                onClick={() => {
+                  const res = createReturnPortal(candidatePortalNode.id)
+                  if (res.created) {
+                    setReturnPortalNotice(`Added return portal inside "${res.targetMapTitle}"`)
+                  } else if (res.alreadyExists) {
+                    setReturnPortalNotice(
+                      `Return portal already exists inside "${res.targetMapTitle}"`
+                    )
+                  }
+                }}
+                className="w-full py-1.5 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 disabled:opacity-45 text-indigo-800 dark:text-indigo-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <ArrowUpRight size={13} aria-hidden="true" />
+                <span>Create Return Portal</span>
+              </button>
+            )}
+            {returnPortalNotice && (
+              <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 rounded px-2 py-1">
+                {returnPortalNotice}
+              </p>
+            )}
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor={`${baseId}-portal-label`}
+                className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+              >
+                Portal Display Label
+              </label>
+              <input
+                id={`${baseId}-portal-label`}
+                type="text"
+                disabled={isPlayerEdition}
+                onFocus={beginEditSession}
+                value={pData.label || ''}
+                onChange={(e) => {
+                  ensureHistoryOnce()
+                  updateNodeData(candidatePortalNode.id, { label: e.target.value }, false)
+                }}
+                placeholder="Destination label…"
+                className="dcc-surface-input border rounded-md px-2.5 py-1.5 text-sm font-semibold"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor={`${baseId}-portal-target`}
+                className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+              >
+                Destination Map
+              </label>
+              <select
+                id={`${baseId}-portal-target`}
+                disabled={isPlayerEdition}
+                value={targetSmId}
+                onChange={(e) =>
+                  updateNodeData(
+                    candidatePortalNode.id,
+                    { portalTargetSubMapId: e.target.value, portalTargetNodeId: undefined },
+                    true
+                  )
+                }
+                className="dcc-surface-input border rounded-md px-2.5 py-1.5 text-xs font-semibold"
+              >
+                {accessibleMapsForPortal.map((m) => {
+                  const idVal = m.mapId || '__overmap__'
+                  const titleStr = m.mapId
+                    ? subMaps[m.mapId]?.title?.trim() || m.mapLabel
+                    : 'Overmap (Campaign Root)'
+                  return (
+                    <option key={idVal} value={idVal}>
+                      {titleStr}
+                      {!isPlayerEdition && m.mapId && !m.playerVisible ? ' [Private]' : ''}
+                    </option>
+                  )
+                })}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor={`${baseId}-portal-node`}
+                className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+              >
+                Arrival Entity (Optional)
+              </label>
+              <select
+                id={`${baseId}-portal-node`}
+                disabled={isPlayerEdition}
+                value={pData.portalTargetNodeId || ''}
+                onChange={(e) =>
+                  updateNodeData(
+                    candidatePortalNode.id,
+                    { portalTargetNodeId: e.target.value || undefined },
+                    true
+                  )
+                }
+                className="dcc-surface-input border rounded-md px-2.5 py-1.5 text-xs"
+              >
+                <option value="">Fit whole destination map</option>
+                {arrivalNodes.map((an) => (
+                  <option key={an.id} value={an.id}>
+                    {an.data?.label || an.id}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {!isPlayerEdition && (
+              <div className="flex flex-col gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-700/60">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(pData.portalDmOnly)}
+                    onChange={(e) =>
+                      updateNodeData(
+                        candidatePortalNode.id,
+                        { portalDmOnly: e.target.checked || undefined },
+                        true
+                      )
+                    }
+                  />
+                  <span>DM-Only Shortcut (silences audit warning)</span>
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(pData.isHidden)}
+                    onChange={(e) =>
+                      updateNodeData(candidatePortalNode.id, { isHidden: e.target.checked }, true)
+                    }
+                  />
+                  <span>Hidden from Players (DM Only)</span>
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(pData.isLocked)}
+                    onChange={(e) => toggleNodeLock([candidatePortalNode.id], e.target.checked)}
+                  />
+                  <span>Lock Position on Canvas</span>
+                </label>
+              </div>
+            )}
+          </div>
+
+          {!isPlayerEdition && (
+            <div className="shrink-0 px-4 py-2.5 border-t border-slate-200/80 dark:border-slate-700/60 dcc-chrome-bar flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() =>
+                  setConfirmState({
+                    title: 'Delete Portal Gateway?',
+                    message: `Remove portal "${pData.label || 'Cross-Map Portal'}" from this map?`,
+                    confirmLabel: 'Delete Portal',
+                    onConfirm: () => deleteNode(candidatePortalNode.id)
+                  })
+                }
+                className="px-3 py-1.5 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 hover:bg-red-100 rounded-md text-xs font-bold border border-red-200 dark:border-red-800/60 cursor-pointer inline-flex items-center gap-1"
+              >
+                <Trash2 size={12} aria-hidden="true" />
+                <span>Delete</span>
+              </button>
+            </div>
+          )}
+        </aside>
+        <ConfirmModal
+          open={confirmState !== null}
+          title={confirmState?.title || ''}
+          message={confirmState?.message || ''}
+          confirmLabel={confirmState?.confirmLabel}
+          secondaryAction={confirmState?.secondaryAction}
+          onConfirm={() => confirmState?.onConfirm()}
+          onCancel={() => setConfirmState(null)}
+        />
+      </>
+    )
+  }
+
   // ==================== SINGLE NODE / GROUP INSPECTOR ====================
   const node = singleSelectedNode!
   const data = node.data
@@ -2321,7 +3212,10 @@ export default function Sidebar({
   const publicValue = data.publicNotes ?? data.description ?? ''
   const dmValue = data.dmNotes || ''
   const hasAnyLore = Boolean(
-    publicValue.trim() || data.partyNotes?.trim() || (!isPlayerEdition && dmValue.trim())
+    publicValue.trim() ||
+      data.rumorsNotes?.trim() ||
+      data.partyNotes?.trim() ||
+      (!isPlayerEdition && dmValue.trim())
   )
 
   const groupContainers = nodes.filter(
@@ -2862,6 +3756,45 @@ export default function Sidebar({
                             </button>
                           )}
                         </div>
+
+                        {port.showLabel && (
+                          <div className="flex items-center justify-between gap-2 pt-0.5">
+                            <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                              Label Side
+                            </span>
+                            <div className="grid grid-cols-2 gap-1 w-32">
+                              {(['inside', 'outside'] as const).map((sideOpt) => {
+                                const active =
+                                  resolveEffectivePortLabelPlacement(port, {
+                                    isGroup: isGroupInspector,
+                                    headerPosition: node.data.groupHeaderPosition
+                                  }) === sideOpt
+                                return (
+                                  <button
+                                    key={sideOpt}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() =>
+                                      updateCustomPort(
+                                        node.id,
+                                        port.id,
+                                        { labelPlacement: sideOpt },
+                                        true
+                                      )
+                                    }
+                                    className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold capitalize transition-colors cursor-pointer ${
+                                      active
+                                        ? 'bg-blue-600 text-white border-blue-500'
+                                        : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                    }`}
+                                  >
+                                    {sideOpt}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -3151,6 +4084,90 @@ export default function Sidebar({
             }
           />
         )}
+        {data.loreCallouts?.public?.visible &&
+          (!isPlayerEdition || Boolean(data.isPlayerCreated)) && (
+            <input
+              type="text"
+              maxLength={140}
+              value={data.loreCallouts.public.attribution || ''}
+              onFocus={beginEditSession}
+              onChange={(e) => {
+                ensureHistoryOnce()
+                updateLoreCalloutConfig(
+                  node.id,
+                  'public',
+                  { attribution: e.target.value },
+                  false
+                )
+              }}
+              placeholder="— Epigraph Source / Attribution (optional)"
+              className="dcc-surface-input border rounded px-2 py-1 text-[11px] font-serif italic"
+            />
+          )}
+      </div>
+
+      {/* Rumors & Whispers (Player-Visible, Distinct from Confirmed Public Lore) */}
+      <div
+        className={`flex flex-col gap-1 p-2.5 rounded-lg bg-teal-50/75 dark:bg-teal-950/25 border border-teal-200 dark:border-teal-800/60 ${
+          activeLoreTarget?.parentId === node.id && activeLoreTarget.section === 'rumors'
+            ? 'ring-2 ring-teal-500/70'
+            : ''
+        }`}
+      >
+        <div className="flex items-center justify-between gap-1.5">
+          <label className="text-xs font-bold text-teal-800 dark:text-teal-300 flex items-center gap-1.5 min-w-0 truncate">
+            <MessageCircleQuestion size={12} className="shrink-0" aria-hidden="true" />{' '}
+            <span className="truncate">
+              {data.linkedEntityId ? 'Rumors & Whispers (Synced)' : 'Rumors & Whispers'}
+            </span>
+          </label>
+          {renderLoreMapToggle('rumors', 'Rumors')}
+        </div>
+        {previewLore ? (
+          <RichLoreView
+            text={data.rumorsNotes || ''}
+            attribution={data.loreCallouts?.rumors?.attribution}
+            nodes={nodes}
+            globalNodes={globalNodes}
+            activeMapId={activeMapId}
+            onNavigateGlobal={onNavigateGlobal}
+            isPlayerView={isPlayerEdition}
+            onNavigateToNode={onNavigateToNode}
+            emptyText="No rumors or whispers recorded."
+          />
+        ) : (
+          <WikiLinkTextarea
+            rows={3}
+            placeholder="Unverified gossip, bazaar whispers, legends... Visible to players!"
+            value={data.rumorsNotes || ''}
+            nodes={nodes}
+            globalNodes={globalNodes}
+            activeMapId={activeMapId}
+            hideSecrets={isPlayerEdition}
+            onCommitStart={() => useStore.getState().pushHistory(true)}
+            onChange={(val) => updateNodeData(node.id, { rumorsNotes: val }, false)}
+          />
+        )}
+        {data.loreCallouts?.rumors?.visible &&
+          (!isPlayerEdition || Boolean(data.isPlayerCreated)) && (
+            <input
+              type="text"
+              maxLength={140}
+              value={data.loreCallouts.rumors.attribution || ''}
+              onFocus={beginEditSession}
+              onChange={(e) => {
+                ensureHistoryOnce()
+                updateLoreCalloutConfig(
+                  node.id,
+                  'rumors',
+                  { attribution: e.target.value },
+                  false
+                )
+              }}
+              placeholder="— Rumor Source / Attribution (optional)"
+              className="dcc-surface-input border rounded px-2 py-1 text-[11px] font-serif italic"
+            />
+          )}
       </div>
 
       {/* Party Notes & Theories */}
@@ -3308,6 +4325,116 @@ export default function Sidebar({
     return null
   }
 
+  const renderNodePortalLinksSection = () => {
+    const portalList = data.portalLinks || []
+    return (
+      <div className="flex flex-col gap-1.5 p-2.5 rounded-lg bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-bold text-indigo-900 dark:text-indigo-200 inline-flex items-center gap-1.5">
+            <Compass size={12} className="text-indigo-500" aria-hidden="true" />
+            Cross-Map Portals ({portalList.length})
+          </span>
+          {!isPlayerEdition && onRequestAddPortalLink && (
+            <button
+              type="button"
+              onClick={() => onRequestAddPortalLink({ kind: 'node', id: node.id })}
+              className="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold cursor-pointer"
+            >
+              + Add Portal…
+            </button>
+          )}
+        </div>
+        {portalList.length > 0 ? (
+          <div className="flex flex-col gap-1">
+            {portalList.map((pl) => {
+              const isOvermap = pl.targetSubMapId === '__overmap__'
+              const sm = !isOvermap ? subMaps[pl.targetSubMapId] : undefined
+              const isPrivateTarget = !isOvermap && sm && !sm.playerVisible
+              const titleText =
+                pl.label || (isOvermap ? 'Overmap' : sm?.title || pl.targetSubMapId)
+              return (
+                <div
+                  key={pl.id}
+                  className="flex items-center justify-between gap-1.5 px-2 py-1 rounded bg-white/85 dark:bg-slate-900/70 border border-indigo-200/80 dark:border-indigo-800/60 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      window.dispatchEvent(
+                        new CustomEvent('dcc:warp-portal', {
+                          detail: {
+                            targetSubMapId: pl.targetSubMapId,
+                            targetNodeId: pl.targetNodeId
+                          }
+                        })
+                      )
+                    }
+                    className="truncate font-semibold text-indigo-700 dark:text-indigo-300 hover:underline inline-flex items-center gap-1 cursor-pointer min-w-0"
+                  >
+                    <ArrowUpRight size={10} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">{titleText}</span>
+                    {!isPlayerEdition && isPrivateTarget && (
+                      <EyeOff
+                        size={10}
+                        className="text-amber-500 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                  {!isPlayerEdition && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        aria-pressed={Boolean(pl.dmOnly)}
+                        title={
+                          pl.dmOnly
+                            ? 'DM-Only Shortcut (hidden from players, silences warning) — click to make public-eligible'
+                            : 'Mark as DM-Only Shortcut (hides from players & silences warning)'
+                        }
+                        onClick={() =>
+                          updateNodeData(
+                            node.id,
+                            {
+                              portalLinks: (data.portalLinks || []).map((item) =>
+                                item.id === pl.id
+                                  ? { ...item, dmOnly: !item.dmOnly || undefined }
+                                  : item
+                              )
+                            },
+                            true
+                          )
+                        }
+                        className={`px-1 py-0.5 rounded text-[9px] font-bold border cursor-pointer ${
+                          pl.dmOnly
+                            ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-400/70'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-300 dark:border-slate-700'
+                        }`}
+                      >
+                        DM
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove portal ${titleText}`}
+                        onClick={() => removePortalLinkFromNode(node.id, pl.id)}
+                        className="text-slate-400 hover:text-rose-500 cursor-pointer shrink-0"
+                      >
+                        <X size={11} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+            Link directly to any other sub-map branch across your atlas.
+          </p>
+        )}
+      </div>
+    )
+  }
+
   const renderNestedMapSection = () => {
     const canModify = !isPlayerEdition || Boolean(data.isPlayerCreated)
     const visibleAttachedMaps = getVisibleAttachedSubMaps(data, subMaps, isPlayerEdition)
@@ -3399,6 +4526,15 @@ export default function Sidebar({
                           </>
                         )}
                       </span>
+                      {subMap.lensTag && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded-full border text-[9px] font-bold shrink-0 ${getLensBadgeClasses(
+                            subMap.lensColor
+                          )}`}
+                        >
+                          {subMap.lensTag}
+                        </span>
+                      )}
                       <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
                         {subMap.nodes.length} {subMap.nodes.length === 1 ? 'entity' : 'entities'} ·{' '}
                         {subMap.edges.length}{' '}
@@ -3457,6 +4593,56 @@ export default function Sidebar({
                     </div>
                   )}
 
+                  {canModify && (
+                    <div className="flex flex-col gap-1 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {SUBMAP_LENS_PRESETS.slice(0, 5).map((preset) => {
+                          const active =
+                            (subMap.lensTag || '').trim().toLowerCase() ===
+                            preset.label.toLowerCase()
+                          return (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() =>
+                                updateSubMapMeta(subMap.id, {
+                                  lensTag: active ? '' : preset.label,
+                                  lensColor: active ? undefined : preset.color
+                                })
+                              }
+                              className={`px-1.5 py-0 rounded-full border text-[9px] font-bold transition-all cursor-pointer ${getLensBadgeClasses(
+                                preset.color
+                              )} ${active ? 'ring-1 ring-sky-500' : 'opacity-65 hover:opacity-100'}`}
+                            >
+                              {preset.label}
+                            </button>
+                          )
+                        })}
+                        <input
+                          type="text"
+                          maxLength={24}
+                          aria-label={`Lens tag for ${displayTitle}`}
+                          placeholder="Custom lens…"
+                          value={subMap.lensTag ?? ''}
+                          onFocus={beginEditSession}
+                          onChange={(e) => {
+                            ensureHistoryOnce()
+                            const val = e.target.value
+                            updateSubMapMeta(
+                              subMap.id,
+                              {
+                                lensTag: val,
+                                lensColor: val.trim() ? inferLensColorForTag(val) : undefined
+                              },
+                              false
+                            )
+                          }}
+                          className="w-24 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[9.5px] text-slate-700 dark:text-slate-200 placeholder-slate-400 outline-none focus:ring-1 focus:ring-sky-500"
+                        />
+                      </div>
+                    </div>
+                  )}
+
                   {!isPlayerEdition && data.isHidden && subMap.playerVisible && (
                     <div className="px-2 py-1 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-300/80 dark:border-amber-700/70 text-[10px] text-amber-900 dark:text-amber-200 flex items-start gap-1.5">
                       <EyeOff
@@ -3480,6 +4666,17 @@ export default function Sidebar({
                       <Layers size={11} aria-hidden="true" />
                       <span>Open</span>
                     </button>
+                    {canModify && onRequestDuplicateSubMap && (
+                      <button
+                        type="button"
+                        onClick={() => onRequestDuplicateSubMap(node.id, subMap.id)}
+                        title="Duplicate this map as an alternate POV (flip Public/Private, set Lens Tag, keep or clear edges)"
+                        className="px-2 py-1 rounded-md bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200 dark:border-indigo-700/70 text-indigo-700 dark:text-indigo-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                      >
+                        <Copy size={11} aria-hidden="true" />
+                        <span>Duplicate POV…</span>
+                      </button>
+                    )}
                     {isGroupInspector && canModify && missingForMap > 0 && (
                       <button
                         type="button"
@@ -3881,7 +5078,9 @@ export default function Sidebar({
     const activeBorderStyle: GroupBorderStyle =
       data.groupBorderStyle || (hasBackground ? 'solid' : 'dashed')
     const activeGroupShape: GroupShape = data.groupShape || 'rounded'
-    const activeHeaderAlign: GroupHeaderAlign = data.groupHeaderAlign || 'left'
+    const activeHeaderAlign: GroupHeaderAlign =
+      data.groupHeaderAlign || (activeGroupShape === 'circle' ? 'center' : 'left')
+    const activeHeaderPosition: GroupHeaderPosition = data.groupHeaderPosition || 'top'
     const activeGroupPortraitMode: GroupPortraitMode = data.groupPortraitMode || 'badge'
     const activeGroupHeight = Math.max(150, data.groupHeight || 240)
     const activeBannerCoveragePct =
@@ -4046,6 +5245,18 @@ export default function Sidebar({
 
           {/* Linked Overmap Entity / Auto-Match Banner */}
           {renderLinkedIdentityBanner()}
+
+          {/* Pinned Rashomon POV Diff (Visible Across All Group Tabs) */}
+          {siblingComparison && onOpenComparedMapB && (
+            <div className="px-3 py-2 border-b border-violet-200/80 dark:border-violet-800/60 shrink-0 max-h-[38%] overflow-y-auto dcc-scroll-y bg-slate-50/90 dark:bg-slate-900/80">
+              <SiblingPovComparePanel
+                comparison={siblingComparison}
+                selectedNode={node}
+                onOpenMapB={onOpenComparedMapB}
+                onSelectNodeA={onNavigateToNode}
+              />
+            </div>
+          )}
 
           {/* Single-Row Accessible 4-Tab Bar */}
           <div
@@ -4359,6 +5570,7 @@ export default function Sidebar({
 
                   {/* Nested Mind Map (First-Class on Group Tab 1) */}
                   {renderNestedMapSection()}
+                  {renderNodePortalLinksSection()}
 
                   {/* Members List, Layout Actions & Add Member */}
                   <div className="p-3 rounded-lg bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 flex flex-col gap-2">
@@ -4777,7 +5989,7 @@ export default function Sidebar({
                     </div>
 
                     {/* Frame Shape & Header Position */}
-                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+                    <div className="flex flex-col gap-2.5 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
                       <div className="flex flex-col gap-1">
                         <label
                           htmlFor={`${baseId}-group-shape`}
@@ -4807,19 +6019,58 @@ export default function Sidebar({
                         </select>
                       </div>
 
-                      <div className="flex flex-col gap-1">
-                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                          Header Position
-                        </span>
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                            Header Position
+                          </span>
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                            {activeHeaderPosition === 'bottom'
+                              ? 'Badges above bar'
+                              : 'Badges below bar'}
+                          </span>
+                        </div>
                         <div
                           className="grid grid-cols-2 gap-1"
+                          role="group"
+                          aria-label="Group header vertical edge"
+                        >
+                          {(
+                            [
+                              { key: 'top', label: 'Top' },
+                              { key: 'bottom', label: 'Bottom' }
+                            ] as Array<{ key: GroupHeaderPosition; label: string }>
+                          ).map((opt) => {
+                            const active = activeHeaderPosition === opt.key
+                            return (
+                              <button
+                                key={opt.key}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() =>
+                                  updateNodeData(node.id, { groupHeaderPosition: opt.key }, true)
+                                }
+                                className={`py-1.5 rounded text-xs font-semibold border transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-blue-600 text-white border-blue-600'
+                                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            )
+                          })}
+                        </div>
+                        <div
+                          className="grid grid-cols-3 gap-1"
                           role="group"
                           aria-label="Group header alignment"
                         >
                           {(
                             [
                               { key: 'left', label: 'Left' },
-                              { key: 'center', label: 'Center' }
+                              { key: 'center', label: 'Center' },
+                              { key: 'right', label: 'Right' }
                             ] as Array<{ key: GroupHeaderAlign; label: string }>
                           ).map((opt) => {
                             const active = activeHeaderAlign === opt.key
@@ -5423,6 +6674,18 @@ export default function Sidebar({
 
         {/* Linked Overmap Entity / Auto-Match Banner */}
         {renderLinkedIdentityBanner()}
+
+        {/* Pinned Rashomon POV Diff (Visible Across All Entity Tabs) */}
+        {siblingComparison && onOpenComparedMapB && (
+          <div className="px-3 py-2 border-b border-violet-200/80 dark:border-violet-800/60 shrink-0 max-h-[38%] overflow-y-auto dcc-scroll-y bg-slate-50/90 dark:bg-slate-900/80">
+            <SiblingPovComparePanel
+              comparison={siblingComparison}
+              selectedNode={node}
+              onOpenMapB={onOpenComparedMapB}
+              onSelectNodeA={onNavigateToNode}
+            />
+          </div>
+        )}
 
         {/* Single-Row Accessible 4-Tab Bar (`Details` | `Lore` | `Style` | `Links`) */}
         <div
@@ -6623,6 +7886,14 @@ export default function Sidebar({
                   in Lore notes to build automatic backlinks.
                 </p>
                 {renderNestedMapSection()}
+                {renderNodePortalLinksSection()}
+                <EntityPovMatrixSection
+                  node={node}
+                  campaignGraphs={campaignGraphs}
+                  activeMapId={activeMapId}
+                  hideSecrets={isPlayerEdition}
+                  onNavigateGlobal={onNavigateGlobal}
+                />
                 {renderCustomPortsSection()}
                 <ConnectionsBacklinksSection
                   nodeId={node.id}

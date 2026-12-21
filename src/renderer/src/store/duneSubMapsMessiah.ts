@@ -50,6 +50,9 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
     title: 'The Blind Walk & Birth of the Twins (Level 3)',
     canvasTheme: 'parchment',
     playerVisible: false,
+    lensTag: 'DM Truth',
+    lensColor: 'amber',
+    narratorSubtitle: 'Final Sietch Witness · Birth of the Twins',
     nodes: [
       {
         id: 'sbw-grp-chamber',
@@ -206,7 +209,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
               visible: true,
               offsetX: 350,
               offsetY: -25,
-              width: 340,
+              width: 405,
               height: 170,
               tetherParentAnchor: { side: 'right', offset: 0.5 },
               tetherBoxAnchor: { side: 'left', offset: 0.5 },
@@ -359,9 +362,12 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
   // ==========================================================================
   'sub-dune-irulan': {
     id: 'sub-dune-irulan',
-    title: 'Princess Irulan: Imperial Chronicler & Conspirator',
+    title: 'II. Secret Conspirator & Contraceptive Plot',
     canvasTheme: 'corkboard',
     playerVisible: false,
+    lensTag: 'DM Truth',
+    lensColor: 'amber',
+    narratorSubtitle: 'Locked Private Diary · Eyes-Only Conspiracy Notes',
     nodes: [
       {
         id: 'sir-core',
@@ -390,7 +396,20 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
               tetherPathStyle: 'straight',
               tetherLineStyle: 'dashed'
             }
-          }
+          },
+          customPorts: [
+            {
+              id: 'p-sealed-vial',
+              side: 'left',
+              offset: 0.68,
+              label: 'Sealed Vial',
+              shape: 'diamond',
+              color: '#dc2626',
+              size: 'md',
+              visibility: 'dm',
+              showLabel: true
+            }
+          ]
         }
       },
       {
@@ -437,7 +456,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
       {
         id: 'sir-poison',
         type: 'entity',
-        position: { x: 220, y: 630 },
+        position: { x: 185, y: 650 },
         data: {
           label: "DM Secret: Irulan's Contraceptive Treason",
           entityType: 'Event',
@@ -453,7 +472,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
               visible: true,
               offsetX: -120,
               offsetY: 165,
-              width: 350,
+              width: 465,
               height: 150,
               tetherParentAnchor: { side: 'bottom', offset: 0.45 },
               tetherBoxAnchor: { side: 'top', offset: 0.5 },
@@ -500,7 +519,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sir-core',
         sourceHandle: 'br',
         targetHandle: 'tl',
-        data: { label: 'Dynastic Daughter', color: '#d97706', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+        data: { label: 'Dynastic Daughter', color: '#d97706', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward', dmNotes: 'Torn between [[Emperor Shaddam IV (Exiled)|her father]]’s fallen pride and Atreides survival, [[Princess Irulan Corrino|Irulan]] traded her hand in loveless marriage.' }
       },
       {
         id: 'e-sir-mohiam',
@@ -527,7 +546,8 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
               visibility: 'dm',
               showLabel: true
             }
-          ]
+          ],
+          dmNotes: 'Inside Wallach IX corridors, [[Rev. Mother Gaius Helen Mohiam|Mohiam]] commanded [[Princess Irulan Corrino|Irulan]] to ensure [[Chani (Sayyadina)|Chani]] bore no heir while seeking a Corrino-Atreides line.'
         }
       },
       {
@@ -537,16 +557,16 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sir-chronicles',
         sourceHandle: 'tr',
         targetHandle: 'bl',
-        data: { label: 'Authored Imperial Canon', color: '#eab308', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'forward' }
+        data: { label: 'Authored Imperial Canon', color: '#eab308', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'forward', dmNotes: 'Shut out of Paul’s council chamber and bed, [[Princess Irulan Corrino|Irulan]] poured solitary nights into carving Muad’Dib’s sacred chronicles for posterity.' }
       },
       {
         id: 'e-sir-poison-link',
         type: 'dndEdge',
         source: 'sir-core',
         target: 'sir-poison',
-        sourceHandle: 'bl',
+        sourceHandle: 'p-sealed-vial',
         targetHandle: 'tr',
-        data: { label: 'Confessed Secretly', color: '#dc2626', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+        data: { label: 'Confessed Secretly', color: '#dc2626', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2, direction: 'forward', dmNotes: 'Confessed only in sealed parchment: [[Princess Irulan Corrino|Irulan]] crossed from historian to desperate poisoner to preserve Corrino relevance.' }
       },
       {
         id: 'e-sir-dosed',
@@ -555,7 +575,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sir-chani',
         sourceHandle: 'r',
         targetHandle: 'l',
-        data: { label: 'Laced Diet Silently', color: '#e11d48', lineStyle: 'dotted', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+        data: { label: 'Laced Diet Silently', color: '#e11d48', lineStyle: 'dotted', pathStyle: 'straight', thickness: 2, direction: 'forward', dmNotes: 'Month after month [[Princess Irulan Corrino|Irulan]] laced [[Chani (Sayyadina)|Chani]]’s imperial food with contraband Bene Gesserit anti-fertility infusions.' }
       },
       {
         id: 'e-sir-twins-vow',
@@ -564,7 +584,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sir-twins',
         sourceHandle: 'br',
         targetHandle: 'tl',
-        data: { label: 'Renounced Plot to Protect', color: '#10b981', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'forward' }
+        data: { label: 'Renounced Plot to Protect', color: '#10b981', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'forward', dmNotes: 'Watching Chani die and blind [[Emperor Paul Muad\'Dib|Paul]] turn away, [[Princess Irulan Corrino|Irulan]] broke cleanly with Wallach IX to become guardian of [[Leto II & Ghanima]].' }
       },
       {
         id: 'e-sir-chani-heirs',
@@ -573,7 +593,44 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sir-twins',
         sourceHandle: 'r',
         targetHandle: 'l',
-        data: { label: 'Bore Sovereign Twins', color: '#f59e0b', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+        data: {
+          label: 'Bore Sovereign Twins',
+          color: '#f59e0b',
+          lineStyle: 'solid',
+          pathStyle: 'straight',
+          thickness: 2,
+          direction: 'forward',
+          labelPorts: [
+            {
+              id: 'target',
+              side: 'bottom',
+              offset: 0.5,
+              shape: 'diamond',
+              color: '#dc2626',
+              size: 'sm',
+              visibility: 'dm'
+            }
+          ],
+          dmNotes: 'Turning to rich desert spice diets after uncovering treason, [[Chani (Sayyadina)|Chani]] finally conceived the pre-aware royal twins [[Leto II & Ghanima]].'
+        }
+      },
+      {
+        id: 'e-sir-meta-sever',
+        type: 'dndEdge',
+        source: 'sir-poison',
+        target: 'proxy-e-sir-chani-heirs',
+        sourceHandle: 'b',
+        targetHandle: 'target',
+        data: {
+          label: 'Contraceptive Plot Delayed Royal Heirs',
+          metaVerb: 'severs',
+          color: '#dc2626',
+          lineStyle: 'dashed',
+          thickness: 2,
+          direction: 'forward',
+          waypoints: [{ id: 'wp-sir-sever', x: 640, y: 805 }],
+          dmNotes: 'Had [[Chani (Sayyadina)|Chani]] not escaped imperial cuisine for Fremen fare, Irulan’s herbs would have severed House Atreides from all future heirs.'
+        }
       }
     ]
   },
@@ -586,6 +643,9 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
     title: 'Chani: Desert Conscience & Sayyadina',
     canvasTheme: 'parchment',
     playerVisible: true,
+    lensTag: 'Character POV',
+    lensColor: 'sky',
+    narratorSubtitle: 'Sayyadina’s Song · Desert Household Record',
     nodes: [
       {
         id: 'sch-core',
@@ -604,6 +664,8 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
             'Tell me of your homeworld, Usul — even when the throne of a billion stars hung between us, she remained Fremen to her marrow.\n— Princess Irulan, Private Reflections on Muad’Dib',
           partyNotes:
             'Among the outer sieitches and veteran cells, Chani never bowed to the Qizarate priests; she resisted turning Arrakis into an imperial temple.',
+          rumorsNotes:
+            'Arrakeen spice-sellers murmur that Chani refuses every palace banquet and drinks only Sietch water drawn from the deep wells.',
           loreCallouts: {
             party: {
               visible: true,
@@ -615,6 +677,18 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
               tetherBoxAnchor: { side: 'right', offset: 0.5 },
               tetherPathStyle: 'straight',
               tetherLineStyle: 'dotted'
+            },
+            rumors: {
+              visible: true,
+              offsetX: -60,
+              offsetY: -220,
+              width: 340,
+              height: 125,
+              attribution: 'Arrakeen Spice Market',
+              tetherParentAnchor: { side: 'top', offset: 0.5 },
+              tetherBoxAnchor: { side: 'bottom', offset: 0.5 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dashed'
             }
           }
         }
@@ -661,9 +735,9 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
           loreCallouts: {
             party: {
               visible: true,
-              offsetX: -15,
+              offsetX: -45,
               offsetY: 165,
-              width: 345,
+              width: 415,
               height: 145,
               tetherParentAnchor: { side: 'bottom', offset: 0.5 },
               tetherBoxAnchor: { side: 'top', offset: 0.5 },
@@ -724,7 +798,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sch-core',
         sourceHandle: 'bl',
         targetHandle: 'tr',
-        data: { label: 'Inherited Desert Dream', color: '#10b981', lineStyle: 'solid', thickness: 2, direction: 'forward' }
+        data: { label: 'Inherited Desert Dream', color: '#10b981', lineStyle: 'solid', thickness: 2, direction: 'forward', publicNotes: 'From her father [[Dr. Liet-Kynes]], Sayyadina Chani inherited fierce devotion to keeping Arrakis alive rather than worshipped.\n— Princess Irulan, Chronicles of the Desert' }
       },
       {
         id: 'e-sch-resist',
@@ -733,7 +807,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sch-resistance',
         sourceHandle: 'r',
         targetHandle: 'l',
-        data: { label: 'Spoke Truth Against Priesthood', color: '#d97706', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+        data: { label: 'Spoke Truth Against Priesthood', labelPos: { x: 0, y: -54 }, color: '#d97706', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'Chani stood openly with [[Fremen Ecological Resistance|desert traditionalists]] protesting temples that traded living Fremen law for bureaucratic incense.' }
       },
       {
         id: 'e-sch-sietch',
@@ -742,7 +816,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sch-sietch',
         sourceHandle: 'bl',
         targetHandle: 'tr',
-        data: { label: 'Sayyadina of', color: '#10b981', lineStyle: 'solid', thickness: 2, direction: 'forward' }
+        data: { label: 'Sayyadina of', color: '#10b981', lineStyle: 'solid', thickness: 2, direction: 'forward', publicNotes: 'Before golden palaces claimed Muad’Dib, [[Chani (Sayyadina)|Chani]] served [[Sietch Tabr]] as Sayyadina — keeper of spice rites and desert birth.' }
       },
       {
         id: 'e-sch-twins',
@@ -751,7 +825,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sch-twins',
         sourceHandle: 'b',
         targetHandle: 't',
-        data: { label: 'Gave Life for Heirs', color: '#e11d48', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'forward' }
+        data: { label: 'Gave Life for Heirs', color: '#e11d48', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'forward', publicNotes: 'Sacrificing her own exhausted body in the sietch birthing chamber, Chani left living heirs to carry forward [[Emperor Paul Muad\'Dib|Muad’Dib]]’s blood.\n— Princess Irulan, Songs of Muad’Dib', dmNotes: 'Giving birth to [[Leto II & Ghanima]] broke Chani forever — freeing Paul to execute Scytale and refuse Tleilaxu resurrection traps.' }
       }
     ]
   },
@@ -761,9 +835,12 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
   // ==========================================================================
   'sub-dune-hayt': {
     id: 'sub-dune-hayt',
-    title: 'Hayt: Axolotl Rebirth & Conditioned Mind',
+    title: "II. Tleilaxu Conditioning — Bijaz's Trigger",
     canvasTheme: 'modern',
     playerVisible: false,
+    lensTag: 'DM Truth',
+    lensColor: 'amber',
+    narratorSubtitle: 'Tleilaxu Conditioning File · Bijaz Cipher',
     nodes: [
       {
         id: 'shy-core',
@@ -785,16 +862,29 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
           loreCallouts: {
             dm: {
               visible: true,
-              offsetX: -55,
+              offsetX: -85,
               offsetY: 225,
-              width: 345,
+              width: 405,
               height: 150,
               tetherParentAnchor: { side: 'bottom', offset: 0.5 },
               tetherBoxAnchor: { side: 'top', offset: 0.5 },
               tetherPathStyle: 'straight',
               tetherLineStyle: 'dashed'
             }
-          }
+          },
+          customPorts: [
+            {
+              id: 'p-voice-trigger',
+              side: 'right',
+              offset: 0.28,
+              label: 'Voice Trigger',
+              shape: 'diamond',
+              color: '#ef4444',
+              size: 'md',
+              visibility: 'dm',
+              showLabel: true
+            }
+          ]
         }
       },
       {
@@ -813,7 +903,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
       {
         id: 'shy-tleilaxu',
         type: 'entity',
-        position: { x: 640, y: 90 },
+        position: { x: 640, y: 65 },
         data: {
           label: 'Bene Tleilax Masters',
           entityType: 'Faction / Order',
@@ -876,6 +966,19 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
           portraitMode: 'token',
           povNotes: 'Drawn to Hayt’s Mentat stillness amid the screaming ancestral voices inside her skull.'
         }
+      },
+      {
+        id: 'portal-hayt-scytale',
+        type: 'portal',
+        position: { x: 625, y: -185 },
+        data: {
+          label: "Scytale's Face Masks",
+          entityType: 'NPC',
+          portalTargetSubMapId: 'sub-dune-scytale',
+          isHidden: true,
+          dmNotes:
+            'Cross-map portal jumping to [[Scytale (Tleilaxu Face Dancer)]], handler of the axolotl ghola conditioning program.'
+        }
       }
     ],
     edges: [
@@ -886,7 +989,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'shy-core',
         sourceHandle: 'br',
         targetHandle: 'tl',
-        data: { label: 'Grown from Original Flesh', color: '#38bdf8', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+        data: { label: 'Grown from Original Flesh', color: '#38bdf8', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward', dmNotes: 'Retrieved off the scorched floor of the testing station, lifeless tissue of [[Duncan Idaho (Book I)|Duncan Idaho]] was frozen and shipped to Bene Tleilax.' }
       },
       {
         id: 'e-shy-tleilax',
@@ -895,7 +998,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'shy-core',
         sourceHandle: 'b',
         targetHandle: 't',
-        data: { label: 'Conditioned as Weapon', color: '#a855f7', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+        data: { label: 'Conditioned as Weapon', color: '#a855f7', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2, direction: 'forward', dmNotes: 'Trained inside Axolotl tanks as a Mentat-Zensufi logician, Hayt returned wired to shatter Muad’Dib’s inner certainty.' }
       },
       {
         id: 'e-shy-bijaz',
@@ -903,7 +1006,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         source: 'shy-bijaz',
         target: 'shy-core',
         sourceHandle: 'bl',
-        targetHandle: 'tr',
+        targetHandle: 'p-voice-trigger',
         data: {
           label: 'Humming Kill Trigger',
           color: '#dc2626',
@@ -921,7 +1024,44 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'shy-paul',
         sourceHandle: 'bl',
         targetHandle: 'tr',
-        data: { label: 'Grief Shattered Conditioning', color: '#10b981', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'bidirectional' }
+        data: {
+          label: 'Grief Shattered Conditioning',
+          color: '#10b981',
+          lineStyle: 'solid',
+          pathStyle: 'straight',
+          thickness: 2.5,
+          direction: 'bidirectional',
+          labelPorts: [
+            {
+              id: 'target',
+              side: 'right',
+              offset: 0.5,
+              shape: 'diamond',
+              color: '#ef4444',
+              size: 'sm',
+              visibility: 'dm'
+            }
+          ],
+          dmNotes: 'Ordered to strike [[Emperor Paul Muad\'Dib|Paul]] in the instant of bereavement, overwhelming loyalty cracked the amnesia wall — awakening original Duncan Idaho!'
+        }
+      },
+      {
+        id: 'e-shy-meta-weaponize',
+        type: 'dndEdge',
+        source: 'shy-bijaz',
+        target: 'proxy-e-shy-paul-awaken',
+        sourceHandle: 'b',
+        targetHandle: 'target',
+        data: {
+          label: 'Sleeper Trigger Weaponized Bond',
+          metaVerb: 'conditions',
+          color: '#ef4444',
+          lineStyle: 'dashed',
+          thickness: 2,
+          direction: 'forward',
+          waypoints: [{ id: 'wp-shy-weaponize', x: 1020, y: 420 }],
+          dmNotes: 'Dwarf courier [[Bijaz (Tleilaxu Dwarf)|Bijaz]] held the exact acoustic syllable tuned to turn deep human grief into a sudden dagger.'
+        }
       },
       {
         id: 'e-shy-alia-bond',
@@ -930,7 +1070,26 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'shy-alia',
         sourceHandle: 'br',
         targetHandle: 'tl',
-        data: { label: 'Mentat Counsel & Bond', color: '#c084fc', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'bidirectional' }
+        data: { label: 'Mentat Counsel & Bond', labelPos: { x: 40, y: 26 }, color: '#c084fc', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'bidirectional', dmNotes: 'Through countless midnight Zensufi debates, [[Hayt (Duncan Idaho Ghola)|Hayt]] kept lonely [[Alia Atreides (Imperial Regent)|Alia]] anchored before ancestral ghosts crowded closer.' }
+      },
+      {
+        id: 'e-portal-hayt-scytale',
+        type: 'dndEdge',
+        source: 'shy-tleilaxu',
+        target: 'portal-hayt-scytale',
+        sourceHandle: 't',
+        targetHandle: 'b',
+        data: {
+          label: 'Face Dancer Handler',
+          metaVerb: 'conditions',
+          color: '#a855f7',
+          lineStyle: 'dashed',
+          pathStyle: 'straight',
+          thickness: 2,
+          direction: 'forward',
+          dmNotes:
+            'Tleilaxu masters delegated ghola activation oversight directly to [[Scytale (Tleilaxu Face Dancer)]] inside Arrakeen.'
+        }
       }
     ]
   },
@@ -940,9 +1099,12 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
   // ==========================================================================
   'sub-dune-alia': {
     id: 'sub-dune-alia',
-    title: 'St. Alia of the Knife: Regent & Ancestral Storm',
+    title: 'II. The Ancestral Storm — Abomination & Baron',
     canvasTheme: 'arcane',
     playerVisible: false,
+    lensTag: 'DM Truth',
+    lensColor: 'amber',
+    narratorSubtitle: 'Regency Inner-Voice Ledger · High Temple',
     nodes: [
       {
         id: 'sal-core',
@@ -953,6 +1115,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
           entityType: 'NPC',
           linkedEntityId: 'dune-alia',
           shape: 'oval',
+          entityWidth: 280,
           portrait: ALIA_TOKEN_ART,
           portraitMode: 'token',
           baseScale: 1.12,
@@ -965,22 +1128,35 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
           loreCallouts: {
             dm: {
               visible: true,
-              offsetX: -55,
-              offsetY: -315,
-              width: 345,
+              offsetX: -85,
+              offsetY: -325,
+              width: 420,
               height: 155,
               tetherParentAnchor: { side: 'top', offset: 0.5 },
               tetherBoxAnchor: { side: 'bottom', offset: 0.5 },
               tetherPathStyle: 'straight',
               tetherLineStyle: 'dashed'
             }
-          }
+          },
+          customPorts: [
+            {
+              id: 'p-ancestral-rift',
+              side: 'top',
+              offset: 0.58,
+              label: 'Ancestral Rift',
+              shape: 'diamond',
+              color: '#a855f7',
+              size: 'md',
+              visibility: 'dm',
+              showLabel: true
+            }
+          ]
         }
       },
       {
         id: 'sal-baron-ghost',
         type: 'entity',
-        position: { x: 1120, y: 120 },
+        position: { x: 1165, y: 95 },
         data: {
           label: "DM Secret: Alia's Baron Possession",
           entityType: 'Event',
@@ -997,8 +1173,8 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
             dm: {
               visible: true,
               offsetX: 25,
-              offsetY: -195,
-              width: 345,
+              offsetY: -200,
+              width: 430,
               height: 145,
               tetherParentAnchor: { side: 'top', offset: 0.5 },
               tetherBoxAnchor: { side: 'bottom', offset: 0.5 },
@@ -1060,6 +1236,19 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
           portraitMode: 'token',
           povNotes: 'When Paul walked into the desert, he left Alia as Imperial Regent over [[Leto II & Ghanima]].'
         }
+      },
+      {
+        id: 'portal-alia-harkonnen',
+        type: 'portal',
+        position: { x: 1560, y: 125 },
+        data: {
+          label: 'Shadow of Giedi Prime',
+          entityType: 'Organization',
+          portalTargetSubMapId: 'sub-dune-grp-harkonnen-shadow',
+          isHidden: true,
+          dmNotes:
+            'Cross-map portal jumping into the secret Harkonnen bloodline archive tracing [[Baron Vladimir Harkonnen]]’s ancestral echo.'
+        }
       }
     ],
     edges: [
@@ -1070,7 +1259,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sal-core',
         sourceHandle: 'br',
         targetHandle: 'tl',
-        data: { label: 'Pre-Born Awakening', color: '#38bdf8', lineStyle: 'solid', thickness: 2.5, direction: 'forward' }
+        data: { label: 'Pre-Born Awakening', color: '#38bdf8', lineStyle: 'solid', thickness: 2.5, direction: 'forward', dmNotes: 'Awakened by [[Lady Jessica]]’s Spice Agony while still unborn, infant [[Alia Atreides (Imperial Regent)|Alia]] absorbed vast lifetimes with zero defensive ego.' }
       },
       {
         id: 'e-sal-baron',
@@ -1078,8 +1267,8 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         source: 'sal-baron-ghost',
         target: 'sal-core',
         sourceHandle: 'bl',
-        targetHandle: 'tr',
-        data: { label: 'Whispers Within Other Memory', color: '#ef4444', lineStyle: 'dashed', thickness: 2.5, direction: 'forward' }
+        targetHandle: 'p-ancestral-rift',
+        data: { label: 'Whispers Within Other Memory', color: '#ef4444', lineStyle: 'dashed', thickness: 2.5, direction: 'forward', dmNotes: 'Killed physically by her own child-needle at Arrakeen, [[Baron Vladimir Harkonnen]] survived inside shared blood memory as a coaxing parasite.' }
       },
       {
         id: 'e-sal-korba',
@@ -1088,7 +1277,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sal-core',
         sourceHandle: 'r',
         targetHandle: 'l',
-        data: { label: 'Worships & Betrays', color: '#eab308', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+        data: { label: 'Worships & Betrays', color: '#eab308', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2, direction: 'forward', dmNotes: 'While [[Korba & The Qizarate]] praised St. Alia aloud before trembling pilgrims, he secretly plotted to strip her dynasty’s power.' }
       },
       {
         id: 'e-sal-hayt',
@@ -1097,7 +1286,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sal-core',
         sourceHandle: 't',
         targetHandle: 'b',
-        data: { label: 'Anchors Humanity', color: '#2dd4bf', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'bidirectional' }
+        data: { label: 'Anchors Humanity', color: '#2dd4bf', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'bidirectional', dmNotes: 'Seeing through temple incense to the frightened young woman underneath, [[Hayt (Duncan Idaho Ghola)|Duncan]] stayed to steady Alia’s embattled mind.' }
       },
       {
         id: 'e-sal-regency',
@@ -1106,7 +1295,62 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sal-core',
         sourceHandle: 'l',
         targetHandle: 'r',
-        data: { label: 'Named Imperial Regent', color: '#f59e0b', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'forward' }
+        data: {
+          label: 'Named Imperial Regent',
+          color: '#f59e0b',
+          lineStyle: 'solid',
+          pathStyle: 'straight',
+          thickness: 2.5,
+          direction: 'forward',
+          labelPorts: [
+            {
+              id: 'target',
+              side: 'top',
+              offset: 0.5,
+              shape: 'diamond',
+              color: '#a855f7',
+              size: 'sm',
+              visibility: 'dm'
+            }
+          ],
+          dmNotes: 'Walking blind toward death in the erg, [[Emperor Paul Muad\'Dib|Paul]] left his younger sister supreme Regent over both Empire and children.'
+        }
+      },
+      {
+        id: 'e-sal-meta-corrupt',
+        type: 'dndEdge',
+        source: 'sal-baron-ghost',
+        target: 'proxy-e-sal-regency',
+        sourceHandle: 'b',
+        targetHandle: 'target',
+        data: {
+          label: "Parasitizes Regent's Voice",
+          metaVerb: 'corrupts',
+          color: '#a855f7',
+          lineStyle: 'dashed',
+          thickness: 2.5,
+          direction: 'forward',
+          dmNotes: 'Every bitter decree passed under the Regency seal carried the hidden grin of [[Baron Vladimir Harkonnen|Grandfather Vladimir]] whispering inside [[Alia Atreides (Imperial Regent)|Alia]]’s skull.'
+        }
+      },
+      {
+        id: 'e-portal-alia-hk',
+        type: 'dndEdge',
+        source: 'sal-baron-ghost',
+        target: 'portal-alia-harkonnen',
+        sourceHandle: 'r',
+        targetHandle: 'l',
+        data: {
+          label: 'Ancestral Bloodline',
+          metaVerb: 'corrupts',
+          color: '#9333ea',
+          lineStyle: 'dashed',
+          pathStyle: 'straight',
+          thickness: 2,
+          direction: 'forward',
+          dmNotes:
+            'Traces how [[Baron Vladimir Harkonnen]]’s secret line crept out of Giedi Prime ruins into the Regent’s waking mind.'
+        }
       }
     ]
   },
@@ -1119,6 +1363,9 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
     title: 'Scytale: Face Dancer & Master of Masks',
     canvasTheme: 'corkboard',
     playerVisible: false,
+    lensTag: 'Kill-Chain',
+    lensColor: 'rose',
+    narratorSubtitle: 'Guild-Tank Operative File · Face Dancer Mask',
     nodes: [
       {
         id: 'ssc-core',
@@ -1129,6 +1376,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
           entityType: 'NPC',
           linkedEntityId: 'dune-scytale',
           shape: 'oval',
+          entityWidth: 280,
           portrait: SCYTALE_TOKEN_ART,
           portraitMode: 'token',
           baseScale: 1.1,
@@ -1139,22 +1387,35 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
           loreCallouts: {
             dm: {
               visible: true,
-              offsetX: -55,
+              offsetX: -85,
               offsetY: -315,
-              width: 345,
+              width: 415,
               height: 150,
               tetherParentAnchor: { side: 'top', offset: 0.5 },
               tetherBoxAnchor: { side: 'bottom', offset: 0.5 },
               tetherPathStyle: 'straight',
               tetherLineStyle: 'dashed'
             }
-          }
+          },
+          customPorts: [
+            {
+              id: 'p-face-thief',
+              side: 'left',
+              offset: 0.25,
+              label: 'Face Thief',
+              shape: 'diamond',
+              color: '#dc2626',
+              size: 'md',
+              visibility: 'dm',
+              showLabel: true
+            }
+          ]
         }
       },
       {
         id: 'ssc-lichna',
         type: 'entity',
-        position: { x: 180, y: 120 },
+        position: { x: 120, y: 100 },
         data: {
           label: "Lichna (Otheym's Daughter)",
           entityType: 'NPC',
@@ -1242,9 +1503,59 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         type: 'dndEdge',
         source: 'ssc-core',
         target: 'ssc-lichna',
-        sourceHandle: 'tl',
+        sourceHandle: 'p-face-thief',
         targetHandle: 'br',
-        data: { label: 'Replaced & Stole Face', color: '#dc2626', lineStyle: 'dashed', thickness: 2.5, direction: 'forward' }
+        data: {
+          label: 'Replaced & Stole Face',
+          color: '#dc2626',
+          lineStyle: 'dashed',
+          thickness: 2.5,
+          direction: 'forward',
+          dmNotes:
+            'By murdering [[Lichna (Otheym\'s Daughter)|Lichna]] and assuming her voice and gait, [[Scytale (Tleilaxu Face Dancer)|Scytale]] crossed Sietch thresholds unchallenged.',
+          labelPorts: [
+            {
+              id: 'target',
+              side: 'bottom',
+              offset: 0.5,
+              shape: 'diamond',
+              color: '#38bdf8',
+              size: 'sm',
+              visibility: 'dm'
+            }
+          ],
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: -505,
+              offsetY: 110,
+              width: 390,
+              height: 135,
+              tetherParentAnchor: { side: 'left', offset: 0.5 },
+              tetherBoxAnchor: { side: 'right', offset: 0.5 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dashed'
+            }
+          }
+        }
+      },
+      {
+        id: 'e-ssc-edric-meta-mask',
+        type: 'dndEdge',
+        source: 'ssc-edric',
+        target: 'proxy-e-ssc-lichna',
+        sourceHandle: 'tl',
+        targetHandle: 'target',
+        data: {
+          label: 'Cloaks Face Dancer Infiltration',
+          metaVerb: 'cloaks',
+          color: '#38bdf8',
+          lineStyle: 'dotted',
+          thickness: 2,
+          direction: 'forward',
+          dmNotes:
+            'Even after wearing stolen flesh, [[Scytale (Tleilaxu Face Dancer)|Scytale]] walked undetected only because [[Guild Navigator Edric]] drowned the precinct in prescient fog.'
+        }
       },
       {
         id: 'e-ssc-stone',
@@ -1253,7 +1564,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'ssc-stone-burner',
         sourceHandle: 'tr',
         targetHandle: 'bl',
-        data: { label: 'Smuggled & Primed', color: '#f97316', lineStyle: 'dashed', thickness: 2, direction: 'forward' }
+        data: { label: 'Smuggled & Primed', color: '#f97316', lineStyle: 'dashed', thickness: 2, direction: 'forward', dmNotes: 'Guided past orbital patrols by Guild manifests, [[Scytale (Tleilaxu Face Dancer)|Scytale]] planted [[The Stone Burner]] beneath Otheym’s clay courtyard.' }
       },
       {
         id: 'e-ssc-bijaz',
@@ -1262,7 +1573,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'ssc-bijaz',
         sourceHandle: 'bl',
         targetHandle: 'tr',
-        data: { label: 'Issued Humming Code', color: '#a855f7', lineStyle: 'solid', thickness: 2, direction: 'bidirectional' }
+        data: { label: 'Issued Humming Code', color: '#a855f7', lineStyle: 'solid', thickness: 2, direction: 'bidirectional', dmNotes: 'As fellow Tleilaxu instruments, Scytale and master-hypnotist [[Bijaz (Tleilaxu Dwarf)|Bijaz]] synchronized the exact phonetic trigger targeting Muad’Dib.' }
       },
       {
         id: 'e-ssc-edric',
@@ -1271,7 +1582,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'ssc-core',
         sourceHandle: 't',
         targetHandle: 'b',
-        data: { label: 'Shielded from Prescience', color: '#38bdf8', lineStyle: 'dotted', pathStyle: 'straight', thickness: 2.5, direction: 'forward' }
+        data: { label: 'Shielded from Prescience', color: '#38bdf8', lineStyle: 'dotted', pathStyle: 'straight', thickness: 2.5, direction: 'forward', dmNotes: 'Shrouded inside [[Guild Navigator Edric]]’s melange gas static, [[Scytale (Tleilaxu Face Dancer)|Scytale]] escaped prescient sight until the final birth-room confrontation.' }
       },
       {
         id: 'e-ssc-twins',
@@ -1280,7 +1591,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'ssc-twins',
         sourceHandle: 'br',
         targetHandle: 'tl',
-        data: { label: 'Held Hostage (Slain)', color: '#dc2626', lineStyle: 'solid', thickness: 2.5, direction: 'forward' }
+        data: { label: 'Held Hostage (Slain)', color: '#dc2626', lineStyle: 'solid', thickness: 2.5, direction: 'forward', dmNotes: 'Holding newborn [[Leto II & Ghanima]] beneath a raised blade to extort Paul’s surrender, [[Scytale (Tleilaxu Face Dancer)|Scytale]] fell instantly to blind Paul’s unseen throw.' }
       }
     ]
   },
@@ -1293,6 +1604,9 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
     title: 'House Atreides: Caladan & Book I Legacy',
     canvasTheme: 'parchment',
     playerVisible: true,
+    lensTag: 'Flashback',
+    lensColor: 'violet',
+    narratorSubtitle: 'Recorded by Princess Irulan · House Atreides Memorial',
     nodes: [
       {
         id: 'sg-atr-banner',
@@ -1348,7 +1662,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
             public: {
               visible: true,
               offsetX: -60,
-              offsetY: -265,
+              offsetY: -295,
               width: 340,
               height: 135,
               tetherParentAnchor: { side: 'top', offset: 0.5 },
@@ -1435,7 +1749,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sg-atr-caladan',
         sourceHandle: 'l',
         targetHandle: 'r',
-        data: { label: 'Ruled in Justice', color: '#10b981', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+        data: { label: 'Ruled in Justice', color: '#10b981', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'Among emerald cliffs of [[Caladan (Ancestral World)|Caladan]], [[Duke Leto Atreides]] earned fierce popular devotion rarely seen among Great Houses.\n— Princess Irulan, In My Father’s House' }
       },
       {
         id: 'e-sg-atr-bound',
@@ -1444,7 +1758,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sg-atr-jessica',
         sourceHandle: 'r',
         targetHandle: 'l',
-        data: { label: 'Bound in Heart', color: '#eab308', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'bidirectional' }
+        data: { label: 'Bound in Heart', color: '#eab308', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'bidirectional', publicNotes: 'Refusing cold marriage politics, [[Duke Leto Atreides]] kept [[Lady Jessica]] at his side with unbroken affection until the night Arrakeen fell.' }
       },
       {
         id: 'e-sg-atr-retreat',
@@ -1459,7 +1773,8 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           thickness: 2,
           direction: 'bidirectional',
-          waypoints: [{ id: 'wp-atr-retreat', x: 880, y: 465 }]
+          waypoints: [{ id: 'wp-atr-retreat', x: 880, y: 465 }],
+          publicNotes: 'Once the Golden Lion Throne settled, [[Lady Jessica]] and faithful [[Gurney Halleck]] governed sea-mist [[Caladan (Ancestral World)|Caladan]] together.'
         }
       },
       {
@@ -1469,7 +1784,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sg-atr-leto',
         sourceHandle: 'tr',
         targetHandle: 'bl',
-        data: { label: 'Mentat Master', color: '#38bdf8', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+        data: { label: 'Mentat Master', color: '#38bdf8', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'Master of Assassins [[Thufir Hawat]] spent every waking breath shielding [[Duke Leto Atreides]] from Harkonnen knives and palace spies.' }
       },
       {
         id: 'e-sg-atr-blade',
@@ -1484,7 +1799,8 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           thickness: 2,
           direction: 'forward',
-          waypoints: [{ id: 'wp-atr-blade', x: 785, y: 325 }]
+          waypoints: [{ id: 'wp-atr-blade', x: 785, y: 325 }],
+          publicNotes: 'Peerless swordmaster [[Duncan Idaho (Book I)|Duncan Idaho]] swore his blade to [[Duke Leto Atreides]] — honoring that vow unto his nineteenth slain Sardaukar.'
         }
       }
     ]
@@ -1495,9 +1811,12 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
   // ==========================================================================
   'sub-dune-grp-arrakeen': {
     id: 'sub-dune-grp-arrakeen',
-    title: 'Imperial Keep of Arrakeen & The Qizarate',
+    title: 'I. Throne & Qizarate — The Official Empire',
     canvasTheme: 'parchment',
     playerVisible: true,
+    lensTag: 'Public Mask',
+    lensColor: 'emerald',
+    narratorSubtitle: 'Official Qizarate Annals · Arrakeen Citadel',
     nodes: [
       {
         id: 'sga-frame',
@@ -1558,8 +1877,8 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
             public: {
               visible: true,
               offsetX: -70,
-              offsetY: -330,
-              width: 340,
+              offsetY: -335,
+              width: 415,
               height: 140,
               tetherParentAnchor: { side: 'top', offset: 0.5 },
               tetherBoxAnchor: { side: 'bottom', offset: 0.5 },
@@ -1643,6 +1962,18 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
           isHidden: true,
           dmNotes: 'Hidden in Player View: J-ray atomic trap detonated inside Otheym’s clay district, scorching Paul’s eyes.'
         }
+      },
+      {
+        id: 'portal-arrakeen-chronicle',
+        type: 'portal',
+        position: { x: 545, y: -95 },
+        data: {
+          label: "Irulan's Official Chronicle",
+          entityType: 'Event',
+          portalTargetSubMapId: 'sub-dune-irulan-chronicle',
+          publicNotes:
+            'Cross-map portal jumping into the published Imperial Chronicles recorded by [[Princess Irulan Corrino]].'
+        }
       }
     ],
     edges: [
@@ -1653,7 +1984,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sga-arrakeen',
         sourceHandle: 'l',
         targetHandle: 'r',
-        data: { label: 'Reigns From', color: '#d97706', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'forward' }
+        data: { label: 'Reigns From', color: '#d97706', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'forward', publicNotes: 'From the stone height of [[Arrakeen & The Grand Citadel|Arrakeen]]’s audience hall, [[Emperor Paul Muad\'Dib]] presided over a hundred subdued Landsraad worlds.' }
       },
       {
         id: 'e-sga-korba-rule',
@@ -1662,7 +1993,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sga-paul',
         sourceHandle: 'l',
         targetHandle: 'r',
-        data: { label: 'Priesthood & Hidden Treason', color: '#eab308', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+        data: { label: 'Priesthood & Hidden Treason', labelPos: { x: 0, y: -54 }, color: '#eab308', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'By day [[Korba & The Qizarate]] drafted glowing state panegyrics for the throne — while murmurs spread of ambition eating the church from within.', dmNotes: 'Inside Qizarate treasuries, Korba actively financed treason alongside [[Scytale (Tleilaxu Face Dancer)|Scytale]] and [[Guild Navigator Edric]].' }
       },
       {
         id: 'e-sga-jihad-name',
@@ -1671,7 +2002,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sga-jihad',
         sourceHandle: 'bl',
         targetHandle: 'tr',
-        data: { label: 'Waged in His Name', color: '#dc2626', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2.5, direction: 'forward' }
+        data: { label: 'Waged in His Name', color: '#dc2626', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2.5, direction: 'forward', publicNotes: 'Across ninety conquered star systems, armies wept and burned under the Atreides green banner in the name of their unwilling Emperor.\n— Princess Irulan, Analysis: The Arrakeen Crisis' }
       },
       {
         id: 'e-sga-otheym-warn',
@@ -1680,7 +2011,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sga-paul',
         sourceHandle: 't',
         targetHandle: 'b',
-        data: { label: 'Warned of Palace Treason', color: '#10b981', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+        data: { label: 'Warned of Palace Treason', color: '#10b981', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'Worn blind from imperial campaigns, veteran [[Otheym & Blind Jihad Veterans|Otheym]] crawled to warn Muad’Dib that treason lurked in Arrakeen’s mud alleys.' }
       },
       {
         id: 'e-sga-stone-trap',
@@ -1689,7 +2020,27 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sga-stone-burner',
         sourceHandle: 'b',
         targetHandle: 't',
-        data: { label: 'Funded Atomic Ambush', color: '#dc2626', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2.5, direction: 'forward' }
+        data: { label: 'Funded Atomic Ambush', color: '#dc2626', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2.5, direction: 'forward', publicNotes: 'Even whispered gossip within Arrakeen barracks told of black-market weaponry moving beneath priestly protection to crack the citadel.', dmNotes: 'Korba quietly bankrolled smuggling the illegal [[The Stone Burner|atomic device]] into Otheym’s district to blind the Emperor.' }
+      },
+      {
+        id: 'e-portal-arrakeen-chron',
+        type: 'dndEdge',
+        source: 'sga-paul',
+        target: 'portal-arrakeen-chronicle',
+        sourceHandle: 't',
+        targetHandle: 'b',
+        data: {
+          label: 'Official Court Record',
+          labelPos: { x: 0, y: -56 },
+          metaVerb: 'reveals',
+          color: '#0ea5e9',
+          lineStyle: 'dashed',
+          pathStyle: 'straight',
+          thickness: 2,
+          direction: 'forward',
+          publicNotes:
+            'Direct jump to the public histories curated for the Known Universe by [[Princess Irulan Corrino]].'
+        }
       }
     ]
   },
@@ -1702,6 +2053,9 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
     title: 'The Four-Power Conspiracy (Wallach IX)',
     canvasTheme: 'corkboard',
     playerVisible: false,
+    lensTag: 'Kill-Chain',
+    lensColor: 'rose',
+    narratorSubtitle: 'Eyes-Only Conspiracy Dossier · Guild Navigators’ Tank',
     nodes: [
       {
         id: 'sgc-board',
@@ -1761,7 +2115,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
             dm: {
               visible: true,
               offsetX: -50,
-              offsetY: -275,
+              offsetY: -315,
               width: 345,
               height: 135,
               tetherParentAnchor: { side: 'top', offset: 0.5 },
@@ -1781,6 +2135,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
           entityType: 'NPC',
           linkedEntityId: 'dune-scytale',
           shape: 'oval',
+          entityWidth: 280,
           portrait: SCYTALE_TOKEN_ART,
           portraitMode: 'token',
           isHidden: true,
@@ -1830,6 +2185,19 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
             }
           }
         }
+      },
+      {
+        id: 'portal-conspiracy-killchain',
+        type: 'portal',
+        position: { x: 1580, y: 610 },
+        data: {
+          label: 'Otheym Kill-Chain',
+          entityType: 'Event',
+          portalTargetSubMapId: 'sub-dune-grp-arrakeen-killchain',
+          isHidden: true,
+          dmNotes:
+            'Cross-map portal jumping straight from the Wallach IX conspiracy table into the operational [[The Stone Burner]] ambush kill-chain.'
+        }
       }
     ],
     edges: [
@@ -1840,7 +2208,29 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sgc-mohiam',
         sourceHandle: 'l',
         targetHandle: 'r',
-        data: { label: 'Cloaks Plot from Prescience', color: '#38bdf8', lineStyle: 'dotted', pathStyle: 'straight', thickness: 2.5, direction: 'bidirectional' }
+        data: {
+          label: 'Cloaks Plot from Prescience',
+          color: '#38bdf8',
+          lineStyle: 'dotted',
+          pathStyle: 'straight',
+          thickness: 2.5,
+          direction: 'bidirectional',
+          dmNotes:
+            'Without [[Guild Navigator Edric|Edric]]’s prescient interference, [[Emperor Paul Muad\'Dib|Muad’Dib]] would have read every plotter’s breath before their Highliner left [[The Four-Power Conspiracy (Wallach IX)|Wallach IX]].',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: -120,
+              offsetY: 545,
+              width: 410,
+              height: 135,
+              tetherParentAnchor: { side: 'bottom', offset: 0.5 },
+              tetherBoxAnchor: { side: 'top', offset: 0.5 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dotted'
+            }
+          }
+        }
       },
       {
         id: 'e-sgc-task',
@@ -1855,7 +2245,8 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'dashed',
           thickness: 2,
           direction: 'forward',
-          waypoints: [{ id: 'wp-sgc-task-arc', x: 725, y: 415 }]
+          waypoints: [{ id: 'wp-sgc-task-arc', x: 725, y: 415 }],
+          dmNotes: '[[Rev. Mother Gaius Helen Mohiam|Mohiam]] dispatched Face Dancer [[Scytale (Tleilaxu Face Dancer)|Scytale]] to Arrakis with Tleilaxu orders to fracture Muad’Dib’s Fremen guard from within.'
         }
       },
       {
@@ -1883,7 +2274,8 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
               visibility: 'dm',
               showLabel: true
             }
-          ]
+          ],
+          dmNotes: 'Placed directly beside the Emperor as formal wife, [[Princess Irulan Corrino|Irulan]] transmitted intelligence back to [[Rev. Mother Gaius Helen Mohiam|Mohiam]] — halting short of bloodshed.'
         }
       },
       {
@@ -1895,12 +2287,32 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         targetHandle: 'l',
         data: {
           label: 'Bypassed Irulan to Detonate',
+          metaVerb: 'weaponizes',
           color: '#dc2626',
           lineStyle: 'dotted',
           thickness: 2,
           direction: 'forward',
           waypoints: [{ id: 'wp-sgc-meta-arc', x: 700, y: 545 }],
           dmNotes: 'Meta-link: when [[Princess Irulan Corrino]] balked at killing Muad’Dib outright, [[Scytale (Tleilaxu Face Dancer)|Scytale]] pushed ahead with [[The Stone Burner]].'
+        }
+      },
+      {
+        id: 'e-portal-consp-kill',
+        type: 'dndEdge',
+        source: 'sgc-stone',
+        target: 'portal-conspiracy-killchain',
+        sourceHandle: 'r',
+        targetHandle: 'l',
+        data: {
+          label: 'Deploy Kill-Chain',
+          metaVerb: 'weaponizes',
+          color: '#ea580c',
+          lineStyle: 'dashed',
+          pathStyle: 'straight',
+          thickness: 2,
+          direction: 'forward',
+          dmNotes:
+            'Operationalizes [[The Stone Burner]] from Wallach IX theory straight into the Arrakeen ambush blueprint.'
         }
       }
     ]
@@ -1914,6 +2326,9 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
     title: 'Bene Tleilax & The Spacing Guild',
     canvasTheme: 'modern',
     playerVisible: false,
+    lensTag: 'Faction Truth',
+    lensColor: 'indigo',
+    narratorSubtitle: 'Guild & Bene Tleilax Commerce Ledger',
     nodes: [
       {
         id: 'sgt-frame',
@@ -1955,8 +2370,8 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
           loreCallouts: {
             public: {
               visible: true,
-              offsetX: -280,
-              offsetY: -185,
+              offsetX: -100,
+              offsetY: -320,
               width: 345,
               height: 140,
               tetherParentAnchor: { side: 'top', offset: 0.45 },
@@ -1964,7 +2379,20 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
               tetherPathStyle: 'straight',
               tetherLineStyle: 'solid'
             }
-          }
+          },
+          customPorts: [
+            {
+              id: 'p-heighliner-tax',
+              side: 'right',
+              offset: 0.5,
+              label: 'Guild Toll',
+              shape: 'diamond',
+              color: '#eab308',
+              size: 'md',
+              visibility: 'dm',
+              showLabel: true
+            }
+          ]
         }
       },
       {
@@ -2043,16 +2471,16 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sgt-guild',
         sourceHandle: 't',
         targetHandle: 'b',
-        data: { label: 'Steers Heighliners For', color: '#38bdf8', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'forward' }
+        data: { label: 'Steers Heighliners For', color: '#38bdf8', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'forward', dmNotes: 'Mutant steersman [[Guild Navigator Edric]] represented [[The Spacing Guild]]’s highfold monopoly — trading survival against Atreides spice chokeholds.' }
       },
       {
         id: 'e-sgt-choam',
         type: 'dndEdge',
         source: 'sgt-guild',
         target: 'sgt-choam',
-        sourceHandle: 'r',
+        sourceHandle: 'p-heighliner-tax',
         targetHandle: 'l',
-        data: { label: 'Taxes Interstellar Freight', color: '#eab308', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+        data: { label: 'Taxes Interstellar Freight', color: '#eab308', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward', dmNotes: 'Levying ruinous freight tariffs on every Great House barge kept [[The Spacing Guild]] silent partner atop [[CHOAM Directorate|CHOAM]] dividends.' }
       },
       {
         id: 'e-sgt-pact',
@@ -2061,7 +2489,7 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sgt-tleilaxu',
         sourceHandle: 'r',
         targetHandle: 'l',
-        data: { label: 'Commissioned Ghola Trap', color: '#a855f7', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2, direction: 'bidirectional' }
+        data: { label: 'Commissioned Ghola Trap', labelPos: { x: 0, y: -54 }, color: '#a855f7', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2, direction: 'bidirectional', dmNotes: 'Desperate to neutralize Muad’Dib, [[Guild Navigator Edric]] commissioned [[Bene Tleilax Masters]] to fashion [[Hayt (Duncan Idaho Ghola)|Hayt]] as a psychic blade.' }
       },
       {
         id: 'e-sgt-worm',
@@ -2070,7 +2498,46 @@ export const DUNE_MESSIAH_SUB_MAPS: Record<string, SubMapDocument> = {
         target: 'sgt-worm-scheme',
         sourceHandle: 'r',
         targetHandle: 'l',
-        data: { label: 'Backed Ecological Theft', color: '#f59e0b', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+        data: {
+          label: 'Backed Ecological Theft',
+          labelPos: { x: 0, y: -54 },
+          color: '#f59e0b',
+          lineStyle: 'dashed',
+          pathStyle: 'straight',
+          thickness: 2,
+          direction: 'forward',
+          labelPorts: [
+            {
+              id: 'target',
+              side: 'top',
+              offset: 0.5,
+              shape: 'diamond',
+              color: '#38bdf8',
+              size: 'sm',
+              visibility: 'dm'
+            }
+          ],
+          dmNotes: 'Tleilaxu biologists secretly financed abducting a living sandworm off Arrakis to break Muad’Dib’s single-planet [[Spice Melange]] monopoly.'
+        }
+      },
+      {
+        id: 'e-sgt-edric-meta-worm',
+        type: 'dndEdge',
+        source: 'sgt-edric',
+        target: 'proxy-e-sgt-worm',
+        sourceHandle: 'tr',
+        targetHandle: 'target',
+        data: {
+          label: 'Ferrying Illegal Sandtrout Tank',
+          metaVerb: 'cloaks',
+          color: '#38bdf8',
+          lineStyle: 'dotted',
+          thickness: 2,
+          direction: 'forward',
+          waypoints: [{ id: 'wp-sgt-tank', x: 695, y: 385 }],
+          dmNotes:
+            '[[The Spacing Guild]] smuggled living Arrakeen dune fauna off-world to break Muad’Dib’s sole ecological chokehold on [[Spice Melange]].'
+        }
       }
     ]
   }

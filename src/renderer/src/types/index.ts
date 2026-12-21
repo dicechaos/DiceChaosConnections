@@ -18,13 +18,15 @@ export interface PerimeterAnchor {
 
 export type BuiltinPortId = 't' | 'r' | 'b' | 'l' | 'tl' | 'tr' | 'bl' | 'br'
 
-export type LabelBuiltinPortId = 'target' | 'source'
+export type LabelBuiltinPortId = 'target' | 'source' | 'top' | 'bottom'
 
 export type CustomPortShape = 'diamond' | 'circle' | 'ring' | 'square' | 'pill' | 'none'
 
 export type CustomPortSize = 'sm' | 'md' | 'lg'
 
 export type CustomPortVisibility = 'dm' | 'hover' | 'public'
+
+export type CustomPortLabelPlacement = 'inside' | 'outside'
 
 export interface CustomPerimeterPort {
   id: string
@@ -41,6 +43,8 @@ export interface CustomPerimeterPort {
   visibility?: CustomPortVisibility
   /** Render `label` as a compact micro-badge beside the port on the border */
   showLabel?: boolean
+  /** Optional label placement relative to the border ('inside' | 'outside'); undefined uses smart default */
+  labelPlacement?: CustomPortLabelPlacement
   /** True when a pre-populated built-in port has been removed/hidden by the user */
   disabled?: boolean
 }
@@ -91,13 +95,58 @@ export type GroupShape =
   | 'hexagon'
   | 'octagon'
 
-export type GroupHeaderAlign = 'left' | 'center'
+export type GroupHeaderAlign = 'left' | 'center' | 'right'
+
+export type GroupHeaderPosition = 'top' | 'bottom'
 
 export type GroupPortraitMode = 'badge' | 'banner' | 'hidden'
 
 export type GroupBannerFit = 'cover' | 'contain'
 
 export type GroupBannerPosition = 'top' | 'center' | 'bottom'
+
+export type SubMapLensColor =
+  | 'emerald'
+  | 'amber'
+  | 'sky'
+  | 'rose'
+  | 'indigo'
+  | 'violet'
+  | 'slate'
+
+export type BuiltInMetaLinkVerb =
+  | 'corrupts'
+  | 'severs'
+  | 'cloaks'
+  | 'reveals'
+  | 'weaponizes'
+  | 'amplifies'
+
+export type MetaLinkMarkerVariant = 'arrow' | BuiltInMetaLinkVerb
+
+export type MetaLinkVerb = string
+
+export interface CustomMetaLinkVerb {
+  verb: string
+  label: string
+  description?: string
+  color: string
+  lineStyle: 'solid' | 'dashed' | 'dotted'
+  markerVariant: MetaLinkMarkerVariant
+  shortSymbol: string
+}
+
+export interface CrossMapPortalLink {
+  id: string
+  /** Target SubMapDocument.id or `'__overmap__'` for the root Overmap */
+  targetSubMapId: string
+  /** Optional arrival node ID to select/center after warping */
+  targetNodeId?: string
+  /** Optional short display label overriding target map title */
+  label?: string
+  /** When true, hidden from players & silences public-to-private audit warning */
+  dmOnly?: boolean
+}
 
 export interface CustomEntityType {
   label: string
@@ -164,6 +213,7 @@ export type EntityNodeData = {
   /** Legacy v1 field — migrated automatically into publicNotes */
   description?: string
   publicNotes?: string
+  rumorsNotes?: string
   dmNotes?: string
   partyNotes?: string
   isPlayerCreated?: boolean
@@ -197,6 +247,7 @@ export type EntityNodeData = {
   groupIcon?: string
   groupShape?: GroupShape
   groupHeaderAlign?: GroupHeaderAlign
+  groupHeaderPosition?: GroupHeaderPosition
   groupPortraitMode?: GroupPortraitMode
   groupBannerCoverage?: number
   groupBannerFit?: GroupBannerFit
@@ -214,6 +265,17 @@ export type EntityNodeData = {
   linkedEntityId?: string
   /** Sub-map local POV / personal character notes kept separate from the canonical Overmap entity */
   povNotes?: string
+  // Cross-Map Portal Gateway properties
+  /** True when this node is a dedicated Portal Gateway card (`type: 'portal'`) */
+  isPortal?: boolean
+  /** Destination sub-map ID (`'__overmap__'` for root Overmap) for a Portal Gateway node */
+  portalTargetSubMapId?: string
+  /** Optional arrival entity ID inside the portal destination map */
+  portalTargetNodeId?: string
+  /** When true, standalone portal is DM-only (hidden in Player View, silences public-to-private warning) */
+  portalDmOnly?: boolean
+  /** Compact cross-map portal chips attached directly to this entity/group */
+  portalLinks?: CrossMapPortalLink[]
   // Transient runtime flags (never saved to disk)
   isSearchFaded?: boolean
   isDegreeFaded?: boolean
@@ -223,7 +285,7 @@ export type EntityNodeData = {
   _computedScale?: number
 }
 
-export type LoreSectionKey = 'public' | 'party' | 'dm' | 'pov'
+export type LoreSectionKey = 'public' | 'rumors' | 'party' | 'dm' | 'pov'
 
 export type LoreBoxBuiltinPortId = 't' | 'r' | 'b' | 'l'
 
@@ -261,11 +323,13 @@ export interface LoreCalloutConfig {
   tetherLineStyle?: LoreTetherLineStyle
   /** Parent-relative bend anchors sculpting the leader line */
   tetherWaypoints?: LoreTetherWaypoint[]
+  /** Optional epigraph / citation attribution rendered beneath the Lore Box body */
+  attribution?: string
 }
 
 export type EntityLoreCallouts = Partial<Record<LoreSectionKey, LoreCalloutConfig>>
 
-export type DndNode = Node<EntityNodeData, 'entity' | 'groupRegion'>
+export type DndNode = Node<EntityNodeData, 'entity' | 'groupRegion' | 'portal'>
 
 export type DndEdgeData = {
   label?: string
@@ -275,6 +339,7 @@ export type DndEdgeData = {
   pathStyle?: 'smooth' | 'straight'
   direction?: EdgeDirection
   publicNotes?: string
+  rumorsNotes?: string
   dmNotes?: string
   partyNotes?: string
   isPlayerCreated?: boolean
@@ -291,6 +356,10 @@ export type DndEdgeData = {
   loreCallouts?: EntityLoreCallouts
   /** Optional perimeter connection points anchored around this edge's label pill */
   labelPorts?: CustomPerimeterPort[]
+  /** Optional semantic verb styling for edge-to-edge meta-links */
+  metaVerb?: MetaLinkVerb
+  /** Compact cross-map portal chips attached to this edge pill */
+  portalLinks?: CrossMapPortalLink[]
   // Transient runtime flags (never saved to disk)
   isSearchFaded?: boolean
   isDegreeFaded?: boolean
@@ -308,6 +377,12 @@ export interface SubMapDocument {
   canvasTheme?: CanvasTheme
   /** Privacy gate: false/undefined = Private (DM-Only); true = Player-Visible */
   playerVisible?: boolean
+  /** Optional short lens/role chip (e.g. Public Mask, DM Truth, Kill-Chain) */
+  lensTag?: string
+  /** Optional color token for the lens chip */
+  lensColor?: SubMapLensColor
+  /** Optional chronicle / narrator voice subtitle shown beneath the breadcrumb bar */
+  narratorSubtitle?: string
   nodes: DndNode[]
   edges: DndEdge[]
   cameraBookmarks?: CameraBookmark[]
@@ -364,9 +439,14 @@ export interface CampaignFileV2 {
   edges: DndEdge[]
   connectionPresets: ConnectionPreset[]
   customEntityTypes: CustomEntityType[]
+  customMetaVerbs?: CustomMetaLinkVerb[]
   snapshots: CampaignSnapshot[]
   cameraBookmarks?: CameraBookmark[]
   subMaps?: Record<string, SubMapDocument>
+  /** DM-only secret keyword watchlist used by Campaign Health Check (never exported to Player edition) */
+  spoilerWatchlist?: string[]
+  visibleMetaVerbs?: Record<string, boolean>
+  soloMetaVerb?: string | null
 }
 
 export interface PlayerWindowStatePayload {
@@ -376,9 +456,14 @@ export interface PlayerWindowStatePayload {
   edges: DndEdge[]
   connectionPresets: ConnectionPreset[]
   customEntityTypes: CustomEntityType[]
+  customMetaVerbs?: CustomMetaLinkVerb[]
   snapshots: CampaignSnapshot[]
   cameraBookmarks?: CameraBookmark[]
   subMaps?: Record<string, SubMapDocument>
+  /** DM-only secret keyword watchlist used by Campaign Health Check (never exported to Player edition) */
+  spoilerWatchlist?: string[]
+  visibleMetaVerbs?: Record<string, boolean>
+  soloMetaVerb?: string | null
 }
 
 export type PlayerWindowCommand =

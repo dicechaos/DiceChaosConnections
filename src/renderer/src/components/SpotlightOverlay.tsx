@@ -7,6 +7,7 @@ import {
   Sparkles,
   ArrowRight,
   Globe,
+  MessageCircleQuestion,
   MessageSquareText,
   Compass,
   FolderKanban,
@@ -193,6 +194,20 @@ export default function SpotlightOverlay({
             />
           </div>
 
+          {d.rumorsNotes?.trim() && (
+            <div className="p-3 rounded-xl bg-teal-50 dark:bg-teal-950/35 border border-teal-200 dark:border-teal-800/60 flex flex-col gap-1.5">
+              <span className="text-xs font-bold uppercase tracking-wider text-teal-800 dark:text-teal-300 flex items-center gap-1.5">
+                <MessageCircleQuestion size={13} aria-hidden="true" /> Rumors &amp; Whispers
+              </span>
+              <RichLoreView
+                text={d.rumorsNotes}
+                nodes={allNodes}
+                isPlayerView={true}
+                onNavigateToNode={handleNavigate}
+              />
+            </div>
+          )}
+
           {d.partyNotes?.trim() && (
             <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/35 border border-indigo-200 dark:border-indigo-800/60 flex flex-col gap-1.5">
               <span className="text-xs font-bold uppercase tracking-wider text-indigo-800 dark:text-indigo-300 flex items-center gap-1.5">
@@ -375,6 +390,20 @@ export default function SpotlightOverlay({
             emptyText="No public lore revealed yet."
           />
         </div>
+
+        {d.rumorsNotes?.trim() && (
+          <div className="p-3 rounded-xl bg-teal-50 dark:bg-teal-950/35 border border-teal-200 dark:border-teal-800/60 flex flex-col gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-wider text-teal-800 dark:text-teal-300 flex items-center gap-1.5">
+              <MessageCircleQuestion size={13} aria-hidden="true" /> Rumors &amp; Whispers
+            </span>
+            <RichLoreView
+              text={d.rumorsNotes}
+              nodes={allNodes}
+              isPlayerView={true}
+              onNavigateToNode={handleNavigate}
+            />
+          </div>
+        )}
 
         {d.partyNotes?.trim() && (
           <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/35 border border-indigo-200 dark:border-indigo-800/60 flex flex-col gap-1.5">

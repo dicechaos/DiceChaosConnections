@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   BaseEdge,
   EdgeLabelRenderer,
@@ -15,18 +15,30 @@ import { DndEdge, DndEdgeData, EntityNodeData, PerimeterAnchor, PerimeterSide } 
 import { useStore } from '../../store/useStore'
 import { blendHexColors } from '../../utils/colorUtils'
 import { getMeasuredEdgeLabelSize, reportEdgeLabelSize } from '../../utils/edgeLabelMetrics'
+import PortalLinksPopover, {
+  decodePortalLinks,
+  dispatchRequestAddPortalLink,
+  dispatchWarpPortal,
+  EDGE_PORTAL_OVERFLOW_BTN_CLASS,
+  formatPortalChipTitle,
+  MAX_INLINE_PORTAL_CHIPS,
+  selectEncodedPortalLinks
+} from '../PortalLinksPopover'
 import {
   buildEdgeLoreCalloutBorderGeometry,
   buildEdgeProxyBorderGeometry,
   buildLoreCalloutBorderGeometry,
   buildNodeBorderGeometry,
+  computeBezierEdgePointAtT,
   computeHandleZoomScale,
   findConnectableTargetAtPoint,
   formatPerimeterAnchorDescription,
+  isPortVisibleNamedFacet,
   projectPointToNodePerimeter,
   resolveActiveEdgeLabelPorts,
   resolveActiveLoreBoxPorts,
   resolveActivePerimeterPorts,
+  resolveDefaultEdgeLabelT,
   resolveEffectiveEdgePerimeterAnchor,
   resolveEntityExplicitSize,
   resolveFastEntityScale,
@@ -45,8 +57,9 @@ import {
   resolveCanonicalEndpointId
 } from '../../utils/loreCalloutUtils'
 import { buildSharedEdgeMarkerId, computeEdgeMarkerMetrics } from './SharedEdgeMarkers'
+import { getMetaLinkVerbSpec } from '../../utils/metaLinkVerbs'
 import { line, curveCatmullRom, curveLinear } from 'd3-shape'
-import { EyeOff, FileText, MessageSquareText, VenetianMask } from 'lucide-react'
+import { ArrowUpRight, EyeOff, FileText, MessageCircleQuestion, MessageSquareText, VenetianMask } from 'lucide-react'
 
 function toBorderSide(pos: Position): PerimeterSide {
   if (pos === Position.Top) return 'top'
@@ -338,6 +351,25 @@ function CustomEdge({
   const labelPillRef = useRef<HTMLDivElement | null>(null)
   const sourceInternalNode = useInternalNode(source)
   const targetInternalNode = useInternalNode(target)
+  const customMetaVerbs = useStore((s) => s.customMetaVerbs)
+  const rawPortalLinks = data?.portalLinks
+  const encodedEdgePortals = useStore((s) =>
+    selectEncodedPortalLinks({
+      portalLinks: rawPortalLinks,
+      subMaps: s.subMaps,
+      rootNodes: s.rootNodes,
+      activeNodes: s.nodes,
+      isAtOvermap: s.activeMapStack.length === 0,
+      isPlayerView: s.isPlayerView,
+      campaignEdition: s.campaignEdition
+    })
+  )
+  const visibleEdgePortals = useMemo(
+    () => decodePortalLinks(encodedEdgePortals),
+    [encodedEdgePortals]
+  )
+  const [portalPickerAnchor, setPortalPickerAnchor] = useState<DOMRect | null>(null)
+  const portalOverflowBtnRef = useRef<HTMLButtonElement>(null)
 
   const hideSecrets = isPlayerView || campaignEdition === 'player'
   const isSnapshotPreview = activeSnapshotId !== null
@@ -346,18 +378,22 @@ function CustomEdge({
   const isHidden = hideSecrets && data?.isHidden
 
   const hasPublicNotes = Boolean(data?.publicNotes?.trim())
+  const hasRumorsNotes = Boolean(data?.rumorsNotes?.trim())
   const hasPartyNotes = Boolean(data?.partyNotes?.trim())
   const hasDmNotes = !hideSecrets && Boolean(data?.dmNotes?.trim())
   const showDmHiddenBadge = !hideSecrets && Boolean(data?.isHidden)
 
   useLayoutEffect(() => {
-    if (isHidden || !data?.label || !labelPillRef.current) return
+    if (isHidden || !(data?.label || data?.metaVerb || encodedEdgePortals) || !labelPillRef.current)
+      return
     const el = labelPillRef.current
     reportEdgeLabelSize(id, el.offsetWidth, el.offsetHeight)
   }, [
     id,
     isHidden,
     data?.label,
+    data?.metaVerb,
+    encodedEdgePortals,
     data?.diffStatus,
     showDmHiddenBadge,
     hasPublicNotes,
@@ -369,7 +405,10 @@ function CustomEdge({
   if (isHidden) return null
 
   const direction = data?.direction || 'none'
-  const showMarkerEnd = direction === 'forward' || direction === 'bidirectional'
+  const showMarkerEnd =
+    direction === 'forward' ||
+    direction === 'bidirectional' ||
+    (direction === 'none' && Boolean(data?.metaVerb))
   const showMarkerStart = direction === 'reverse' || direction === 'bidirectional'
 
   const baseThickness = data?.thickness || 2
@@ -618,8 +657,40 @@ function CustomEdge({
       targetPosition: effectiveTargetPosition
     })
     edgePath = path
-    labelX = lx
-    labelY = ly
+    const hasManualLabelPos =
+      (data?.labelPos?.x || 0) !== 0 || (data?.labelPos?.y || 0) !== 0
+    const labelT = resolveDefaultEdgeLabelT({
+      hasWaypoints: false,
+      hasManualLabelPos,
+      sourceFacetVisible:
+        !isSourceProxy &&
+        !isSourceLore &&
+        isPortVisibleNamedFacet(sourceResolved.customPort, hideSecrets),
+      targetFacetVisible:
+        !isTargetProxy &&
+        !isTargetLore &&
+        isPortVisibleNamedFacet(targetResolved.customPort, hideSecrets),
+      sx: snappedSource.x,
+      sy: snappedSource.y,
+      tx: snappedTarget.x,
+      ty: snappedTarget.y
+    })
+    if (labelT === 0.5) {
+      labelX = lx
+      labelY = ly
+    } else {
+      const pt = computeBezierEdgePointAtT(
+        snappedSource.x,
+        snappedSource.y,
+        toBorderSide(effectiveSourcePosition),
+        snappedTarget.x,
+        snappedTarget.y,
+        toBorderSide(effectiveTargetPosition),
+        labelT
+      )
+      labelX = pt.x
+      labelY = pt.y
+    }
   }
 
   const finalLabelX = labelX + (data?.labelPos?.x || 0)
@@ -643,7 +714,12 @@ function CustomEdge({
   const labelBaseOpacity = data?.diffStatus === 'removed' ? 0.45 : 0.96
   const finalLabelOpacity = isFaded ? labelBaseOpacity * 0.15 : labelBaseOpacity
 
-  const sharedMarkerId = buildSharedEdgeMarkerId(color, effectiveStrokeWidth)
+  const metaVerbSpec = getMetaLinkVerbSpec(data?.metaVerb, customMetaVerbs)
+  const sharedMarkerId = buildSharedEdgeMarkerId(
+    color,
+    effectiveStrokeWidth,
+    metaVerbSpec?.markerVariant || 'arrow'
+  )
 
   const handleAnchorPointerDown = (
     e: React.PointerEvent<HTMLButtonElement>,
@@ -1157,13 +1233,17 @@ function CustomEdge({
         className="react-flow__edge-interaction"
       />
 
-      {data?.label && (
+      {(data?.label || metaVerbSpec || visibleEdgePortals.length > 0) && (
         <EdgeLabelRenderer>
           <div
             ref={labelPillRef}
             role={isReadOnly ? 'button' : undefined}
             tabIndex={isReadOnly ? 0 : undefined}
-            aria-label={isReadOnly ? `Inspect relationship: ${data.label}` : undefined}
+            aria-label={
+              isReadOnly
+                ? `Inspect relationship: ${data?.label || metaVerbSpec?.label || 'Connection'}`
+                : undefined
+            }
             onPointerDown={handleLabelPointerDown}
             onClick={selectEdgeReadOnly}
             onDoubleClick={(e) => {
@@ -1225,8 +1305,80 @@ function CustomEdge({
               className="w-2 h-2 rounded-full shrink-0 border border-black/15"
               style={{ backgroundColor: color }}
             />
-            <span>{data.label}</span>
-            {data.diffStatus && (
+            {metaVerbSpec && (
+              <span
+                title={`${metaVerbSpec.label}: ${metaVerbSpec.description}`}
+                className="px-1 rounded text-[9px] font-extrabold uppercase tracking-wide shrink-0 border"
+                style={{
+                  color: metaVerbSpec.color,
+                  borderColor: `${metaVerbSpec.color}66`,
+                  backgroundColor: `${metaVerbSpec.color}1a`
+                }}
+              >
+                {metaVerbSpec.shortSymbol} {metaVerbSpec.label}
+              </span>
+            )}
+            {data?.label &&
+              (!metaVerbSpec ||
+                data.label.trim().toLowerCase() !== metaVerbSpec.label.toLowerCase()) && (
+                <span>{data.label}</span>
+              )}
+            {visibleEdgePortals.slice(0, MAX_INLINE_PORTAL_CHIPS).map((pl) => (
+              <button
+                key={pl.id}
+                type="button"
+                onMouseDown={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  dispatchWarpPortal(pl.targetSubMapId, pl.targetNodeId)
+                }}
+                title={formatPortalChipTitle(pl)}
+                aria-label={`Warp to cross-map portal ${pl.label}`}
+                className={`nodrag nopan px-1 py-0 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[9px] font-bold inline-flex items-center gap-0.5 leading-tight cursor-pointer shrink-0 ${
+                  pl.dmOnly ? 'border border-dashed border-amber-300' : ''
+                }`}
+              >
+                <ArrowUpRight size={8} strokeWidth={2.5} aria-hidden="true" />
+                <span className="max-w-20 truncate">{pl.label}</span>
+                {!hideSecrets && (!pl.playerVisible || pl.dmOnly) && (
+                  <EyeOff size={7} strokeWidth={2.5} className="text-amber-300 shrink-0" aria-hidden="true" />
+                )}
+              </button>
+            ))}
+            {visibleEdgePortals.length > MAX_INLINE_PORTAL_CHIPS && (
+              <button
+                ref={portalOverflowBtnRef}
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={Boolean(portalPickerAnchor)}
+                onMouseDown={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  const rect = (portalOverflowBtnRef.current || e.currentTarget).getBoundingClientRect()
+                  setPortalPickerAnchor((prev) => (prev ? null : rect))
+                }}
+                title={`Show ${visibleEdgePortals.length - MAX_INLINE_PORTAL_CHIPS} more portal links (${visibleEdgePortals.length} total)`}
+                aria-label={`Show all ${visibleEdgePortals.length} portal links on ${data?.label || metaVerbSpec?.label || 'Connection'}`}
+                className={EDGE_PORTAL_OVERFLOW_BTN_CLASS}
+              >
+                +{visibleEdgePortals.length - MAX_INLINE_PORTAL_CHIPS}
+              </button>
+            )}
+            <PortalLinksPopover
+              open={Boolean(portalPickerAnchor)}
+              anchorRect={portalPickerAnchor}
+              triggerRef={portalOverflowBtnRef}
+              ownerLabel={data?.label || metaVerbSpec?.label || 'Connection'}
+              items={visibleEdgePortals}
+              hideSecrets={hideSecrets}
+              canAdd={!hideSecrets && !isSnapshotPreview}
+              onWarp={(pl) => dispatchWarpPortal(pl.targetSubMapId, pl.targetNodeId)}
+              onAddPortal={() => dispatchRequestAddPortalLink('edge', id)}
+              onClose={() => setPortalPickerAnchor(null)}
+            />
+            {data?.diffStatus && (
               <span
                 title={`Snapshot Diff: ${data.diffStatus}`}
                 className={`px-1 rounded text-[9px] font-extrabold uppercase tracking-wider ${
@@ -1248,6 +1400,11 @@ function CustomEdge({
             {hasPublicNotes && (
               <span title="Has Public Relationship Lore" className="inline-flex items-center">
                 <FileText size={10} className="opacity-80 shrink-0" />
+              </span>
+            )}
+            {hasRumorsNotes && (
+              <span title="Has Rumors & Whispers" className="inline-flex items-center">
+                <MessageCircleQuestion size={10} className="text-teal-500 dark:text-teal-300 shrink-0" />
               </span>
             )}
             {hasPartyNotes && (

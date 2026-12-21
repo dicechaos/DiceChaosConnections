@@ -5,6 +5,7 @@ import {
   CanvasTheme,
   ConnectionPreset,
   CustomEntityType,
+  CustomMetaLinkVerb,
   DndEdge,
   DndFields,
   DndNode,
@@ -17,8 +18,11 @@ import {
   getNodeSubMapIds,
   sanitizeCustomPorts,
   sanitizeLabelPorts,
+  sanitizePortalLinks,
   withNodeSubMapIds
 } from './campaignSerializer'
+import { sanitizeLensColor, sanitizeLensTag } from './subMapLens'
+import { sanitizeCustomMetaLinkVerbs } from './metaLinkVerbs'
 import { LORE_EDGE_SECTIONS, sanitizeLoreCallouts, sanitizeLoreSectionKey } from './loreCalloutUtils'
 import { CAMPAIGN_FILE_FORMAT_ID } from '../../../shared/campaignFileUtils'
 
@@ -164,79 +168,169 @@ export interface SanitizeStats {
 }
 
 /**
- * Recursively sanitizes `subMaps` reachable from visible owner nodes.
- * Private sub-maps (`playerVisible !== true`) and sub-maps owned by hidden nodes are completely
- * stripped along with their `subMapId` references so zero private secrets leak to players.
+ * Pass-2 portal scrubbing: strips any Portal Gateway node (`type: 'portal'` / `isPortal`)
+ * or `portalLinks` chip pointing to a sub-map outside `allowedTargets`, then runs the
+ * fixed-point edge survival loop so edges attached to scrubbed portal nodes are also dropped.
  */
-function sanitizeSubMapsTreeForPlayers(
-  visibleRootNodes: DndNode[],
-  rawSubMaps?: Record<string, SubMapDocument>
-): { nodes: DndNode[]; subMaps: Record<string, SubMapDocument> } {
-  if (!rawSubMaps || Object.keys(rawSubMaps).length === 0) {
-    return {
-      nodes: visibleRootNodes.map((n) => {
-        if (getNodeSubMapIds(n.data).length === 0) return n
-        return { ...n, data: withNodeSubMapIds(n.data, []) }
-      }),
-      subMaps: {}
+function scrubPortalsInGraph(
+  nodes: DndNode[],
+  edges: DndEdge[],
+  allowedTargets: ReadonlySet<string>
+): { nodes: DndNode[]; edges: DndEdge[] } {
+  const survivingNodes: DndNode[] = []
+  for (const n of nodes) {
+    const isPortal = n.type === 'portal' || Boolean(n.data?.isPortal)
+    if (isPortal) {
+      if (n.data?.portalDmOnly) continue
+      const target = n.data?.portalTargetSubMapId?.trim()
+      if (!target || !allowedTargets.has(target)) continue
+      survivingNodes.push(n)
+      continue
+    }
+    const cleanLinks = sanitizePortalLinks(n.data?.portalLinks)?.filter(
+      (p) => !p.dmOnly && allowedTargets.has(p.targetSubMapId)
+    )
+    if (n.data?.portalLinks) {
+      const { portalLinks: _drop, ...restData } = n.data
+      survivingNodes.push({
+        ...n,
+        data: cleanLinks && cleanLinks.length > 0 ? { ...restData, portalLinks: cleanLinks } : restData
+      })
+    } else {
+      survivingNodes.push(n)
     }
   }
 
+  const validIds = new Set<string>(survivingNodes.map((n) => n.id))
+  const survivingEdges: DndEdge[] = []
+  let added = true
+  while (added) {
+    added = false
+    for (const edge of edges) {
+      if (validIds.has(`proxy-${edge.id}`)) continue
+      if (validIds.has(edge.source) && validIds.has(edge.target)) {
+        const cleanLinks = sanitizePortalLinks(edge.data?.portalLinks)?.filter(
+          (p) => !p.dmOnly && allowedTargets.has(p.targetSubMapId)
+        )
+        const nextEdge = edge.data?.portalLinks
+          ? (() => {
+              const { portalLinks: _drop, ...restData } = edge.data || {}
+              return {
+                ...edge,
+                data:
+                  cleanLinks && cleanLinks.length > 0
+                    ? { ...restData, portalLinks: cleanLinks }
+                    : restData
+              }
+            })()
+          : edge
+        survivingEdges.push(nextEdge)
+        validIds.add(`proxy-${edge.id}`)
+        added = true
+      }
+    }
+  }
+
+  return { nodes: survivingNodes, edges: survivingEdges }
+}
+
+/**
+ * Recursively sanitizes `subMaps` reachable from visible owner nodes (2-pass portal safe).
+ * Private sub-maps (`playerVisible !== true`) and sub-maps owned by hidden nodes are completely
+ * stripped along with their `subMapId` references and any portals pointing to them.
+ */
+function sanitizeSubMapsTreeForPlayers(
+  visibleRootNodes: DndNode[],
+  visibleRootEdges: DndEdge[],
+  rawSubMaps?: Record<string, SubMapDocument>
+): { nodes: DndNode[]; edges: DndEdge[]; subMaps: Record<string, SubMapDocument> } {
   const safeSubMaps: Record<string, SubMapDocument> = {}
-  const visited = new Set<string>()
-  const rootCanonicalIds = new Set<string>(visibleRootNodes.map((n) => n.id))
+  let scrubbedRootNodes: DndNode[]
 
-  const scrubOwnerList = (
-    ownerNodes: DndNode[],
-    visibleCanonicalIds: ReadonlySet<string>
-  ): DndNode[] =>
-    ownerNodes.map((node) => {
-      let nextData = node.data
-      if (node.data.linkedEntityId && !visibleCanonicalIds.has(node.data.linkedEntityId)) {
-        const { linkedEntityId: _dropLink, ...rest } = nextData
-        nextData = rest
-      }
+  if (!rawSubMaps || Object.keys(rawSubMaps).length === 0) {
+    scrubbedRootNodes = visibleRootNodes.map((n) => {
+      if (getNodeSubMapIds(n.data).length === 0) return n
+      return { ...n, data: withNodeSubMapIds(n.data, []) }
+    })
+  } else {
+    const visited = new Set<string>()
+    const rootCanonicalIds = new Set<string>(visibleRootNodes.map((n) => n.id))
 
-      const rawIds = getNodeSubMapIds(node.data)
-      if (rawIds.length === 0) {
-        return nextData === node.data ? node : { ...node, data: nextData }
-      }
+    const scrubOwnerList = (
+      ownerNodes: DndNode[],
+      visibleCanonicalIds: ReadonlySet<string>
+    ): DndNode[] =>
+      ownerNodes.map((node) => {
+        let nextData = node.data
+        if (node.data.linkedEntityId && !visibleCanonicalIds.has(node.data.linkedEntityId)) {
+          const { linkedEntityId: _dropLink, ...rest } = nextData
+          nextData = rest
+        }
 
-      const publicIds: string[] = []
-      for (const smId of rawIds) {
-        const targetSub = rawSubMaps[smId]
-        if (!targetSub || targetSub.playerVisible !== true) continue
-        publicIds.push(smId)
+        const rawIds = getNodeSubMapIds(node.data)
+        if (rawIds.length === 0) {
+          return nextData === node.data ? node : { ...node, data: nextData }
+        }
 
-        if (!visited.has(smId)) {
-          visited.add(smId)
-          const safeChild = sanitizeGraphForPlayers(targetSub.nodes || [], targetSub.edges || [])
-          const childCanonicalIds = new Set<string>(visibleCanonicalIds)
-          for (const cn of safeChild.nodes) {
-            if (!cn.data.linkedEntityId) childCanonicalIds.add(cn.id)
-          }
-          const scrubbedChildNodes = scrubOwnerList(safeChild.nodes, childCanonicalIds)
-          safeSubMaps[smId] = {
-            id: smId,
-            ...(targetSub.title ? { title: targetSub.title } : {}),
-            ...(targetSub.canvasTheme ? { canvasTheme: targetSub.canvasTheme } : {}),
-            playerVisible: true,
-            nodes: scrubbedChildNodes,
-            edges: safeChild.edges,
-            ...(targetSub.cameraBookmarks
-              ? {
-                  cameraBookmarks: targetSub.cameraBookmarks.filter((b) => b.playerVisible !== false)
-                }
-              : {})
+        const publicIds: string[] = []
+        for (const smId of rawIds) {
+          const targetSub = rawSubMaps[smId]
+          if (!targetSub || targetSub.playerVisible !== true) continue
+          publicIds.push(smId)
+
+          if (!visited.has(smId)) {
+            visited.add(smId)
+            const safeChild = sanitizeGraphForPlayers(targetSub.nodes || [], targetSub.edges || [])
+            const childCanonicalIds = new Set<string>(visibleCanonicalIds)
+            for (const cn of safeChild.nodes) {
+              if (!cn.data.linkedEntityId) childCanonicalIds.add(cn.id)
+            }
+            const scrubbedChildNodes = scrubOwnerList(safeChild.nodes, childCanonicalIds)
+            const cleanLensTag = sanitizeLensTag(targetSub.lensTag)
+            const cleanLensColor = cleanLensTag ? sanitizeLensColor(targetSub.lensColor) : undefined
+            const cleanNarratorSubtitle =
+              typeof targetSub.narratorSubtitle === 'string' && targetSub.narratorSubtitle.trim()
+                ? targetSub.narratorSubtitle.trim().slice(0, 140)
+                : undefined
+            safeSubMaps[smId] = {
+              id: smId,
+              ...(targetSub.title ? { title: targetSub.title } : {}),
+              ...(targetSub.canvasTheme ? { canvasTheme: targetSub.canvasTheme } : {}),
+              ...(cleanLensTag ? { lensTag: cleanLensTag } : {}),
+              ...(cleanLensColor ? { lensColor: cleanLensColor } : {}),
+              ...(cleanNarratorSubtitle ? { narratorSubtitle: cleanNarratorSubtitle } : {}),
+              playerVisible: true,
+              nodes: scrubbedChildNodes,
+              edges: safeChild.edges,
+              ...(targetSub.cameraBookmarks
+                ? {
+                    cameraBookmarks: targetSub.cameraBookmarks.filter((b) => b.playerVisible !== false)
+                  }
+                : {})
+            }
           }
         }
-      }
 
-      return { ...node, data: withNodeSubMapIds(nextData, publicIds) }
-    })
+        return { ...node, data: withNodeSubMapIds(nextData, publicIds) }
+      })
 
-  const scrubbedRoot = scrubOwnerList(visibleRootNodes, rootCanonicalIds)
-  return { nodes: scrubbedRoot, subMaps: safeSubMaps }
+    scrubbedRootNodes = scrubOwnerList(visibleRootNodes, rootCanonicalIds)
+  }
+
+  // Pass 2: scrub portals (both chips and Portal Gateway nodes + attached edges) across root + all public sub-maps
+  const allowedTargets = new Set<string>(['__overmap__', ...Object.keys(safeSubMaps)])
+  const scrubbedRoot = scrubPortalsInGraph(scrubbedRootNodes, visibleRootEdges, allowedTargets)
+  const finalSubMaps: Record<string, SubMapDocument> = {}
+  for (const [smId, sm] of Object.entries(safeSubMaps)) {
+    const scrubbedChild = scrubPortalsInGraph(sm.nodes, sm.edges, allowedTargets)
+    finalSubMaps[smId] = {
+      ...sm,
+      nodes: scrubbedChild.nodes,
+      edges: scrubbedChild.edges
+    }
+  }
+
+  return { nodes: scrubbedRoot.nodes, edges: scrubbedRoot.edges, subMaps: finalSubMaps }
 }
 
 export function computeSanitizeStats(input: {
@@ -246,7 +340,11 @@ export function computeSanitizeStats(input: {
   subMaps?: Record<string, SubMapDocument>
 }): SanitizeStats {
   const safeGraph = sanitizeGraphForPlayers(input.nodes, input.edges)
-  const subSanitized = sanitizeSubMapsTreeForPlayers(safeGraph.nodes, input.subMaps)
+  const subSanitized = sanitizeSubMapsTreeForPlayers(
+    safeGraph.nodes,
+    safeGraph.edges,
+    input.subMaps
+  )
   let strippedSecretNotes = 0
   for (const n of input.nodes) {
     if (n.data?.dmNotes?.trim() || n.data?.dndFields?.voiceCue?.trim()) {
@@ -287,18 +385,28 @@ export function sanitizeCampaignForPlayers(input: {
   edges: DndEdge[]
   connectionPresets: ConnectionPreset[]
   customEntityTypes: CustomEntityType[]
+  customMetaVerbs?: CustomMetaLinkVerb[]
   snapshots: CampaignSnapshot[]
   cameraBookmarks?: CameraBookmark[]
   subMaps?: Record<string, SubMapDocument>
 }): PlayerWindowStatePayload {
+  const safeCustomMetaVerbs = sanitizeCustomMetaLinkVerbs(input.customMetaVerbs)
   const safeLive = sanitizeGraphForPlayers(input.nodes, input.edges)
-  const safeLiveTree = sanitizeSubMapsTreeForPlayers(safeLive.nodes, input.subMaps)
+  const safeLiveTree = sanitizeSubMapsTreeForPlayers(
+    safeLive.nodes,
+    safeLive.edges,
+    input.subMaps
+  )
 
   const safeSnapshots: CampaignSnapshot[] = input.snapshots
     .filter((s) => s.playerVisible !== false)
     .map((s) => {
       const safeSnapGraph = sanitizeGraphForPlayers(s.nodes || [], s.edges || [])
-      const safeSnapTree = sanitizeSubMapsTreeForPlayers(safeSnapGraph.nodes, s.subMaps)
+      const safeSnapTree = sanitizeSubMapsTreeForPlayers(
+        safeSnapGraph.nodes,
+        safeSnapGraph.edges,
+        s.subMaps
+      )
       return {
         id: s.id,
         title: s.title,
@@ -307,7 +415,7 @@ export function sanitizeCampaignForPlayers(input: {
         summary: s.summary || '',
         playerVisible: true,
         nodes: safeSnapTree.nodes,
-        edges: safeSnapGraph.edges,
+        edges: safeSnapTree.edges,
         ...(Object.keys(safeSnapTree.subMaps).length > 0 ? { subMaps: safeSnapTree.subMaps } : {})
       }
     })
@@ -318,9 +426,10 @@ export function sanitizeCampaignForPlayers(input: {
     campaignTitle: input.campaignTitle,
     canvasTheme: input.canvasTheme,
     nodes: safeLiveTree.nodes,
-    edges: safeLive.edges,
+    edges: safeLiveTree.edges,
     connectionPresets: input.connectionPresets,
     customEntityTypes: input.customEntityTypes,
+    ...(safeCustomMetaVerbs.length > 0 ? { customMetaVerbs: safeCustomMetaVerbs } : {}),
     snapshots: safeSnapshots,
     cameraBookmarks: safeBookmarks,
     ...(Object.keys(safeLiveTree.subMaps).length > 0 ? { subMaps: safeLiveTree.subMaps } : {})
@@ -334,6 +443,7 @@ export function serializePlayerHandoutCampaign(input: {
   edges: DndEdge[]
   connectionPresets: ConnectionPreset[]
   customEntityTypes: CustomEntityType[]
+  customMetaVerbs?: CustomMetaLinkVerb[]
   snapshots: CampaignSnapshot[]
   cameraBookmarks?: CameraBookmark[]
   subMaps?: Record<string, SubMapDocument>
@@ -349,6 +459,9 @@ export function serializePlayerHandoutCampaign(input: {
     edges: safe.edges,
     connectionPresets: safe.connectionPresets,
     customEntityTypes: safe.customEntityTypes,
+    ...(safe.customMetaVerbs && safe.customMetaVerbs.length > 0
+      ? { customMetaVerbs: safe.customMetaVerbs }
+      : {}),
     snapshots: safe.snapshots,
     ...(safe.cameraBookmarks && safe.cameraBookmarks.length > 0
       ? { cameraBookmarks: safe.cameraBookmarks }

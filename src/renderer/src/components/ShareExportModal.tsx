@@ -70,6 +70,7 @@ export default function ShareExportModal({
     activeMapStack,
     connectionPresets,
     customEntityTypes,
+    customMetaVerbs,
     snapshots,
     cameraBookmarks,
     importPartyNotes
@@ -219,6 +220,7 @@ export default function ShareExportModal({
     edges: materialized.rootEdges,
     connectionPresets,
     customEntityTypes,
+    customMetaVerbs,
     snapshots,
     cameraBookmarks,
     subMaps: materialized.subMaps

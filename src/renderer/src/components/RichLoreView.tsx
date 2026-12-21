@@ -5,6 +5,7 @@ import { Link2, Layers } from 'lucide-react'
 
 interface RichLoreViewProps {
   text?: string
+  attribution?: string
   nodes: DndNode[]
   isPlayerView: boolean
   onNavigateToNode?: (nodeId: string) => void
@@ -156,8 +157,38 @@ function renderInlineFormatting(
   })
 }
 
+function splitTrailingEpigraphAttribution(lines: string[]): {
+  bodyLines: string[]
+  detectedAttribution: string | null
+} {
+  let lastIdx = lines.length - 1
+  while (lastIdx >= 0 && !lines[lastIdx].trim()) {
+    lastIdx--
+  }
+  if (lastIdx <= 0) {
+    return { bodyLines: lines, detectedAttribution: null }
+  }
+  const candidate = lines[lastIdx].trim()
+  if (
+    candidate.startsWith('— ') ||
+    candidate.startsWith('– ') ||
+    candidate.startsWith('-- ') ||
+    candidate.startsWith('—')
+  ) {
+    const clean = candidate.replace(/^(--|—|–)\s*/, '').trim()
+    if (clean.length > 0 && clean.length <= 160) {
+      return {
+        bodyLines: lines.slice(0, lastIdx),
+        detectedAttribution: clean
+      }
+    }
+  }
+  return { bodyLines: lines, detectedAttribution: null }
+}
+
 export function RichLoreView({
   text,
+  attribution,
   nodes,
   isPlayerView,
   onNavigateToNode,
@@ -168,19 +199,44 @@ export function RichLoreView({
   paperLightSurface = false,
   compact = false
 }: RichLoreViewProps) {
+  const explicitAttribution = attribution?.trim() || null
   if (!text || !text.trim()) {
+    if (!explicitAttribution) {
+      return (
+        <p
+          className={`text-xs italic ${
+            paperLightSurface ? 'text-stone-500' : 'text-slate-400 dark:text-slate-500'
+          }`}
+        >
+          {emptyText}
+        </p>
+      )
+    }
     return (
-      <p
-        className={`text-xs italic ${
-          paperLightSurface ? 'text-stone-500' : 'text-slate-400 dark:text-slate-500'
+      <div
+        className={`flex flex-col ${compact ? 'gap-1 text-xs' : 'gap-1.5 text-sm'} leading-relaxed ${
+          paperLightSurface ? 'text-stone-900' : 'text-slate-700 dark:text-slate-200'
         }`}
       >
-        {emptyText}
-      </p>
+        <footer
+          data-testid="lore-epigraph-attribution"
+          className={`mt-0.5 pt-1 border-t font-serif italic text-right ${
+            compact ? 'text-[10.5px]' : 'text-xs'
+          } ${
+            paperLightSurface
+              ? 'border-amber-800/20 text-stone-700'
+              : 'border-slate-300/60 dark:border-slate-700/70 text-slate-600 dark:text-slate-300'
+          }`}
+        >
+          — {explicitAttribution}
+        </footer>
+      </div>
     )
   }
 
-  const lines = text.split('\n')
+  const rawLines = text.split('\n')
+  const { bodyLines: lines, detectedAttribution } = splitTrailingEpigraphAttribution(rawLines)
+  const finalAttribution = explicitAttribution || detectedAttribution
 
   return (
     <div
@@ -225,6 +281,20 @@ export function RichLoreView({
           </p>
         )
       })}
+      {finalAttribution && (
+        <footer
+          data-testid="lore-epigraph-attribution"
+          className={`mt-1 pt-1 border-t font-serif italic text-right leading-snug ${
+            compact ? 'text-[10.5px]' : 'text-xs'
+          } ${
+            paperLightSurface
+              ? 'border-amber-800/20 text-stone-700'
+              : 'border-slate-300/60 dark:border-slate-700/70 text-slate-600 dark:text-slate-300'
+          }`}
+        >
+          — {renderInlineFormatting(finalAttribution, nodes, isPlayerView, onNavigateToNode, globalNodes, activeMapId, onNavigateGlobal, paperLightSurface)}
+        </footer>
+      )}
     </div>
   )
 }

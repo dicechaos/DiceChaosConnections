@@ -9,9 +9,16 @@ import {
   OnConnectStart,
   OnConnectEnd
 } from '@xyflow/react'
-import { useStore } from './store/useStore'
+import {
+  ConnectFromSpec,
+  clearMarqueeCapturedWaypoints,
+  setMarqueeCapturedWaypoints,
+  setMarqueeSelectionActive,
+  useStore
+} from './store/useStore'
 import { STARTER_CAMPAIGN_TITLE } from './store/starterMap'
 import { DUNE_CAMPAIGN_TITLE } from './store/duneShowcaseMap'
+import { LOTR_CAMPAIGN_TITLE } from './store/lotrShowcaseMap'
 import {
   CameraBookmark,
   CanvasTheme,
@@ -22,10 +29,12 @@ import {
   FieldDiffEntry,
   LoreSectionKey,
   MapStackFrame,
+  MetaLinkVerb,
   PlayerWindowCommand
 } from './types'
 import EntityNode from './components/nodes/EntityNode'
 import GroupNode, { resolveGroupTint } from './components/nodes/GroupNode'
+import PortalNode from './components/nodes/PortalNode'
 import { EdgeLabelProxyNode } from './components/nodes/EdgeLabelProxyNode'
 import LoreCalloutNode from './components/nodes/LoreCalloutNode'
 import CustomEdge from './components/edges/CustomEdge'
@@ -36,6 +45,10 @@ import Legend, { LegendExportStamp } from './components/Legend'
 import Sidebar from './components/Sidebar'
 import PlayerInspector from './components/PlayerInspector'
 import MapBreadcrumbBar from './components/MapBreadcrumbBar'
+import AtlasNavigatorDrawer from './components/AtlasNavigatorDrawer'
+import DuplicateSubMapModal from './components/DuplicateSubMapModal'
+import CampaignHealthModal from './components/CampaignHealthModal'
+import PortalTargetPickerModal from './components/PortalTargetPickerModal'
 import SubMapImportModal, { PendingSubMapImport } from './components/SubMapImportModal'
 import PackGroupSubMapModal from './components/PackGroupSubMapModal'
 import ContextMenu, { ContextMenuState } from './components/ContextMenu'
@@ -61,17 +74,29 @@ import {
   serializeSubMapAsStandaloneCampaign
 } from './utils/campaignSerializer'
 import {
+  collectAccessibleMaps,
   collectAllMapNodes,
   collectOwnedSubMapsSummary,
   findGlobalNodeById,
+  findIncomingPortals,
   findLinkedOccurrencesInOtherMaps,
+  findMapPathBySubMapId,
   findSubMapImportMatches,
+  findSubMapOwnerLocation,
   formatCrossMapDeleteMessage,
   getNodeSubMapIds,
   getVisibleAttachedSubMaps,
+  IncomingPortalRef,
   inspectGroupPackPreview,
   materializeCampaignGraphs
 } from './utils/subMapPipeline'
+import { CampaignHealthIssue, runCampaignHealthAudit } from './utils/campaignHealthAudit'
+import {
+  computeSiblingPovDiff,
+  diffStatusForPovEdge,
+  diffStatusForPovNode
+} from './utils/siblingPovDiff'
+import { getAllMetaLinkVerbs, getMetaLinkVerbSpec } from './utils/metaLinkVerbs'
 import {
   getEdgeIdFromProxyParentId,
   isEdgeProxyParentId,
@@ -87,6 +112,7 @@ import {
   computeVisibleGraph,
   DRAG_SNAP_LABELS,
   DRAG_SNAP_OPTIONS,
+  resolveEdgeLabelBox,
   resolveNodeSize,
   snapCoordinateToStep
 } from './utils/graphPipeline'
@@ -147,7 +173,11 @@ import {
   Download,
   RefreshCw,
   RotateCcw,
-  Upload
+  Upload,
+  GitCompareArrows,
+  ShieldAlert,
+  CornerUpLeft,
+  ArrowRightLeft
 } from 'lucide-react'
 
 const INITIAL_APP_VERSION =
@@ -163,6 +193,7 @@ function formatSavedClock(): string {
 const nodeTypes = {
   entity: EntityNode,
   groupRegion: GroupNode,
+  portal: PortalNode,
   edgeProxy: EdgeLabelProxyNode,
   loreCallout: LoreCalloutNode
 }
@@ -180,7 +211,8 @@ const THEME_LABELS: Record<CanvasTheme, string> = {
 }
 
 function FlowCanvas() {
-  const { screenToFlowPosition, fitView, setCenter, getViewport, setViewport } = useReactFlow()
+  const { screenToFlowPosition, fitView, setCenter, getViewport, setViewport, getNodes } =
+    useReactFlow()
   const {
     campaignEdition,
     campaignTitle,
@@ -195,8 +227,20 @@ function FlowCanvas() {
     subMaps,
     activeMapStack,
     enterSubMap,
+    createBlankSubMap,
     switchSiblingSubMap,
     createSiblingSubMap,
+    duplicateSubMap,
+    detachSubMap,
+    batchSetSubMapsVisibility,
+    spoilerWatchlist,
+    addSpoilerWatchlistTerm,
+    removeSpoilerWatchlistTerm,
+    portalReturnStack,
+    returnFromPortal,
+    addPortalNode,
+    addPortalLinkToNode,
+    addPortalLinkToEdge,
     navigateMapStackTo,
     navigateToMapPath,
     createGroupSubMapFromMembers,
@@ -227,8 +271,11 @@ function FlowCanvas() {
     togglePlayerView,
     visibleTypes,
     visibleEdgeTypes,
+    visibleMetaVerbs,
+    soloMetaVerb,
     connectionPresets,
     customEntityTypes,
+    customMetaVerbs,
     isDarkMode,
     setDarkModeFromSystem,
     toggleDarkMode,
@@ -241,6 +288,7 @@ function FlowCanvas() {
     past,
     future,
     copySelection,
+    cutSelection,
     pasteClipboard,
     duplicateSelection,
     selectedLoreBoxId,
@@ -273,13 +321,33 @@ function FlowCanvas() {
   const [politeSaveAnnouncement, setPoliteSaveAnnouncement] = useState<string>('')
   const [degrees, setDegrees] = useState<number | ''>('')
   const [degreeMode, setDegreeMode] = useState<'fade' | 'hide'>('fade')
+  const [focusWebCollapsed, setFocusWebCollapsed] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchMatchIndex, setSearchMatchIndex] = useState(0)
   const [showCommandPalette, setShowCommandPalette] = useState(false)
   const [showMiniMap, setShowMiniMap] = useState(false)
+  const [showAtlasDrawer, setShowAtlasDrawer] = useState(false)
+  const [showHealthModal, setShowHealthModal] = useState(false)
+  const [healthScanTick, setHealthScanTick] = useState(0)
+  const [compareSiblingMapId, setCompareSiblingMapId] = useState<string | null>(null)
+  const [compareDimUnchanged, setCompareDimUnchanged] = useState(true)
+  const [duplicateModalState, setDuplicateModalState] = useState<{
+    ownerNodeId: string
+    sourceSubMapId: string
+  } | null>(null)
+  const [portalPickerState, setPortalPickerState] = useState<
+    | { kind: 'portal-node'; position: { x: number; y: number }; connectFrom?: ConnectFromSpec }
+    | { kind: 'edit-portal-node'; nodeId: string }
+    | { kind: 'node'; id: string }
+    | { kind: 'edge'; id: string }
+    | null
+  >(null)
+  const [pendingMetaVerb, setPendingMetaVerb] = useState<MetaLinkVerb | null>(null)
   const [perfMode, setPerfMode] = useState<CanvasPerfMode>(loadSavedPerfMode)
   const [isConnectingWire, setIsConnectingWire] = useState(false)
   const mapWrapperRef = useRef<HTMLDivElement>(null)
+  const marqueePointerDownClientRef = useRef<{ x: number; y: number } | null>(null)
+  const marqueeStartFlowRef = useRef<{ x: number; y: number } | null>(null)
   const moveEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const playerSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [isAltPressed, setIsAltPressed] = useState(false)
@@ -336,6 +404,7 @@ function FlowCanvas() {
   }))
   const [showTour, setShowTour] = useState(false)
   const [showLoadDemoConfirm, setShowLoadDemoConfirm] = useState(false)
+  const [showNewMapConfirm, setShowNewMapConfirm] = useState(false)
   const [timelineExpanded, setTimelineExpanded] = useState(false)
   const [timelineCreateTick, setTimelineCreateTick] = useState(0)
   const [fileMenuOpen, setFileMenuOpen] = useState(false)
@@ -345,12 +414,25 @@ function FlowCanvas() {
   const [pendingUngroupId, setPendingUngroupId] = useState<string | null>(null)
   const [pendingPackGroupId, setPendingPackGroupId] = useState<string | null>(null)
   const [pendingDeleteSelectionIds, setPendingDeleteSelectionIds] = useState<string[] | null>(null)
+  const [pendingDetachSubMap, setPendingDetachSubMap] = useState<{
+    ownerNodeId: string
+    subMapId: string
+    title: string
+    ownerLabel: string
+  } | null>(null)
   const [pendingSubMapImport, setPendingSubMapImport] = useState<PendingSubMapImport | null>(null)
   const subMapFileInputRef = useRef<HTMLInputElement>(null)
   const pendingSubMapOwnerIdRef = useRef<string | null>(null)
   const pendingSubMapTargetIdRef = useRef<string | undefined>(undefined)
   const skipNextMapSwitchFitRef = useRef(false)
   const prevActiveMapIdRef = useRef<string | null>(null)
+  const userMovedSinceSwitchRef = useRef(false)
+  const mapSwitchGenRef = useRef(0)
+  const mapSwitchTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
+  const [pendingMetaLinkTarget, setPendingMetaLinkTarget] = useState<{
+    edgeId: string
+    label: string
+  } | null>(null)
 
   const captureLiveSlice = useCallback((): PersistentCampaignSlice => {
     const st = useStore.getState()
@@ -363,9 +445,13 @@ function FlowCanvas() {
       edges: graphs.rootEdges,
       connectionPresets: st.connectionPresets,
       customEntityTypes: st.customEntityTypes,
+      customMetaVerbs: st.customMetaVerbs,
       snapshots: st.snapshots,
       cameraBookmarks: st.cameraBookmarks,
-      subMaps: graphs.subMaps
+      subMaps: graphs.subMaps,
+      ...(st.campaignEdition !== 'player' && st.spoilerWatchlist.length > 0
+        ? { spoilerWatchlist: st.spoilerWatchlist }
+        : {})
     })
   }, [])
 
@@ -828,10 +914,13 @@ function FlowCanvas() {
       edges: graphs.rootEdges,
       connectionPresets: st.connectionPresets,
       customEntityTypes: st.customEntityTypes,
+      customMetaVerbs: st.customMetaVerbs,
       snapshots: st.snapshots,
       cameraBookmarks: st.cameraBookmarks,
       subMaps: graphs.subMaps
     })
+    payload.visibleMetaVerbs = st.visibleMetaVerbs
+    payload.soloMetaVerb = st.soloMetaVerb
     window.api.pushPlayerWindowState(payload)
   }, [])
 
@@ -897,7 +986,10 @@ function FlowCanvas() {
     setPoliteSaveAnnouncement(`Canvas performance set to ${PERF_MODE_LABELS[next]}`)
   }, [])
 
-  const handleViewportMoveStart = useCallback(() => {
+  const handleViewportMoveStart = useCallback((event: MouseEvent | TouchEvent | null) => {
+    if (event) {
+      userMovedSinceSwitchRef.current = true
+    }
     if (moveEndTimerRef.current) {
       clearTimeout(moveEndTimerRef.current)
       moveEndTimerRef.current = null
@@ -963,6 +1055,7 @@ function FlowCanvas() {
     activeMapStack,
     connectionPresets,
     customEntityTypes,
+    customMetaVerbs,
     snapshots,
     cameraBookmarks,
     campaignTitle,
@@ -1160,9 +1253,13 @@ function FlowCanvas() {
       edges: graphs.rootEdges,
       connectionPresets: st.connectionPresets,
       customEntityTypes: st.customEntityTypes,
+      customMetaVerbs: st.customMetaVerbs,
       snapshots: st.snapshots,
       cameraBookmarks: st.cameraBookmarks,
-      subMaps: graphs.subMaps
+      subMaps: graphs.subMaps,
+      ...(st.campaignEdition !== 'player' && st.spoilerWatchlist.length > 0
+        ? { spoilerWatchlist: st.spoilerWatchlist }
+        : {})
     })
   }, [])
 
@@ -1208,10 +1305,132 @@ function FlowCanvas() {
         id: subMap.id,
         title: subMap.title?.trim() || `${topFrame.ownerLabel}'s Map`,
         count: visibleNodeCount,
-        playerVisible: Boolean(subMap.playerVisible)
+        playerVisible: Boolean(subMap.playerVisible),
+        lensTag: subMap.lensTag,
+        lensColor: subMap.lensColor
       })
     )
   }, [activeMapStack, materializedCampaignGraphs, hideSecrets])
+
+  const accessibleSubMapIds = useMemo(() => {
+    const entries = collectAccessibleMaps(materializedCampaignGraphs, hideSecrets)
+    const set = new Set<string>()
+    for (const entry of entries) {
+      if (entry.mapId) set.add(entry.mapId)
+    }
+    return set
+  }, [materializedCampaignGraphs, hideSecrets])
+
+  const healthReport = useMemo(() => {
+    if (!showHealthModal) {
+      return { mapsScanned: 0, errorCount: 0, warningCount: 0, infoCount: 0, issues: [] }
+    }
+    void healthScanTick
+    return runCampaignHealthAudit({
+      graphs: materializedCampaignGraphs,
+      campaignTitle,
+      snapshots,
+      cameraBookmarks,
+      spoilerWatchlist
+    })
+  }, [
+    showHealthModal,
+    healthScanTick,
+    materializedCampaignGraphs,
+    campaignTitle,
+    snapshots,
+    cameraBookmarks,
+    spoilerWatchlist
+  ])
+
+  const allComparableSubMaps = useMemo(() => {
+    if (!activeMapId) return []
+    return collectAccessibleMaps(materializedCampaignGraphs, hideSecrets)
+      .filter((m) => m.mapId !== null && m.mapId !== activeMapId)
+      .map((m) => {
+        const doc = materializedCampaignGraphs.subMaps[m.mapId!]
+        const ownerLabel =
+          m.mapPath.length > 0 ? m.mapPath[m.mapPath.length - 1].ownerLabel : 'Overmap'
+        return {
+          id: m.mapId!,
+          title: doc?.title?.trim() || m.mapLabel,
+          ownerLabel,
+          lensTag: doc?.lensTag,
+          lensColor: doc?.lensColor,
+          isSibling: activeSiblingSubMaps.some((s) => s.id === m.mapId)
+        }
+      })
+  }, [activeMapId, materializedCampaignGraphs, hideSecrets, activeSiblingSubMaps])
+
+  const incomingPortals = useMemo(
+    () =>
+      activeMapId
+        ? findIncomingPortals(materializedCampaignGraphs, activeMapId, hideSecrets)
+        : [],
+    [materializedCampaignGraphs, activeMapId, hideSecrets]
+  )
+
+  // Clear cross-map compare only on Overmap, in snapshot preview, or if target vanishes; preserve across deliberate Swap A ↔ B!
+  const preserveCompareIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (isSnapshotPreview || !activeMapId) {
+      preserveCompareIdRef.current = null
+      if (compareSiblingMapId) setCompareSiblingMapId(null)
+      return
+    }
+    if (preserveCompareIdRef.current) {
+      const next = preserveCompareIdRef.current
+      preserveCompareIdRef.current = null
+      if (next !== activeMapId) {
+        setCompareSiblingMapId(next)
+        return
+      }
+    }
+    if (
+      compareSiblingMapId &&
+      (compareSiblingMapId === activeMapId ||
+        !allComparableSubMaps.some((s) => s.id === compareSiblingMapId))
+    ) {
+      setCompareSiblingMapId(null)
+    }
+  }, [activeMapId, allComparableSubMaps, isSnapshotPreview, compareSiblingMapId])
+
+  const navigateCompareTarget = useCallback(
+    (targetSubMapId: string, swapWithCurrentId?: string) => {
+      if (swapWithCurrentId) {
+        preserveCompareIdRef.current = swapWithCurrentId
+      }
+      if (activeSiblingSubMaps.some((s) => s.id === targetSubMapId)) {
+        switchSiblingSubMap(targetSubMapId)
+      } else {
+        const targetPath = findMapPathBySubMapId(
+          targetSubMapId,
+          materializedCampaignGraphs,
+          hideSecrets
+        )
+        if (targetPath && targetPath.length > 0) {
+          navigateToMapPath(targetPath)
+        }
+      }
+      if (swapWithCurrentId) {
+        setCompareSiblingMapId(swapWithCurrentId)
+      }
+    },
+    [
+      activeSiblingSubMaps,
+      switchSiblingSubMap,
+      materializedCampaignGraphs,
+      hideSecrets,
+      navigateToMapPath
+    ]
+  )
+
+  const siblingComparison = useMemo(() => {
+    if (!compareSiblingMapId || !activeSubMap || isSnapshotPreview) return null
+    const mapB = materializedCampaignGraphs.subMaps[compareSiblingMapId]
+    if (!mapB || mapB.id === activeSubMap.id) return null
+    return computeSiblingPovDiff(activeSubMap, mapB, { hideSecrets })
+  }, [compareSiblingMapId, activeSubMap, materializedCampaignGraphs.subMaps, isSnapshotPreview, hideSecrets])
 
   const globalAccessibleNodes = useMemo(
     () =>
@@ -1230,9 +1449,11 @@ function FlowCanvas() {
       edges: materializedCampaignGraphs.rootEdges,
       connectionPresets,
       customEntityTypes,
+      customMetaVerbs,
       snapshots,
       cameraBookmarks,
-      subMaps: materializedCampaignGraphs.subMaps
+      subMaps: materializedCampaignGraphs.subMaps,
+      spoilerWatchlist
     }),
     [
       campaignEdition,
@@ -1241,8 +1462,10 @@ function FlowCanvas() {
       materializedCampaignGraphs,
       connectionPresets,
       customEntityTypes,
+      customMetaVerbs,
       snapshots,
-      cameraBookmarks
+      cameraBookmarks,
+      spoilerWatchlist
     ]
   )
 
@@ -1421,24 +1644,40 @@ function FlowCanvas() {
   )
 
   const handleLoadShowcaseDemo = useCallback(
-    async (demoId: 'hobbit' | 'dune') => {
+    async (demoId: 'hobbit' | 'dune' | 'lotr') => {
       if (timeoutRef.current) {
         clearTimeout(timeoutRef.current)
         timeoutRef.current = null
       }
-      const nextTitle = demoId === 'dune' ? DUNE_CAMPAIGN_TITLE : STARTER_CAMPAIGN_TITLE
-      await window.api?.clearActiveCampaign?.(nextTitle)
+      const showcaseMeta: Record<
+        'hobbit' | 'dune' | 'lotr',
+        { title: string; status: string; announcement: string }
+      > = {
+        lotr: {
+          title: LOTR_CAMPAIGN_TITLE,
+          status: 'LotR showcase loaded',
+          announcement: 'Loaded The Lord of the Rings: War of the Ring showcase campaign'
+        },
+        dune: {
+          title: DUNE_CAMPAIGN_TITLE,
+          status: 'Dune showcase loaded',
+          announcement: "Loaded Dune: Chronicles of Muad'Dib (Dune & Messiah) showcase campaign"
+        },
+        hobbit: {
+          title: STARTER_CAMPAIGN_TITLE,
+          status: 'Starter loaded',
+          announcement: 'Loaded The Hobbit starter campaign'
+        }
+      }
+      const meta = showcaseMeta[demoId]
+      await window.api?.clearActiveCampaign?.(meta.title)
       useStore.getState().loadStarterDemo(demoId)
       lastSavedSliceRef.current = captureLiveSlice()
       setActiveFilePath(null)
       setIsDirty(false)
       setLastSavedAt(null)
-      setSaveStatus(demoId === 'dune' ? 'Dune showcase loaded' : 'Starter loaded')
-      setPoliteSaveAnnouncement(
-        demoId === 'dune'
-          ? "Loaded Dune: Chronicles of Muad'Dib (Dune & Messiah) showcase campaign"
-          : 'Loaded The Hobbit starter campaign'
-      )
+      setSaveStatus(meta.status)
+      setPoliteSaveAnnouncement(meta.announcement)
       setShowLoadDemoConfirm(false)
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
@@ -1613,26 +1852,250 @@ function FlowCanvas() {
         handleJumpCanonicalNode(canonicalNodeId)
       }
     }
+    const onWarpPortal = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{ targetSubMapId?: string; targetNodeId?: string }>
+      ).detail
+      if (!detail?.targetSubMapId) return
+      const res = useStore
+        .getState()
+        .warpToPortalTarget(detail.targetSubMapId, detail.targetNodeId)
+      if (!res.ok) {
+        setPoliteSaveAnnouncement('Portal destination is hidden or unavailable')
+        return
+      }
+      if (res.focusNodeId) {
+        skipNextMapSwitchFitRef.current = true
+        requestAnimationFrame(() => {
+          const hit = useStore.getState().nodes.find((n) => n.id === res.focusNodeId)
+          if (hit) {
+            const { w, h } = resolveNodeSize(hit)
+            setCenter(hit.position.x + w / 2, hit.position.y + h / 2, {
+              zoom: 1.1,
+              duration: 380
+            })
+          }
+        })
+      }
+      setPoliteSaveAnnouncement('Warped through cross-map portal')
+    }
+    const onRequestAddPortalLink = (e: Event) => {
+      const detail = (e as CustomEvent<{ kind?: 'node' | 'edge'; id?: string }>).detail
+      if (!detail?.id || (detail.kind !== 'node' && detail.kind !== 'edge')) return
+      const st = useStore.getState()
+      if (st.isPlayerView || st.campaignEdition === 'player' || st.activeSnapshotId !== null) return
+      setPortalPickerState({ kind: detail.kind, id: detail.id })
+    }
     window.addEventListener('dcc:jump-canonical-node', onJumpCanonical)
-    return () => window.removeEventListener('dcc:jump-canonical-node', onJumpCanonical)
-  }, [handleJumpCanonicalNode])
+    window.addEventListener('dcc:warp-portal', onWarpPortal)
+    window.addEventListener('dcc:request-add-portal-link', onRequestAddPortalLink)
+    return () => {
+      window.removeEventListener('dcc:jump-canonical-node', onJumpCanonical)
+      window.removeEventListener('dcc:warp-portal', onWarpPortal)
+      window.removeEventListener('dcc:request-add-portal-link', onRequestAddPortalLink)
+    }
+  }, [handleJumpCanonicalNode, setCenter])
 
-  // Smoothly frame the newly entered map whenever switching between Overmap & Sub-Maps
+  // Smoothly frame the newly entered map with a single generation-guarded post-measure settle check
   useEffect(() => {
     if (prevActiveMapIdRef.current === activeMapId) return
     prevActiveMapIdRef.current = activeMapId
+    setPendingMetaLinkTarget(null)
+    for (const t of mapSwitchTimersRef.current) clearTimeout(t)
+    mapSwitchTimersRef.current = []
+
     if (skipNextMapSwitchFitRef.current) {
       skipNextMapSwitchFitRef.current = false
       return
     }
-    const timer = setTimeout(() => {
-      const st = useStore.getState()
-      if (st.nodes.length > 0) {
-        fitView({ padding: 0.2, maxZoom: 1.1, duration: 300 })
+
+    const gen = ++mapSwitchGenRef.current
+    userMovedSinceSwitchRef.current = false
+
+    const computeCanvasExtent = () => {
+      const rfNodes = getNodes().filter((n) => n.type !== 'edgeProxy')
+      if (rfNodes.length === 0) return null
+      let minX = Infinity
+      let minY = Infinity
+      let maxX = -Infinity
+      let maxY = -Infinity
+      let unmeasured = 0
+      for (const n of rfNodes) {
+        const mw = n.measured?.width
+        const mh = n.measured?.height
+        if (!mw || !mh) unmeasured += 1
+        const est = resolveNodeSize(n as DndNode)
+        const w = mw || n.width || est.w
+        const h = mh || n.height || est.h
+        if (n.position.x < minX) minX = n.position.x
+        if (n.position.y < minY) minY = n.position.y
+        if (n.position.x + w > maxX) maxX = n.position.x + w
+        if (n.position.y + h > maxY) maxY = n.position.y + h
       }
-    }, 110)
-    return () => clearTimeout(timer)
-  }, [activeMapId, fitView])
+      return {
+        minX,
+        minY,
+        w: Math.max(1, maxX - minX),
+        h: Math.max(1, maxY - minY),
+        unmeasured
+      }
+    }
+
+    let initialExtent: ReturnType<typeof computeCanvasExtent> = null
+    const t1 = setTimeout(() => {
+      if (mapSwitchGenRef.current !== gen || userMovedSinceSwitchRef.current) return
+      const st = useStore.getState()
+      if (st.nodes.length === 0) return
+      initialExtent = computeCanvasExtent()
+      fitView({ padding: 0.18, maxZoom: 1.12, duration: 240 })
+    }, 90)
+
+    const t2 = setTimeout(() => {
+      if (mapSwitchGenRef.current !== gen || userMovedSinceSwitchRef.current) return
+      const settled = computeCanvasExtent()
+      if (!settled) return
+      if (!initialExtent) {
+        fitView({ padding: 0.18, maxZoom: 1.12, duration: 180 })
+        return
+      }
+      const wDelta = Math.abs(settled.w - initialExtent.w) / initialExtent.w
+      const hDelta = Math.abs(settled.h - initialExtent.h) / initialExtent.h
+      const xDelta = Math.abs(settled.minX - initialExtent.minX) / initialExtent.w
+      const yDelta = Math.abs(settled.minY - initialExtent.minY) / initialExtent.h
+      if (initialExtent.unmeasured > 0 || wDelta > 0.06 || hDelta > 0.06 || xDelta > 0.06 || yDelta > 0.06) {
+        fitView({ padding: 0.18, maxZoom: 1.12, duration: 180 })
+      }
+    }, 340)
+
+    mapSwitchTimersRef.current = [t1, t2]
+    return () => {
+      for (const t of mapSwitchTimersRef.current) clearTimeout(t)
+      mapSwitchTimersRef.current = []
+    }
+  }, [activeMapId, fitView, getNodes])
+
+  // Exit meta-link pick mode if canvas becomes read-only or enters snapshot preview
+  useEffect(() => {
+    if (isPlayerView || activeSnapshotId !== null) {
+      setPendingMetaLinkTarget(null)
+    }
+  }, [isPlayerView, activeSnapshotId])
+
+  // Safety reset so marquee selection guard can never get stuck true if released outside the window
+  useEffect(() => {
+    const resetMarquee = () => setMarqueeSelectionActive(false)
+    window.addEventListener('pointerup', resetMarquee, { passive: true })
+    window.addEventListener('pointercancel', resetMarquee, { passive: true })
+    return () => {
+      window.removeEventListener('pointerup', resetMarquee)
+      window.removeEventListener('pointercancel', resetMarquee)
+      setMarqueeSelectionActive(false)
+    }
+  }, [])
+
+  const completePendingMetaLink = useCallback(
+    (sourceId: string, sourceKind: 'node' | 'edge') => {
+      if (!pendingMetaLinkTarget) return false
+      const targetEdgeId = pendingMetaLinkTarget.edgeId
+      const targetProxyId = makeEdgeProxyParentId(targetEdgeId)
+      if (sourceId === targetProxyId) return false
+      const parsedLore = parseLoreNodeId(sourceId)
+      if (parsedLore && parsedLore.parentId === targetProxyId) return false
+
+      const st = useStore.getState()
+      const targetEdge = st.edges.find((e) => e.id === targetEdgeId)
+      if (!targetEdge) {
+        setPendingMetaLinkTarget(null)
+        return false
+      }
+      const hideSecrets = st.campaignEdition === 'player' || st.isPlayerView
+      const tgtBox = resolveEdgeLabelBox(targetEdge, st.nodes, st.edges, {
+        hideSecrets,
+        getLabelSize: getMeasuredEdgeLabelSize
+      })
+
+      let srcCenter = { x: tgtBox.cx - 120, y: tgtBox.cy }
+      if (sourceKind === 'edge') {
+        const srcEdgeId = sourceId.startsWith('proxy-') ? sourceId.slice(6) : sourceId
+        const srcEdge = st.edges.find((e) => e.id === srcEdgeId)
+        if (!srcEdge || srcEdge.id === targetEdgeId) return false
+        const srcBox = resolveEdgeLabelBox(srcEdge, st.nodes, st.edges, {
+          hideSecrets,
+          getLabelSize: getMeasuredEdgeLabelSize
+        })
+        srcCenter = { x: srcBox.cx, y: srcBox.cy }
+      } else {
+        const rfNode = getNodes().find((n) => n.id === sourceId)
+        const storeNode = st.nodes.find((n) => n.id === (parsedLore ? parsedLore.parentId : sourceId))
+        if (rfNode) {
+          const est = resolveNodeSize(rfNode as DndNode)
+          const w = rfNode.measured?.width || rfNode.width || est.w
+          const h = rfNode.measured?.height || rfNode.height || est.h
+          srcCenter = { x: rfNode.position.x + w / 2, y: rfNode.position.y + h / 2 }
+        } else if (storeNode) {
+          const sz = resolveNodeSize(storeNode)
+          srcCenter = { x: storeNode.position.x + sz.w / 2, y: storeNode.position.y + sz.h / 2 }
+        }
+      }
+
+      const dx = tgtBox.cx - srcCenter.x
+      const dy = tgtBox.cy - srcCenter.y
+      let sourceHandle: string
+      let targetHandle: string
+      if (Math.abs(dx) >= Math.abs(dy)) {
+        if (dx >= 0) {
+          sourceHandle = sourceKind === 'edge' ? 'source' : 'r'
+          targetHandle = 'target'
+        } else {
+          sourceHandle = sourceKind === 'edge' ? 'target' : 'l'
+          targetHandle = 'source'
+        }
+      } else if (dy >= 0) {
+        sourceHandle = sourceKind === 'edge' ? 'bottom' : 'b'
+        targetHandle = 'top'
+      } else {
+        sourceHandle = sourceKind === 'edge' ? 'top' : 't'
+        targetHandle = 'bottom'
+      }
+
+      const normalizedSource = sourceKind === 'edge' ? makeEdgeProxyParentId(sourceId) : sourceId
+      const prevEdgeIds = new Set(st.edges.map((e) => e.id))
+      st.onConnect({
+        source: normalizedSource,
+        target: targetProxyId,
+        sourceHandle,
+        targetHandle
+      })
+      if (pendingMetaVerb) {
+        const spec = getMetaLinkVerbSpec(pendingMetaVerb, st.customMetaVerbs)
+        const afterEdges = useStore.getState().edges
+        const created = afterEdges.find(
+          (e) =>
+            !prevEdgeIds.has(e.id) &&
+            e.source === normalizedSource &&
+            e.target === targetProxyId
+        )
+        if (spec && created) {
+          useStore.getState().updateEdgeData(
+            created.id,
+            {
+              metaVerb: spec.verb,
+              color: spec.color,
+              lineStyle: spec.lineStyle,
+              direction: 'forward',
+              label: spec.label
+            },
+            false
+          )
+        }
+      }
+      setPoliteSaveAnnouncement(`Attached meta-link into ${pendingMetaLinkTarget.label}`)
+      setPendingMetaLinkTarget(null)
+      setPendingMetaVerb(null)
+      return true
+    },
+    [pendingMetaLinkTarget, pendingMetaVerb, getNodes]
+  )
 
   const openSubMapImportReview = useCallback(
     (ownerNodeId: string, rawText: string, fileName?: string, targetSubMapId?: string) => {
@@ -1649,6 +2112,9 @@ function FlowCanvas() {
           st.activeMapStack.length > 0 ? st.activeMapStack[st.activeMapStack.length - 1] : null
         const isUpdatingActiveSubMap = Boolean(activeFrame && activeFrame.ownerNodeId === ownerNodeId)
         let owner = st.nodes.find((n) => n.id === ownerNodeId)
+        let ancestorStack = isUpdatingActiveSubMap
+          ? st.activeMapStack.slice(0, -1)
+          : st.activeMapStack
         if (!owner && isUpdatingActiveSubMap && activeFrame) {
           const parentMapId =
             st.activeMapStack.length > 1
@@ -1658,12 +2124,15 @@ function FlowCanvas() {
             ? graphs.subMaps[parentMapId]?.nodes || []
             : graphs.rootNodes
           owner = parentNodes.find((n) => n.id === ownerNodeId)
+        } else if (!owner) {
+          const ownerLoc = findSubMapOwnerLocation(ownerNodeId, graphs)
+          if (ownerLoc) {
+            owner = ownerLoc.owner
+            ancestorStack = ownerLoc.parentMapPath
+          }
         }
         if (!owner) return
         const migrated = migrateLoadedCampaign(parsed)
-        const ancestorStack = isUpdatingActiveSubMap
-          ? st.activeMapStack.slice(0, -1)
-          : st.activeMapStack
         const matches = findSubMapImportMatches(migrated.nodes, graphs, ancestorStack)
         const existingSubMaps = getVisibleAttachedSubMaps(owner.data, graphs.subMaps, false).map(
           ({ subMap, visibleNodeCount }) => ({
@@ -1760,7 +2229,9 @@ function FlowCanvas() {
         const targetId = explicitSubMapId || getNodeSubMapIds(owner?.data)[0]
         if (targetId && graphs.subMaps[targetId]) {
           targetSub = graphs.subMaps[targetId]
-          fallbackLabel = `${owner?.data?.label || 'Entity'} Map`
+          fallbackLabel = owner?.data?.label
+            ? `${owner.data.label} Map`
+            : targetSub.title?.trim() || 'Nested Map'
         }
       }
       if (!targetSub) return
@@ -1771,6 +2242,7 @@ function FlowCanvas() {
       fallbackTheme: st.canvasTheme,
       connectionPresets: st.connectionPresets,
       customEntityTypes: st.customEntityTypes,
+      customMetaVerbs: st.customMetaVerbs,
       allSubMaps: graphs.subMaps
     })
     const suggestedName = targetSub.title?.trim() || fallbackLabel
@@ -1794,29 +2266,34 @@ function FlowCanvas() {
     []
   )
 
-  const handleSyncSubMapToPlayerWindow = useCallback(() => {
-    const st = useStore.getState()
-    if (!isPlayerScreenOpen || st.activeMapStack.length === 0) return
-    const cur = st.subMaps[st.activeMapStack[st.activeMapStack.length - 1].subMapId]
-    if (!cur?.playerVisible) return
-    const graphs = materializeCampaignGraphs(st)
-    let parentList = graphs.rootNodes
-    for (const frame of st.activeMapStack) {
-      const owner = parentList.find((n) => n.id === frame.ownerNodeId)
-      if (!owner || owner.data?.isHidden) {
-        setPoliteSaveAnnouncement(
-          'Reveal the hidden parent group or entity before showing this nested map on Player TV'
-        )
-        return
+  const handleSyncSubMapToPlayerWindow = useCallback(
+    (overrideMapStack?: MapStackFrame[]) => {
+      const st = useStore.getState()
+      const targetStack =
+        overrideMapStack && overrideMapStack.length > 0 ? overrideMapStack : st.activeMapStack
+      if (!isPlayerScreenOpen || targetStack.length === 0) return
+      const cur = st.subMaps[targetStack[targetStack.length - 1].subMapId]
+      if (!cur?.playerVisible) return
+      const graphs = materializeCampaignGraphs(st)
+      let parentList = graphs.rootNodes
+      for (const frame of targetStack) {
+        const owner = parentList.find((n) => n.id === frame.ownerNodeId)
+        if (!owner || owner.data?.isHidden) {
+          setPoliteSaveAnnouncement(
+            'Reveal the hidden parent group or entity before showing this nested map on Player TV'
+          )
+          return
+        }
+        parentList = graphs.subMaps[frame.subMapId]?.nodes || []
       }
-      parentList = graphs.subMaps[frame.subMapId]?.nodes || []
-    }
-    pushSanitizedStateToPlayerWindow()
-    window.api?.pushPlayerWindowCommand?.({
-      type: 'navigateMap',
-      mapStack: st.activeMapStack
-    })
-  }, [isPlayerScreenOpen, pushSanitizedStateToPlayerWindow])
+      pushSanitizedStateToPlayerWindow()
+      window.api?.pushPlayerWindowCommand?.({
+        type: 'navigateMap',
+        mapStack: targetStack
+      })
+    },
+    [isPlayerScreenOpen, pushSanitizedStateToPlayerWindow]
+  )
 
   const handleRequestUngroup = useCallback((groupId: string) => {
     const st = useStore.getState()
@@ -1886,6 +2363,9 @@ function FlowCanvas() {
         redo()
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && !isReadOnlyCanvas) {
         copySelection()
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x' && !isReadOnlyCanvas) {
+        e.preventDefault()
+        cutSelection()
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && !isReadOnlyCanvas) {
         pasteClipboard()
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && !isReadOnlyCanvas) {
@@ -1924,6 +2404,13 @@ function FlowCanvas() {
           }
         }
       } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        e.key.toLowerCase() === 'm'
+      ) {
+        e.preventDefault()
+        setShowAtlasDrawer((v) => !v)
+      } else if (
         e.key.toLowerCase() === 'm' &&
         !e.ctrlKey &&
         !e.metaKey &&
@@ -1950,7 +2437,14 @@ function FlowCanvas() {
       } else if (e.key === '?' && !e.ctrlKey && !e.metaKey) {
         setShowHelpModal(true)
       } else if (e.key === 'Escape' && !showCommandPalette) {
-        if (isSnapshotPreview) {
+        if (pendingMetaLinkTarget) {
+          setPendingMetaLinkTarget(null)
+          setPendingMetaVerb(null)
+          setPoliteSaveAnnouncement('Cancelled meta-link attachment')
+        } else if (compareSiblingMapId) {
+          setCompareSiblingMapId(null)
+          setPoliteSaveAnnouncement('Exited sub-map compare')
+        } else if (isSnapshotPreview) {
           useStore.getState().setActiveSnapshot(null)
         } else if (searchQuery) {
           setSearchQuery('')
@@ -1964,6 +2458,7 @@ function FlowCanvas() {
     undo,
     redo,
     copySelection,
+    cutSelection,
     pasteClipboard,
     duplicateSelection,
     createGroupFromSelection,
@@ -1973,6 +2468,8 @@ function FlowCanvas() {
     handleSaveAs,
     isReadOnlyCanvas,
     isSnapshotPreview,
+    pendingMetaLinkTarget,
+    compareSiblingMapId,
     showCommandPalette,
     searchQuery
   ])
@@ -2162,22 +2659,12 @@ function FlowCanvas() {
     return () => off()
   }, [handleSave])
 
-  const handleNewMap = async () => {
-    if (isDirty) {
-      const response = await window.api.askSaveNewMap()
-      if (response === 2) return // Cancelled
-
-      if (response === 0) {
-        const saved = await handleSave()
-        if (!saved) return
-      }
-    }
-
+  const executeResetBlankMap = async () => {
     if (timeoutRef.current) {
       clearTimeout(timeoutRef.current)
       timeoutRef.current = null
     }
-    await window.api.clearActiveCampaign?.('Untitled Campaign')
+    await window.api?.clearActiveCampaign?.('Untitled Campaign')
     useStore.getState().resetBlankMap()
     lastSavedSliceRef.current = captureLiveSlice()
     setActiveFilePath(null)
@@ -2185,6 +2672,25 @@ function FlowCanvas() {
     setLastSavedAt(null)
     setSaveStatus('New map')
     setPoliteSaveAnnouncement('Started new blank campaign map')
+  }
+
+  const handleNewMap = async () => {
+    if (isDirty) {
+      if (window.api?.askSaveNewMap) {
+        const response = await window.api.askSaveNewMap()
+        if (response === 2) return // Cancelled
+
+        if (response === 0) {
+          const saved = await handleSave()
+          if (!saved) return
+        }
+      } else {
+        setShowNewMapConfirm(true)
+        return
+      }
+    }
+
+    await executeResetBlankMap()
   }
 
   const handleLoad = async () => {
@@ -2406,15 +2912,31 @@ function FlowCanvas() {
     [activeSnapshotId, snapshots]
   )
 
+  const isSubMapAbsentInSnapshot = Boolean(
+    activeSnapshot && activeMapId && !activeSnapshot.subMaps?.[activeMapId]
+  )
+
+  const scopedActiveSnapshot = useMemo(() => {
+    if (!activeSnapshot) return null
+    if (!activeMapId) return activeSnapshot
+    const snapSub = activeSnapshot.subMaps?.[activeMapId]
+    return {
+      ...activeSnapshot,
+      nodes: snapSub?.nodes || [],
+      edges: snapSub?.edges || []
+    }
+  }, [activeSnapshot, activeMapId])
+
   const diffCompareTarget = useMemo(() => {
     if (diffTargetSnapshotId !== 'live') {
       const targetSnap = snapshots.find(
         (s) => s.id === diffTargetSnapshotId && (!hideSecrets || s.playerVisible !== false)
       )
       if (targetSnap && targetSnap.id !== activeSnapshotId) {
+        const targetSub = activeMapId ? targetSnap.subMaps?.[activeMapId] : undefined
         return {
-          nodes: targetSnap.nodes,
-          edges: targetSnap.edges,
+          nodes: activeMapId ? targetSub?.nodes || [] : targetSnap.nodes,
+          edges: activeMapId ? targetSub?.edges || [] : targetSnap.edges,
           label: targetSnap.sessionNumber
             ? `Session ${targetSnap.sessionNumber}: ${targetSnap.title}`
             : targetSnap.title
@@ -2426,15 +2948,48 @@ function FlowCanvas() {
       edges,
       label: 'Current Live Map'
     }
-  }, [diffTargetSnapshotId, snapshots, hideSecrets, activeSnapshotId, nodes, edges])
+  }, [diffTargetSnapshotId, snapshots, hideSecrets, activeSnapshotId, activeMapId, nodes, edges])
 
   const { baseNodes, baseEdges, diffStats } = useMemo(() => {
-    if (!activeSnapshot) {
+    if (!scopedActiveSnapshot) {
+      if (siblingComparison) {
+        const cmpNodes = nodes.map((n) => {
+          const nd = siblingComparison.nodeDiffByAId.get(n.id)
+          if (!nd) return n
+          const diffStatus = diffStatusForPovNode(nd.status)
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              diffStatus,
+              ...(compareDimUnchanged && nd.status === 'unchanged'
+                ? { isSearchFaded: true }
+                : {})
+            }
+          }
+        })
+        const cmpEdges = edges.map((e) => {
+          const ed = siblingComparison.edgeDiffByAId.get(e.id)
+          if (!ed) return e
+          const diffStatus = diffStatusForPovEdge(ed.status)
+          return {
+            ...e,
+            data: {
+              ...(e.data || {}),
+              diffStatus,
+              ...(compareDimUnchanged && ed.status === 'unchanged'
+                ? { isSearchFaded: true }
+                : {})
+            }
+          }
+        })
+        return { baseNodes: cmpNodes, baseEdges: cmpEdges, diffStats: null }
+      }
       return { baseNodes: nodes, baseEdges: edges, diffStats: null }
     }
     if (showSnapshotDiff) {
       const diff = computeSnapshotDiff(
-        activeSnapshot,
+        scopedActiveSnapshot,
         diffCompareTarget.nodes,
         diffCompareTarget.edges,
         hideSecrets
@@ -2452,17 +3007,17 @@ function FlowCanvas() {
       }
     }
     return {
-      baseNodes: activeSnapshot.nodes.map((n) => ({
+      baseNodes: scopedActiveSnapshot.nodes.map((n) => ({
         ...n,
         selected: previewSelection?.nodeId === n.id
       })),
-      baseEdges: activeSnapshot.edges.map((e) => ({
+      baseEdges: scopedActiveSnapshot.edges.map((e) => ({
         ...e,
         selected: previewSelection?.edgeId === e.id
       })),
       diffStats: null
     }
-  }, [activeSnapshot, showSnapshotDiff, diffCompareTarget, hideSecrets, nodes, edges, previewSelection])
+  }, [scopedActiveSnapshot, showSnapshotDiff, diffCompareTarget, hideSecrets, nodes, edges, previewSelection, siblingComparison, compareDimUnchanged])
 
   const labelSizeVersion = useSyncExternalStore(
     subscribeEdgeLabelSizes,
@@ -2485,6 +3040,8 @@ function FlowCanvas() {
         hideSecrets,
         visibleTypes,
         visibleEdgeTypes,
+        visibleMetaVerbs,
+        soloMetaVerb,
         connectionPresets,
         degrees,
         degreeMode,
@@ -2494,7 +3051,8 @@ function FlowCanvas() {
         selectedLoreBoxId,
         selectedLoreTetherId,
         isSubMap: activeMapStack.length > 0,
-        isPlayerEdition
+        isPlayerEdition,
+        accessibleSubMapIds
       }),
     [
       baseNodes,
@@ -2502,6 +3060,8 @@ function FlowCanvas() {
       hideSecrets,
       visibleTypes,
       visibleEdgeTypes,
+      visibleMetaVerbs,
+      soloMetaVerb,
       connectionPresets,
       degrees,
       degreeMode,
@@ -2511,24 +3071,25 @@ function FlowCanvas() {
       selectedLoreBoxId,
       selectedLoreTetherId,
       activeMapStack.length,
-      isPlayerEdition
+      isPlayerEdition,
+      accessibleSubMapIds
     ]
   )
 
   const selectedDiffEntries = useMemo<FieldDiffEntry[]>(() => {
-    if (!activeSnapshot || !showSnapshotDiff) return []
+    if (!scopedActiveSnapshot || !showSnapshotDiff) return []
     if (selectedNode && selectedNode.data.diffStatus === 'modified') {
-      const before = activeSnapshot.nodes.find((n) => n.id === selectedNode.id)
+      const before = scopedActiveSnapshot.nodes.find((n) => n.id === selectedNode.id)
       const after = diffCompareTarget.nodes.find((n) => n.id === selectedNode.id)
       return computeNodeDiffFields(before, after, hideSecrets)
     }
     if (selectedEdge && selectedEdge.data?.diffStatus === 'modified') {
-      const before = activeSnapshot.edges.find((e) => e.id === selectedEdge.id)
+      const before = scopedActiveSnapshot.edges.find((e) => e.id === selectedEdge.id)
       const after = diffCompareTarget.edges.find((e) => e.id === selectedEdge.id)
       return computeEdgeDiffFields(before, after, hideSecrets)
     }
     return []
-  }, [activeSnapshot, showSnapshotDiff, selectedNode, selectedEdge, diffCompareTarget, hideSecrets])
+  }, [scopedActiveSnapshot, showSnapshotDiff, selectedNode, selectedEdge, diffCompareTarget, hideSecrets])
 
   const applyPinnedFilter = useCallback((nextQuery: string) => {
     setSearchMatchIndex(0)
@@ -2768,6 +3329,41 @@ function FlowCanvas() {
       }
     )
     actions.push({
+      id: 'toggle-atlas-navigator',
+      label: showAtlasDrawer ? 'Hide Atlas Navigator Drawer' : 'Open Atlas Navigator Tree',
+      shortcut: 'Ctrl+Shift+M',
+      category: 'Navigate',
+      onRun: () => setShowAtlasDrawer((v) => !v)
+    })
+    if (!isPlayerEdition && !isPlayerView) {
+      actions.push({
+        id: 'campaign-health-check',
+        label: 'Campaign Health & Spoiler Check…',
+        category: 'Audit',
+        onRun: () => {
+          setHealthScanTick((t) => t + 1)
+          setShowHealthModal(true)
+        }
+      })
+    }
+    if (!isReadOnlyCanvas && !isPlayerEdition) {
+      actions.push({
+        id: 'add-portal-node',
+        label: 'Add Cross-Map Portal Node at Center…',
+        category: 'Create',
+        onRun: () => {
+          const rect = mapWrapperRef.current?.getBoundingClientRect()
+          const pos = rect
+            ? screenToFlowPosition({
+                x: rect.left + rect.width / 2,
+                y: rect.top + rect.height / 2
+              })
+            : { x: 180, y: 120 }
+          setPortalPickerState({ kind: 'portal-node', position: pos })
+        }
+      })
+    }
+    actions.push({
       id: 'share-export',
       label: 'Open Share, Sync & Export Dossiers (.dcmind / .md / Obsidian / .pdf)',
       category: 'Export',
@@ -2793,8 +3389,14 @@ function FlowCanvas() {
       }
     })
     actions.push({
+      id: 'load-showcase-lotr',
+      label: 'Load Showcase Map: The Lord of the Rings — War of the Ring (37 Sub-Maps)',
+      category: 'File',
+      onRun: () => setShowLoadDemoConfirm(true)
+    })
+    actions.push({
       id: 'load-showcase-dune',
-      label: "Load Showcase Map: Dune — Chronicles of Muad'Dib (17 Sub-Maps)",
+      label: "Load Showcase Map: Dune — Chronicles of Muad'Dib (30 Sub-Maps)",
       category: 'File',
       onRun: () => setShowLoadDemoConfirm(true)
     })
@@ -3162,6 +3764,23 @@ function FlowCanvas() {
               {!isPlayerEdition && !isPlayerView && (
                 <button
                   type="button"
+                  data-testid="dcc-file-health-check"
+                  onClick={() => {
+                    closeFileMenu()
+                    setHealthScanTick((t) => t + 1)
+                    setShowHealthModal(true)
+                  }}
+                  className={fileMenuItemClass}
+                >
+                  <span className="flex items-center gap-2">
+                    <ShieldAlert size={13} className="text-amber-500" aria-hidden="true" />
+                    Campaign Health &amp; Spoiler Check…
+                  </span>
+                </button>
+              )}
+              {!isPlayerEdition && !isPlayerView && (
+                <button
+                  type="button"
                   data-testid="dcc-file-load-showcase"
                   onClick={() => {
                     closeFileMenu()
@@ -3333,6 +3952,33 @@ function FlowCanvas() {
             </span>
           ) : (
             <>
+              {/* Atlas Navigator Toggle */}
+              <button
+                type="button"
+                aria-pressed={showAtlasDrawer}
+                onClick={() => setShowAtlasDrawer((v) => !v)}
+                title="Toggle Atlas Navigator tree (Ctrl+Shift+M)"
+                className={`px-2 py-1 min-h-7 rounded-md text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                  showAtlasDrawer
+                    ? 'bg-sky-600 text-white hover:bg-sky-700'
+                    : 'bg-slate-200/70 dark:bg-[#172342] hover:bg-slate-200 dark:hover:bg-[#1f2e54] text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <MapIcon size={13} aria-hidden="true" />
+                <span className="hidden lg:inline">Atlas</span>
+                {accessibleSubMapIds.size > 0 && (
+                  <span
+                    className={`px-1 rounded-full text-[9.5px] font-bold tabular-nums ${
+                      showAtlasDrawer
+                        ? 'bg-white/20 text-white'
+                        : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                    }`}
+                  >
+                    {accessibleSubMapIds.size}
+                  </span>
+                )}
+              </button>
+
               {/* Segmented DM | Player Perspective Toggle */}
               <div
                 role="group"
@@ -3703,10 +4349,69 @@ function FlowCanvas() {
         isPlayerScreenOpen={isPlayerScreenOpen}
         isMaskedByHiddenOwner={isActiveSubMapMaskedByHiddenOwner}
         siblingSubMaps={activeSiblingSubMaps}
+        canCompareMaps={allComparableSubMaps.length > 0}
+        incomingPortals={incomingPortals}
+        onJumpToIncomingPortal={(ref: IncomingPortalRef) => {
+          navigateToMapPath(ref.sourceMapPath)
+          requestAnimationFrame(() => {
+            if (ref.sourceKind === 'edge-chip') {
+              useStore.getState().setEdges(
+                useStore.getState().edges.map((e) => ({ ...e, selected: e.id === ref.sourceId }))
+              )
+              useStore.getState().setNodes(
+                useStore.getState().nodes.map((n) => ({ ...n, selected: false }))
+              )
+            } else {
+              navigateToNode(ref.sourceId)
+            }
+          })
+        }}
+        isAtlasOpen={showAtlasDrawer}
+        isComparingSiblings={Boolean(compareSiblingMapId)}
+        portalReturnTarget={
+          portalReturnStack.length > 0
+            ? { label: portalReturnStack[portalReturnStack.length - 1].label }
+            : null
+        }
+        onToggleAtlas={() => setShowAtlasDrawer((v) => !v)}
+        onToggleCompareSiblings={() => {
+          if (compareSiblingMapId) {
+            setCompareSiblingMapId(null)
+          } else {
+            const firstSibling = activeSiblingSubMaps.find((s) => s.id !== activeMapId)
+            const fallbackOther = allComparableSubMaps[0]
+            if (firstSibling) setCompareSiblingMapId(firstSibling.id)
+            else if (fallbackOther) setCompareSiblingMapId(fallbackOther.id)
+          }
+        }}
+        onReturnFromPortal={() => {
+          if (returnFromPortal()) {
+            setPoliteSaveAnnouncement('Returned through cross-map portal')
+          }
+        }}
         onNavigateDepth={navigateMapStackTo}
         onSwitchSiblingSubMap={(smId) => switchSiblingSubMap(smId)}
         onCreateSiblingSubMap={() => {
           createSiblingSubMap({ playerVisible: false })
+        }}
+        onRenameSubMap={(nextTitle) => {
+          if (!activeSubMap) return
+          updateSubMapMeta(activeSubMap.id, { title: nextTitle }, true)
+          setPoliteSaveAnnouncement(`Renamed nested map to ${nextTitle}`)
+        }}
+        onSetLensTag={(lensTag, lensColor) => {
+          if (!activeSubMap) return
+          updateSubMapMeta(activeSubMap.id, { lensTag, lensColor }, true)
+          setPoliteSaveAnnouncement(
+            lensTag ? `Set lens tag: ${lensTag}` : 'Cleared lens tag'
+          )
+        }}
+        onSetNarratorSubtitle={(narratorSubtitle) => {
+          if (!activeSubMap) return
+          updateSubMapMeta(activeSubMap.id, { narratorSubtitle }, true)
+          setPoliteSaveAnnouncement(
+            narratorSubtitle ? `Updated narrator subtitle` : 'Cleared narrator subtitle'
+          )
         }}
         onToggleVisibility={() => {
           if (!activeSubMap) return
@@ -3718,17 +4423,326 @@ function FlowCanvas() {
           void handleRequestImportSubMap(curFrame.ownerNodeId, curFrame.subMapId)
         }}
         onExportSubMap={() => void handleRequestExportSubMap('', true)}
-        onSyncMapToPlayerScreen={handleSyncSubMapToPlayerWindow}
+        onExportSubMapById={(smId) => void handleRequestExportSubMap('', false, smId)}
+        onSyncMapToPlayerScreen={() => handleSyncSubMapToPlayerWindow()}
+        onJumpToFrameOwner={(depth, ownerNodeId) => {
+          skipNextMapSwitchFitRef.current = true
+          navigateMapStackTo(Math.max(0, depth - 1))
+          requestAnimationFrame(() => navigateToNode(ownerNodeId))
+        }}
+        onFitView={() => fitView({ padding: 0.16, maxZoom: 1.15, duration: 300 })}
+        onDuplicateActiveSubMap={() => {
+          if (!activeSubMap || activeMapStack.length === 0) return
+          const tf = activeMapStack[activeMapStack.length - 1]
+          setDuplicateModalState({ ownerNodeId: tf.ownerNodeId, sourceSubMapId: activeSubMap.id })
+        }}
+        onDetachActiveSubMap={() => {
+          if (!activeSubMap || activeMapStack.length === 0) return
+          const tf = activeMapStack[activeMapStack.length - 1]
+          setPendingDetachSubMap({
+            ownerNodeId: tf.ownerNodeId,
+            subMapId: activeSubMap.id,
+            title: activeSubMap.title?.trim() || `${tf.ownerLabel}'s Map`,
+            ownerLabel: tf.ownerLabel
+          })
+        }}
+        onCopyBreadcrumbPath={(pathText) =>
+          setPoliteSaveAnnouncement(`Copied path: ${pathText}`)
+        }
       />
 
-      {/* Row 2: Main Workspace (Infinite Canvas + Optional Timeline Tray + Docked Right Inspector Rail) */}
+      {/* Optional Slim Rashomon Compare Ribbon */}
+      {siblingComparison && activeSubMap && (
+        <div
+          role="region"
+          aria-label="Compare sibling POVs"
+          data-testid="rashomon-compare-ribbon"
+          className="no-export shrink-0 px-3 py-1.5 border-b border-violet-300/70 dark:border-violet-700/70 bg-violet-50/95 dark:bg-[#191638] flex flex-wrap items-center justify-between gap-2 text-xs z-20"
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="inline-flex items-center gap-1 font-bold text-violet-900 dark:text-violet-200">
+              <GitCompareArrows size={13} aria-hidden="true" />
+              <span>Comparing:</span>
+            </span>
+            <span className="font-bold text-sky-800 dark:text-sky-200 truncate max-w-44">
+              {siblingComparison.mapATitle}
+            </span>
+            <span className="text-slate-500 dark:text-slate-400">vs.</span>
+            <select
+              aria-label="Choose POV map to compare against"
+              value={compareSiblingMapId || ''}
+              onChange={(e) => setCompareSiblingMapId(e.target.value || null)}
+              className="dcc-surface-input border rounded-md px-2 py-0.5 text-[11px] font-semibold max-w-72"
+            >
+              {allComparableSubMaps.some((s) => s.isSibling) && (
+                <optgroup label="Sibling Maps (Same Owner)">
+                  {allComparableSubMaps
+                    .filter((s) => s.isSibling)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.title}
+                        {s.lensTag ? ` [${s.lensTag}]` : ''}
+                      </option>
+                    ))}
+                </optgroup>
+              )}
+              {allComparableSubMaps.some((s) => !s.isSibling) && (
+                <optgroup label="All Other Sub-Maps">
+                  {allComparableSubMaps
+                    .filter((s) => !s.isSibling)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.ownerLabel} · {s.title}
+                        {s.lensTag ? ` [${s.lensTag}]` : ''}
+                      </option>
+                    ))}
+                </optgroup>
+              )}
+            </select>
+            <div className="flex items-center gap-1 text-[10px] font-bold">
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-200">
+                {siblingComparison.stats.divergedNodes} Diverged
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-800 dark:text-emerald-200">
+                +{siblingComparison.stats.onlyInANodes} Only A
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-800 dark:text-rose-200">
+                +{siblingComparison.stats.onlyInBNodes} Only B
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const prevA = activeSubMap.id
+                const nextA = compareSiblingMapId
+                if (!nextA) return
+                navigateCompareTarget(nextA, prevA)
+              }}
+              className="px-2 py-0.5 rounded-md bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <ArrowRightLeft size={11} aria-hidden="true" /> Swap A ↔ B
+            </button>
+            <button
+              type="button"
+              aria-pressed={compareDimUnchanged}
+              onClick={() => setCompareDimUnchanged((v) => !v)}
+              className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer ${
+                compareDimUnchanged
+                  ? 'bg-slate-800 text-white border-slate-700'
+                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700'
+              }`}
+            >
+              Dim Unchanged
+            </button>
+            <button
+              type="button"
+              onClick={() => setCompareSiblingMapId(null)}
+              className="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer"
+            >
+              Exit
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Row 2: Main Workspace (Optional Left Atlas Rail + Infinite Canvas + Timeline Tray + Right Inspector Rail) */}
       <div className="flex-1 min-h-0 flex relative overflow-hidden">
+        <AtlasNavigatorDrawer
+          open={showAtlasDrawer}
+          onClose={() => setShowAtlasDrawer(false)}
+          graphs={materializedCampaignGraphs}
+          campaignTitle={campaignTitle}
+          activeMapId={activeMapId}
+          hideSecrets={hideSecrets}
+          canEdit={!isReadOnlyCanvas && !isPlayerEdition}
+          isPlayerScreenOpen={isPlayerScreenOpen}
+          onNavigateMapPath={(path) => {
+            navigateToMapPath(path)
+          }}
+          onJumpToOwner={(parentMapPath, ownerNodeId) => {
+            skipNextMapSwitchFitRef.current = true
+            navigateToMapPath(parentMapPath)
+            requestAnimationFrame(() => navigateToNode(ownerNodeId))
+          }}
+          onCompareWithActive={(targetSubMapId) => {
+            if (activeMapId && targetSubMapId !== activeMapId) {
+              setCompareSiblingMapId(targetSubMapId)
+            }
+          }}
+          onDuplicateSubMap={(ownerId, smId) =>
+            setDuplicateModalState({ ownerNodeId: ownerId, sourceSubMapId: smId })
+          }
+          onToggleSubMapVisibility={(smId, nextVis) =>
+            updateSubMapMeta(smId, { playerVisible: nextVis })
+          }
+          onRenameSubMap={(smId, nextTitle) => {
+            updateSubMapMeta(smId, { title: nextTitle }, true)
+            setPoliteSaveAnnouncement(`Renamed nested map to ${nextTitle}`)
+          }}
+          onSetLensTag={(smId, lensTag, lensColor) => {
+            updateSubMapMeta(smId, { lensTag, lensColor }, true)
+            setPoliteSaveAnnouncement(lensTag ? `Set lens tag: ${lensTag}` : 'Cleared lens tag')
+          }}
+          onBatchSetVisibility={(smIds, nextVis) => {
+            batchSetSubMapsVisibility(smIds, nextVis)
+            setPoliteSaveAnnouncement(
+              nextVis
+                ? `Made ${smIds.length} maps player-visible`
+                : `Made ${smIds.length} maps private`
+            )
+          }}
+          onCreateBlankSubMapForOwner={(ownerId) => {
+            const createdId = createBlankSubMap(ownerId, { playerVisible: false, autoEnter: true })
+            if (createdId) setPoliteSaveAnnouncement('Created blank nested map')
+          }}
+          onImportSubMapForOwner={(ownerId) => void handleRequestImportSubMap(ownerId)}
+          onExportSubMapById={(smId) => void handleRequestExportSubMap('', false, smId)}
+          onDetachSubMap={(ownerNodeId, subMapId, title, ownerLabel) =>
+            setPendingDetachSubMap({ ownerNodeId, subMapId, title, ownerLabel })
+          }
+          onCreatePortalToSubMap={(sm) => {
+            const rect = mapWrapperRef.current?.getBoundingClientRect()
+            const rawCenter = rect
+              ? screenToFlowPosition({
+                  x: rect.left + rect.width / 2,
+                  y: rect.top + rect.height / 2
+                })
+              : { x: 200, y: 200 }
+            const curNodes = useStore.getState().nodes
+            const hasCollision = curNodes.some(
+              (n) =>
+                Math.abs(n.position.x - rawCenter.x) < 28 &&
+                Math.abs(n.position.y - rawCenter.y) < 28
+            )
+            const pos = {
+              x: Math.round(rawCenter.x + (hasCollision ? 36 : 0)),
+              y: Math.round(rawCenter.y + (hasCollision ? 36 : 0))
+            }
+            addPortalNode(pos, sm.subMapId, sm.title, undefined, undefined, !sm.playerVisible)
+            setPoliteSaveAnnouncement(`Dropped portal to "${sm.title}" on canvas`)
+          }}
+          onSyncSubMapToPlayerScreen={(mapPath) => handleSyncSubMapToPlayerWindow(mapPath)}
+          onFitView={() => fitView({ padding: 0.14, maxZoom: 1.15, duration: 350 })}
+          onOpenHealthCheck={() => {
+            setHealthScanTick((t) => t + 1)
+            setShowHealthModal(true)
+          }}
+          onCopyMapPath={(pathText) => setPoliteSaveAnnouncement(`Copied path: ${pathText}`)}
+          onCompareSibling={(_ownerId, mapAId, mapBId, mapPathA) => {
+            navigateToMapPath(mapPathA)
+            setCompareSiblingMapId(mapBId === mapAId ? null : mapBId)
+          }}
+        />
         <div className="flex-1 min-w-0 h-full flex flex-col relative overflow-hidden">
           <div
             ref={mapWrapperRef}
             id="map-export-wrapper"
+            onPointerDownCapture={(e) => {
+              if (e.button === 0) {
+                marqueePointerDownClientRef.current = { x: e.clientX, y: e.clientY }
+              }
+            }}
             className={`flex-1 min-h-0 relative canvas-theme-${canvasTheme}`}
           >
+        {/* Slim Overmap Return Pill when warped back to root Overmap via Cross-Map Portal */}
+        {activeMapStack.length === 0 && portalReturnStack.length > 0 && (
+          <div className="no-export absolute top-3 left-1/2 -translate-x-1/2 z-[130]">
+            <button
+              type="button"
+              onClick={() => {
+                if (returnFromPortal()) {
+                  setPoliteSaveAnnouncement('Returned through cross-map portal')
+                }
+              }}
+              className="px-3 py-1.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white shadow-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <CornerUpLeft size={13} aria-hidden="true" />
+              <span>
+                Return to {portalReturnStack[portalReturnStack.length - 1].label}
+              </span>
+            </button>
+          </div>
+        )}
+        {pendingMetaLinkTarget && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="no-export absolute top-3 left-1/2 -translate-x-1/2 z-[140] px-3 py-1.5 rounded-2xl border border-sky-400/70 bg-slate-900/94 text-slate-100 shadow-xl backdrop-blur-sm flex flex-wrap items-center justify-center gap-1.5 text-xs font-medium max-w-[92vw]"
+          >
+            <span className="truncate">
+              Linking into <strong className="text-sky-300">«{pendingMetaLinkTarget.label}»</strong>{' '}
+              — pick source card, group, or edge:
+            </span>
+            <div className="flex flex-wrap items-center gap-1">
+              {getAllMetaLinkVerbs(customMetaVerbs).map((spec) => {
+                const active = pendingMetaVerb === spec.verb
+                return (
+                  <button
+                    key={spec.verb}
+                    type="button"
+                    onClick={() => setPendingMetaVerb(active ? null : spec.verb)}
+                    className={`px-1.5 py-0.5 rounded-full border text-[10px] font-bold cursor-pointer transition-all ${
+                      active ? 'text-white' : 'bg-slate-800 text-slate-200 border-slate-600 hover:border-slate-400'
+                    }`}
+                    style={
+                      active
+                        ? { backgroundColor: spec.color, borderColor: spec.color }
+                        : undefined
+                    }
+                  >
+                    {spec.shortSymbol} {spec.label}
+                  </button>
+                )
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingMetaLinkTarget(null)
+                setPendingMetaVerb(null)
+              }}
+              className="shrink-0 px-2 py-0.5 rounded-full bg-slate-700 hover:bg-slate-600 text-[11px] font-semibold cursor-pointer transition-colors"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+        {isSubMapAbsentInSnapshot && activeSnapshot && (
+          <div
+            data-testid="submap-absent-snapshot-banner"
+            className="no-export absolute inset-0 z-20 flex items-center justify-center pointer-events-none p-4"
+          >
+            <div className="pointer-events-auto max-w-md rounded-2xl border border-amber-400/70 bg-amber-950/95 text-amber-50 shadow-2xl px-5 py-4 flex flex-col items-center text-center gap-2.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                Sub-Map Time Machine
+              </span>
+              <h3 className="text-sm font-bold">
+                This sub-map did not exist yet in &ldquo;{activeSnapshot.title}&rdquo;
+              </h3>
+              <p className="text-xs text-amber-100/80">
+                Select a later chapter checkpoint on the timeline, view the Overmap at this snapshot, or exit Time Machine to return to the live sub-map.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
+                <button
+                  type="button"
+                  onClick={() => navigateMapStackTo(0)}
+                  className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer"
+                >
+                  View Overmap at Snapshot
+                </button>
+                <button
+                  type="button"
+                  onClick={() => useStore.getState().setActiveSnapshot(null)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold cursor-pointer border border-slate-600"
+                >
+                  Exit Time Machine
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         <ReactFlow
           nodes={renderedNodes}
           edges={renderedEdges}
@@ -3761,6 +4775,43 @@ function FlowCanvas() {
           onNodeDragStart={() => {
             if (!isReadOnlyCanvas) useStore.getState().pushHistory(true)
           }}
+          onSelectionStart={(event) => {
+            setMarqueeSelectionActive(true)
+            setSelectedLoreBoxId(null)
+            setSelectedLoreTetherId(null)
+            clearMarqueeCapturedWaypoints()
+            const startClient = marqueePointerDownClientRef.current || {
+              x: event.clientX,
+              y: event.clientY
+            }
+            marqueeStartFlowRef.current = screenToFlowPosition(startClient)
+          }}
+          onSelectionEnd={(event) => {
+            setMarqueeSelectionActive(false)
+            const startFlow = marqueeStartFlowRef.current
+            marqueeStartFlowRef.current = null
+            if (!startFlow) return
+            const endFlow = screenToFlowPosition({ x: event.clientX, y: event.clientY })
+            const pad = 8
+            const minX = Math.min(startFlow.x, endFlow.x) - pad
+            const maxX = Math.max(startFlow.x, endFlow.x) + pad
+            const minY = Math.min(startFlow.y, endFlow.y) - pad
+            const maxY = Math.max(startFlow.y, endFlow.y) + pad
+            const st = useStore.getState()
+            const hide = st.isPlayerView || st.campaignEdition === 'player'
+            const captured: string[] = []
+            for (const ed of st.edges) {
+              if (hide && ed.data?.isHidden) continue
+              const wps = ed.data?.waypoints
+              if (!wps || wps.length === 0) continue
+              for (const w of wps) {
+                if (w.x >= minX && w.x <= maxX && w.y >= minY && w.y <= maxY) {
+                  captured.push(`${ed.id}::${w.id}`)
+                }
+              }
+            }
+            setMarqueeCapturedWaypoints(captured)
+          }}
           onSelectionDragStart={() => {
             if (!isReadOnlyCanvas) useStore.getState().pushHistory(true)
           }}
@@ -3768,10 +4819,26 @@ function FlowCanvas() {
           onReconnect={onReconnect}
           onConnectStart={handleConnectStart}
           onConnectEnd={handleConnectEnd}
+          onNodeClick={(e, node) => {
+            if (!pendingMetaLinkTarget) return
+            e.stopPropagation()
+            if (node.type === 'edgeProxy') {
+              const sourceEdgeId = node.id.startsWith('proxy-') ? node.id.slice(6) : node.id
+              completePendingMetaLink(sourceEdgeId, 'edge')
+            } else {
+              completePendingMetaLink(node.id, 'node')
+            }
+          }}
+          onEdgeClick={(e, edge) => {
+            if (!pendingMetaLinkTarget || edge.type === 'loreTether') return
+            e.stopPropagation()
+            completePendingMetaLink(edge.id, 'edge')
+          }}
           onPaneClick={(e) => {
             setContextMenu(null)
             setSelectedLoreBoxId(null)
             setSelectedLoreTetherId(null)
+            clearMarqueeCapturedWaypoints()
             if (isSnapshotPreview) setPreviewSelection(null)
             // Double-click empty canvas in DM View / Player Edition spawns a new node right at cursor
             if (!isReadOnlyCanvas && e.detail === 2) {
@@ -4134,7 +5201,7 @@ function FlowCanvas() {
             type: 'dndEdge'
           }}
         >
-          <SharedEdgeMarkers edges={finalEdges} />
+          <SharedEdgeMarkers edges={finalEdges} customMetaVerbs={customMetaVerbs} />
           <FastCanvasGrid
             variant={bgConfig.variant}
             gap={bgConfig.gap}
@@ -4287,23 +5354,54 @@ function FlowCanvas() {
         </div>
 
         {/* Bottom-Left Focus Web — 1-Click Hop Pills Docked Beside Zoom Controls */}
-        {selectedNodes.length === 1 && selectedNode && (
+        {selectedNodes.length === 1 &&
+          selectedNode &&
+          selectedNode.type !== 'portal' &&
+          !selectedNode.data?.isPortal && (
           <div
             style={{ left: showMiniMap ? 258 : 54, bottom: 16 }}
-            className="no-export absolute z-10 dcc-surface-panel dcc-panel-contain shadow-xl rounded-xl px-3 py-2.5 border w-64 flex flex-col gap-2 pointer-events-auto"
+            className={`no-export absolute z-10 dcc-surface-panel dcc-panel-contain shadow-xl rounded-xl px-3 border flex flex-col gap-2 pointer-events-auto transition-[width,padding] ${
+              focusWebCollapsed ? 'py-1.5 w-auto max-w-64' : 'py-2.5 w-64'
+            }`}
           >
-            <div className="flex justify-between items-center gap-2 border-b border-slate-200/80 dark:border-slate-700/60 pb-1.5">
+            <div
+              className={`flex justify-between items-center gap-2 ${
+                focusWebCollapsed
+                  ? ''
+                  : 'border-b border-slate-200/80 dark:border-slate-700/60 pb-1.5'
+              }`}
+            >
               <h3 className="font-bold text-[11px] uppercase tracking-wider text-slate-600 dark:text-slate-300 shrink-0">
                 Focus Web
               </h3>
+              {focusWebCollapsed && degrees !== '' && (
+                <span className="text-[10px] font-bold text-white bg-sky-600 px-1.5 py-0.5 rounded tabular-nums">
+                  {degrees}h
+                </span>
+              )}
               <span
                 title={selectedNode.data.label}
-                className="text-[10px] font-bold text-sky-700 dark:text-sky-300 bg-sky-500/12 dark:bg-sky-500/20 px-1.5 py-0.5 rounded truncate max-w-32"
+                className="text-[10px] font-bold text-sky-700 dark:text-sky-300 bg-sky-500/12 dark:bg-sky-500/20 px-1.5 py-0.5 rounded truncate max-w-28"
               >
                 {selectedNode.data.label}
               </span>
+              <button
+                type="button"
+                aria-expanded={!focusWebCollapsed}
+                aria-label={focusWebCollapsed ? 'Expand Focus Web' : 'Collapse Focus Web'}
+                title={focusWebCollapsed ? 'Expand Focus Web' : 'Collapse Focus Web'}
+                onClick={() => setFocusWebCollapsed((c) => !c)}
+                className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-[#1f2e54] cursor-pointer shrink-0"
+              >
+                {focusWebCollapsed ? (
+                  <ChevronUp size={13} aria-hidden="true" />
+                ) : (
+                  <ChevronDown size={13} aria-hidden="true" />
+                )}
+              </button>
             </div>
 
+            {!focusWebCollapsed && (
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between gap-1.5">
                 <div
@@ -4387,6 +5485,7 @@ function FlowCanvas() {
                 )}
               </div>
             </div>
+            )}
           </div>
         )}
 
@@ -4405,6 +5504,23 @@ function FlowCanvas() {
           onSpotlightNode={!isPlayerEdition ? handleSpotlightNode : undefined}
           onMysterySpotlightNode={!isPlayerEdition ? handleMysterySpotlightNode : undefined}
           onSpotlightEdge={!isPlayerEdition ? handleSpotlightEdge : undefined}
+          onStartAttachMetaLink={
+            !isReadOnlyCanvas
+              ? (targetEdgeId) => {
+                  const st = useStore.getState()
+                  const targetEdge = st.edges.find((ed) => ed.id === targetEdgeId)
+                  const rawLabel =
+                    targetEdge?.data?.label?.trim() ||
+                    getMetaLinkVerbSpec(targetEdge?.data?.metaVerb, st.customMetaVerbs)?.label ||
+                    targetEdge?.data?.metaVerb?.trim()
+                  if (!targetEdge || !rawLabel) return
+                  setPendingMetaLinkTarget({
+                    edgeId: targetEdgeId,
+                    label: rawLabel
+                  })
+                }
+              : undefined
+          }
           onFocusDegrees={(nodeId, deg) => {
             useStore
               .getState()
@@ -4421,6 +5537,18 @@ function FlowCanvas() {
           }
           onRequestExportSubMap={(ownerId, smId) =>
             void handleRequestExportSubMap(ownerId, false, smId)
+          }
+          onRequestDuplicateSubMap={(ownerId, smId) =>
+            setDuplicateModalState({ ownerNodeId: ownerId, sourceSubMapId: smId })
+          }
+          onRequestAddPortalNode={(pos, connectFrom) =>
+            setPortalPickerState({ kind: 'portal-node', position: pos, connectFrom })
+          }
+          onRequestAddPortalChip={(target) =>
+            setPortalPickerState(target)
+          }
+          onRequestEditPortalNode={(nodeId) =>
+            setPortalPickerState({ kind: 'edit-portal-node', nodeId })
           }
           onJumpCanonicalNode={handleJumpCanonicalNode}
         />
@@ -4447,6 +5575,9 @@ function FlowCanvas() {
             onRequestDeleteGroupWithContents={(gId) => setPendingDeleteGroupId(gId)}
             onRequestUngroup={handleRequestUngroup}
             onRequestPackGroupToSubMap={(gId) => setPendingPackGroupId(gId)}
+            onRequestDuplicateSubMap={(ownerId, smId) =>
+              setDuplicateModalState({ ownerNodeId: ownerId, sourceSubMapId: smId })
+            }
             onRequestImportSubMap={(ownerId, targetSmId) =>
               void handleRequestImportSubMap(ownerId, targetSmId)
             }
@@ -4454,6 +5585,12 @@ function FlowCanvas() {
               void handleRequestExportSubMap(ownerId, false, smId)
             }
             onJumpCanonicalNode={handleJumpCanonicalNode}
+            siblingComparison={siblingComparison}
+            onOpenComparedMapB={() => {
+              if (!activeSubMap || !compareSiblingMapId) return
+              navigateCompareTarget(compareSiblingMapId, activeSubMap.id)
+            }}
+            onRequestAddPortalLink={(target) => setPortalPickerState(target)}
           />
         ) : (
           <PlayerInspector
@@ -4470,6 +5607,11 @@ function FlowCanvas() {
             activeMapId={activeMapId}
             campaignGraphs={materializedCampaignGraphs}
             subMaps={subMaps}
+            siblingComparison={siblingComparison}
+            onOpenComparedMapB={() => {
+              if (!activeSubMap || !compareSiblingMapId) return
+              navigateCompareTarget(compareSiblingMapId, activeSubMap.id)
+            }}
             onOpenSubMap={(ownerId, subMapId) => {
               enterSubMap(ownerId, subMapId)
             }}
@@ -4614,6 +5756,162 @@ function FlowCanvas() {
         onConfirmImport={handleConfirmImport}
       />
 
+      {/* Guided Duplicate as Alternate POV Modal (#8 + #9) */}
+      {duplicateModalState &&
+        (() => {
+          const loc = findSubMapOwnerLocation(
+            duplicateModalState.ownerNodeId,
+            materializedCampaignGraphs
+          )
+          const ownerNode = loc?.owner
+          const ownerLabel = ownerNode?.data?.label || 'Entity'
+          const attachedDocs = getVisibleAttachedSubMaps(
+            ownerNode?.data,
+            materializedCampaignGraphs.subMaps,
+            false
+          ).map((x) => x.subMap)
+          if (attachedDocs.length === 0) return null
+          return (
+            <DuplicateSubMapModal
+              open={true}
+              onClose={() => setDuplicateModalState(null)}
+              ownerLabel={ownerLabel}
+              attachedSubMaps={attachedDocs}
+              initialSourceSubMapId={duplicateModalState.sourceSubMapId}
+              defaultCanvasTheme={canvasTheme}
+              onConfirm={(srcId, opts) => {
+                const newId = duplicateSubMap(
+                  duplicateModalState.ownerNodeId,
+                  srcId,
+                  opts
+                )
+                if (newId) {
+                  setPoliteSaveAnnouncement(`Created alternate POV map "${opts.title || 'Copy'}"`)
+                }
+              }}
+            />
+          )
+        })()}
+
+      {/* Campaign Health & Spoiler Check Modal (#12) */}
+      <CampaignHealthModal
+        open={showHealthModal}
+        onClose={() => setShowHealthModal(false)}
+        report={healthReport}
+        spoilerWatchlist={spoilerWatchlist}
+        onAddWatchlistTerm={(term) => {
+          addSpoilerWatchlistTerm(term)
+          setHealthScanTick((t) => t + 1)
+        }}
+        onRemoveWatchlistTerm={(term) => {
+          removeSpoilerWatchlistTerm(term)
+          setHealthScanTick((t) => t + 1)
+        }}
+        onRescan={() => setHealthScanTick((t) => t + 1)}
+        onJumpToIssue={(issue: CampaignHealthIssue) => {
+          handleNavigateGlobal({
+            nodeId: issue.nodeId,
+            edgeId: issue.edgeId,
+            mapPath: issue.mapPath
+          })
+        }}
+      />
+
+      {/* Cross-Map Portal Target Picker Modal (#14B) */}
+      <PortalTargetPickerModal
+        open={portalPickerState !== null}
+        onClose={() => setPortalPickerState(null)}
+        title={
+          portalPickerState?.kind === 'edit-portal-node'
+            ? 'Change Portal Destination'
+            : portalPickerState?.kind === 'portal-node'
+              ? portalPickerState.connectFrom
+                ? 'Create & Connect Cross-Map Portal'
+                : 'Add Cross-Map Portal Node'
+              : 'Add Portal Chip to Sub-Map'
+        }
+        submitLabel={portalPickerState?.kind === 'edit-portal-node' ? 'Save Portal' : 'Add Portal'}
+        initialValues={
+          portalPickerState?.kind === 'edit-portal-node'
+            ? (() => {
+                const editingNode = nodes.find((n) => n.id === portalPickerState.nodeId)
+                if (!editingNode) return undefined
+                const oldTargetId = editingNode.data.portalTargetSubMapId || ''
+                const oldDefaultTitle =
+                  oldTargetId === '__overmap__'
+                    ? campaignTitle || 'Overmap'
+                    : subMaps[oldTargetId]?.title?.trim() || ''
+                const currentLabel = editingNode.data.label?.trim() || ''
+                return {
+                  targetSubMapId: oldTargetId,
+                  targetNodeId: editingNode.data.portalTargetNodeId || '',
+                  label:
+                    currentLabel && currentLabel !== oldDefaultTitle ? currentLabel : '',
+                  dmOnly: Boolean(editingNode.data.portalDmOnly)
+                }
+              })()
+            : undefined
+        }
+        graphs={materializedCampaignGraphs}
+        campaignTitle={campaignTitle}
+        hideSecrets={hideSecrets}
+        onSelect={({ targetSubMapId, targetNodeId, label, dmOnly }) => {
+          if (!portalPickerState) return
+          if (portalPickerState.kind === 'edit-portal-node') {
+            const resolvedLabel =
+              label?.trim() ||
+              (targetSubMapId === '__overmap__'
+                ? campaignTitle || 'Overmap'
+                : subMaps[targetSubMapId]?.title?.trim() || 'Nested Map')
+            useStore.getState().updateNodeData(
+              portalPickerState.nodeId,
+              {
+                label: resolvedLabel,
+                portalTargetSubMapId: targetSubMapId,
+                portalTargetNodeId: targetNodeId || undefined,
+                portalDmOnly: !hideSecrets && dmOnly ? true : undefined
+              },
+              true
+            )
+            setPoliteSaveAnnouncement('Updated portal destination')
+          } else if (portalPickerState.kind === 'portal-node') {
+            addPortalNode(
+              portalPickerState.position,
+              targetSubMapId,
+              label,
+              targetNodeId,
+              portalPickerState.connectFrom,
+              dmOnly
+            )
+            setPoliteSaveAnnouncement(
+              portalPickerState.connectFrom
+                ? 'Created & connected cross-map portal node'
+                : 'Added cross-map portal node'
+            )
+          } else if (portalPickerState.kind === 'node') {
+            const tgt = useStore.getState().nodes.find((n) => n.id === portalPickerState.id)
+            const isGrp = Boolean(tgt && (tgt.type === 'groupRegion' || tgt.data?.isGroup))
+            addPortalLinkToNode(portalPickerState.id, {
+              targetSubMapId,
+              targetNodeId,
+              label,
+              ...(dmOnly ? { dmOnly: true } : {})
+            })
+            setPoliteSaveAnnouncement(
+              isGrp ? 'Attached portal chip to group' : 'Attached portal chip to entity'
+            )
+          } else {
+            addPortalLinkToEdge(portalPickerState.id, {
+              targetSubMapId,
+              targetNodeId,
+              label,
+              ...(dmOnly ? { dmOnly: true } : {})
+            })
+            setPoliteSaveAnnouncement('Attached portal chip to connection')
+          }
+        }}
+      />
+
       {/* Shortcuts & Quick-Tips Modal */}
       <NativeModal
         open={showHelpModal}
@@ -4726,7 +6024,7 @@ function FlowCanvas() {
             <div>
               <strong className="text-slate-900 dark:text-white">Drag-Select / Right-Click Group</strong>
               <p className="text-slate-500 dark:text-slate-400">
-                Ctrl+G group, lock, add backdrop, align &amp; batch edit
+                Ctrl+X/C/V/D cut/copy/paste/dup, Ctrl+G group &amp; align
               </p>
             </div>
             <div>
@@ -4776,7 +6074,7 @@ function FlowCanvas() {
           {!isPlayerView && !isPlayerEdition && (
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
               <span className="text-slate-500 dark:text-slate-400">
-                Explore built-in canonized showcase maps (Dune &amp; The Hobbit) or launch the guided tour:
+                Explore built-in canonized showcase maps (Lord of the Rings, Dune &amp; The Hobbit) or launch the guided tour:
               </span>
               <div className="flex items-center gap-1.5">
                 <button
@@ -5010,6 +6308,25 @@ function FlowCanvas() {
           if (pendingDeleteEdgeId) deleteEdge(pendingDeleteEdgeId)
         }}
         onCancel={() => setPendingDeleteEdgeId(null)}
+      />
+
+      <ConfirmModal
+        open={pendingDetachSubMap !== null}
+        title="Detach Nested Map?"
+        message={
+          pendingDetachSubMap
+            ? `Detach "${pendingDetachSubMap.title}" from "${pendingDetachSubMap.ownerLabel}"? (You can press Ctrl+Z to undo.)`
+            : ''
+        }
+        confirmLabel="Detach Sub-Map"
+        onConfirm={() => {
+          if (pendingDetachSubMap) {
+            detachSubMap(pendingDetachSubMap.ownerNodeId, pendingDetachSubMap.subMapId)
+            setPendingDetachSubMap(null)
+            setPoliteSaveAnnouncement('Detached nested map')
+          }
+        }}
+        onCancel={() => setPendingDetachSubMap(null)}
       />
 
       {(() => {
@@ -5268,6 +6585,32 @@ function FlowCanvas() {
             Choose a canonized showcase campaign to replace the current unsaved workspace and explore the full Dice Chaos Connections toolset:
           </p>
 
+          {/* Lord of the Rings: War of the Ring Premier Showcase Card */}
+          <button
+            type="button"
+            data-testid="dcc-showcase-load-lotr"
+            onClick={() => void handleLoadShowcaseDemo('lotr')}
+            className="text-left p-3.5 rounded-xl border border-rose-500/45 bg-rose-500/10 hover:bg-rose-500/18 dark:bg-rose-500/12 dark:hover:bg-rose-500/20 transition-colors cursor-pointer flex flex-col gap-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-[13px] text-slate-900 dark:text-rose-100 flex items-center gap-1.5">
+                <Sparkles size={14} className="text-rose-500" aria-hidden="true" />
+                The Lord of the Rings: War of the Ring
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-900 dark:text-rose-200 text-[10px] font-bold uppercase tracking-wider">
+                Premier Showcase
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+              The Red Book of Westmarch chronicling the entire War of the Ring: 8 territorial realms across all 7 frame shapes, 37 nested POV &amp; realm sub-maps reaching 4 inception levels deep, 70+ pinned Lore Boxes, named facet &amp; proxy meta-edges, 24 bespoke SVGs, and 8 chronological chapters.
+            </p>
+            <div className="flex flex-wrap gap-1.5 pt-0.5 text-[10px] font-semibold text-rose-800 dark:text-rose-300">
+              <span className="px-1.5 py-0.5 rounded bg-rose-500/15">8 Realms (All 7 Shapes)</span>
+              <span className="px-1.5 py-0.5 rounded bg-rose-500/15">37 Nested Maps (4 Levels)</span>
+              <span className="px-1.5 py-0.5 rounded bg-rose-500/15">8 Chapters &amp; Bookmarks</span>
+            </div>
+          </button>
+
           {/* Dune: Imperium of Arrakis Flagship Showcase Card */}
           <button
             type="button"
@@ -5285,11 +6628,11 @@ function FlowCanvas() {
               </span>
             </div>
             <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-              Princess Irulan&apos;s archival chronicle spanning Dune through the Stone Burner and Blind Walk: 7 polygon territorial frames, 8 pinned Entity &amp; Connection Lore Boxes, 17 nested maps up to 3 levels deep across all 4 themes, 22 bespoke SVGs, and 7 chronological chapters.
+              Princess Irulan&apos;s archival chronicle spanning Dune through the Stone Burner and Blind Walk: 7 polygon territorial frames, pinned Entity &amp; Connection Lore Boxes, 30 nested multi-POV &amp; secret maps up to 3 levels deep across all 4 themes, 22 bespoke SVGs, and 7 chronological chapters.
             </p>
             <div className="flex flex-wrap gap-1.5 pt-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
               <span className="px-1.5 py-0.5 rounded bg-amber-500/15">7 Territories</span>
-              <span className="px-1.5 py-0.5 rounded bg-amber-500/15">17 Nested Maps (3 Levels)</span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15">30 Nested Maps (3 Levels)</span>
               <span className="px-1.5 py-0.5 rounded bg-amber-500/15">4 Themes</span>
               <span className="px-1.5 py-0.5 rounded bg-amber-500/15">7 Book Chapters</span>
             </div>
@@ -5322,6 +6665,40 @@ function FlowCanvas() {
               className="px-3 py-1.5 rounded-md text-xs font-semibold bg-slate-200/80 dark:bg-slate-700/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
             >
               Cancel
+            </button>
+          </div>
+        </div>
+      </NativeModal>
+
+      <NativeModal
+        open={showNewMapConfirm}
+        onClose={() => setShowNewMapConfirm(false)}
+        title="Start New Blank Map?"
+        maxWidthClass="max-w-sm"
+      >
+        <div className="flex flex-col gap-3 text-xs">
+          <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+            You have unsaved changes on this canvas. Starting a new blank map will discard your
+            unsaved workspace changes.
+          </p>
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setShowNewMapConfirm(false)}
+              className="px-3 py-1.5 rounded-md text-xs font-semibold bg-slate-200/80 dark:bg-slate-700/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              data-testid="dcc-confirm-new-blank-map"
+              onClick={() => {
+                setShowNewMapConfirm(false)
+                void executeResetBlankMap()
+              }}
+              className="px-3 py-1.5 rounded-md text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+            >
+              Discard &amp; Start Blank
             </button>
           </div>
         </div>
@@ -5364,6 +6741,7 @@ function FlowCanvas() {
           pendingDeleteEdgeId !== null ||
           pendingDeleteGroupId !== null ||
           pendingDeleteSelectionIds !== null ||
+          pendingDetachSubMap !== null ||
           pendingSubMapImport !== null
         }
         version={updateState.availableVersion || ''}

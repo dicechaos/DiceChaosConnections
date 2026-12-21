@@ -102,12 +102,14 @@ export function refactorGraphWikiLinks(
 
   const nextNodes = nodes.map((n) => {
     const pub = rewriteWikiLinksInText(n.data.publicNotes, oldLabel, nextClean)
+    const rumors = rewriteWikiLinksInText(n.data.rumorsNotes, oldLabel, nextClean)
     const party = rewriteWikiLinksInText(n.data.partyNotes, oldLabel, nextClean)
     const dm = rewriteWikiLinksInText(n.data.dmNotes, oldLabel, nextClean)
     const pov = rewriteWikiLinksInText(n.data.povNotes, oldLabel, nextClean)
     const desc = rewriteWikiLinksInText(n.data.description, oldLabel, nextClean)
     if (
       pub === n.data.publicNotes &&
+      rumors === n.data.rumorsNotes &&
       party === n.data.partyNotes &&
       dm === n.data.dmNotes &&
       pov === n.data.povNotes &&
@@ -120,6 +122,7 @@ export function refactorGraphWikiLinks(
       data: {
         ...n.data,
         ...(pub !== undefined ? { publicNotes: pub } : {}),
+        ...(rumors !== undefined ? { rumorsNotes: rumors } : {}),
         ...(party !== undefined ? { partyNotes: party } : {}),
         ...(dm !== undefined ? { dmNotes: dm } : {}),
         ...(pov !== undefined ? { povNotes: pov } : {}),
@@ -131,10 +134,12 @@ export function refactorGraphWikiLinks(
   const nextEdges = edges.map((e) => {
     if (!e.data) return e
     const pub = rewriteWikiLinksInText(e.data.publicNotes, oldLabel, nextClean)
+    const rumors = rewriteWikiLinksInText(e.data.rumorsNotes, oldLabel, nextClean)
     const party = rewriteWikiLinksInText(e.data.partyNotes, oldLabel, nextClean)
     const dm = rewriteWikiLinksInText(e.data.dmNotes, oldLabel, nextClean)
     if (
       pub === e.data.publicNotes &&
+      rumors === e.data.rumorsNotes &&
       party === e.data.partyNotes &&
       dm === e.data.dmNotes
     ) {
@@ -145,6 +150,7 @@ export function refactorGraphWikiLinks(
       data: {
         ...e.data,
         ...(pub !== undefined ? { publicNotes: pub } : {}),
+        ...(rumors !== undefined ? { rumorsNotes: rumors } : {}),
         ...(party !== undefined ? { partyNotes: party } : {}),
         ...(dm !== undefined ? { dmNotes: dm } : {})
       }
@@ -169,7 +175,7 @@ export interface BacklinkItem {
   id: string
   title: string
   subtitle?: string
-  noteScope: 'Public Lore' | 'Party Note' | 'DM Secret' | 'POV Note'
+  noteScope: 'Public Lore' | 'Rumor' | 'Party Note' | 'DM Secret' | 'POV Note'
   snippet: string
   /** Optional cross-map source metadata (null = Overmap, string = subMapId) */
   mapId?: string | null
@@ -304,6 +310,7 @@ export function computeGlobalEntityBacklinks(
         // so we don't duplicate the Overmap's own backlink entry; scan their unique POV notes!
         if (!n.data.linkedEntityId) {
           scanField(n.data.publicNotes ?? n.data.description, 'Public Lore', meta)
+          scanField(n.data.rumorsNotes, 'Rumor', meta)
           scanField(n.data.partyNotes, 'Party Note', meta)
           if (!hideSecrets) {
             scanField(n.data.dmNotes, 'DM Secret', meta)
@@ -331,6 +338,7 @@ export function computeGlobalEntityBacklinks(
         ...(isOtherMap ? { mapLabel: m.mapLabel } : {})
       }
       scanField(e.data?.publicNotes, 'Public Lore', meta)
+      scanField(e.data?.rumorsNotes, 'Rumor', meta)
       scanField(e.data?.partyNotes, 'Party Note', meta)
       if (!hideSecrets) {
         scanField(e.data?.dmNotes, 'DM Secret', meta)
@@ -466,6 +474,7 @@ export function computeEntityConnectionsAndBacklinks(
       subtitle: String(n.data.entityType || 'Entity')
     }
     scanField(n.data.publicNotes ?? n.data.description, 'Public Lore', meta)
+    scanField(n.data.rumorsNotes, 'Rumor', meta)
     scanField(n.data.partyNotes, 'Party Note', meta)
     if (!hideSecrets) {
       scanField(n.data.dmNotes, 'DM Secret', meta)
@@ -484,6 +493,7 @@ export function computeEntityConnectionsAndBacklinks(
       subtitle: `${s.label} → ${t.label}`
     }
     scanField(e.data?.publicNotes, 'Public Lore', meta)
+    scanField(e.data?.rumorsNotes, 'Rumor', meta)
     scanField(e.data?.partyNotes, 'Party Note', meta)
     if (!hideSecrets) {
       scanField(e.data?.dmNotes, 'DM Secret', meta)

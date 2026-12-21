@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { NodeProps, NodeResizer } from '@xyflow/react'
 import { useShallow } from 'zustand/react/shallow'
 import {
@@ -8,6 +8,7 @@ import {
   Globe,
   Layers,
   Link2,
+  MessageCircleQuestion,
   MessageSquareText,
   Unlink2,
   VenetianMask
@@ -56,6 +57,18 @@ function getLoreBoxThemeClasses(
         : 'bg-amber-100/90 dark:bg-amber-900/65 border-amber-300/80 dark:border-amber-700/70 text-amber-900 dark:text-amber-200',
       badge: 'bg-amber-600 text-white',
       handleBorder: '!border-amber-500'
+    }
+  }
+  if (section === 'rumors') {
+    return {
+      card: isPaperCanvas
+        ? 'bg-teal-50/96 border-teal-500/80 text-teal-950 shadow-md'
+        : 'bg-teal-50/96 dark:bg-teal-950/90 border-teal-400 dark:border-teal-500/80 text-teal-950 dark:text-teal-50 shadow-lg',
+      header: isPaperCanvas
+        ? 'bg-teal-100/90 border-teal-300/90 text-teal-950'
+        : 'bg-teal-100/85 dark:bg-teal-900/65 border-teal-300/80 dark:border-teal-700/70 text-teal-900 dark:text-teal-200',
+      badge: 'bg-teal-600 text-white',
+      handleBorder: '!border-teal-500'
     }
   }
   if (section === 'party') {
@@ -107,6 +120,7 @@ export interface LoreCalloutNodeData {
   parentIsEdge?: boolean
   section: LoreSectionKey
   text: string
+  attribution?: string
   width: number
   height: number
   showTether: boolean
@@ -152,14 +166,23 @@ export const LoreCalloutNode = memo(function LoreCalloutNode({
   )
 
   const [isEditing, setIsEditing] = useState(false)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const attributionInputRef = useRef<HTMLInputElement>(null)
+  const pendingFocusFieldRef = useRef<'body' | 'attribution'>('body')
 
   const hideSecrets = isPlayerView || campaignEdition === 'player'
+  const isEdgeParent = Boolean(data.parentIsEdge || isEdgeProxyParentId(data.parentId))
+  const parentIsPlayerCreated = isEdgeParent
+    ? Boolean(edges.find((e) => e.id === getEdgeIdFromProxyParentId(data.parentId))?.data?.isPlayerCreated)
+    : Boolean(nodes.find((n) => n.id === data.parentId)?.data?.isPlayerCreated)
   const isReadOnly =
     isReadOnlyOverride ||
     isPlayerView ||
     activeSnapshotId !== null ||
     Boolean(data.isParentLocked) ||
-    (campaignEdition === 'player' && data.section !== 'party')
+    (campaignEdition === 'player' &&
+      data.section !== 'party' &&
+      !((data.section === 'public' || data.section === 'rumors') && parentIsPlayerCreated))
   const canEdit = !isReadOnly
 
   useEffect(() => {
@@ -173,7 +196,6 @@ export const LoreCalloutNode = memo(function LoreCalloutNode({
   const isFaded = Boolean(data.isSearchFaded || data.isDegreeFaded)
   const width = data.width || LORE_BOX_DEFAULT_WIDTH
   const height = data.height || LORE_BOX_DEFAULT_HEIGHT
-  const isEdgeParent = Boolean(data.parentIsEdge || isEdgeProxyParentId(data.parentId))
   const liveCalloutCfg = isEdgeParent
     ? edges.find((e) => e.id === getEdgeIdFromProxyParentId(data.parentId))?.data?.loreCallouts?.[
         data.section
@@ -186,17 +208,21 @@ export const LoreCalloutNode = memo(function LoreCalloutNode({
   const SectionIcon =
     data.section === 'dm'
       ? VenetianMask
-      : data.section === 'party'
-        ? MessageSquareText
-        : data.section === 'pov'
-          ? Layers
-          : Globe
+      : data.section === 'rumors'
+        ? MessageCircleQuestion
+        : data.section === 'party'
+          ? MessageSquareText
+          : data.section === 'pov'
+            ? Layers
+            : Globe
 
   const handleTextChange = (nextText: string) => {
     if (isEdgeParent) {
       const edgeId = getEdgeIdFromProxyParentId(data.parentId)
       if (data.section === 'public') {
         updateEdgeData(edgeId, { publicNotes: nextText }, false)
+      } else if (data.section === 'rumors') {
+        updateEdgeData(edgeId, { rumorsNotes: nextText }, false)
       } else if (data.section === 'party') {
         updateEdgeData(edgeId, { partyNotes: nextText }, false)
       } else if (data.section === 'dm') {
@@ -206,6 +232,8 @@ export const LoreCalloutNode = memo(function LoreCalloutNode({
     }
     if (data.section === 'public') {
       updateNodeData(data.parentId, { publicNotes: nextText, description: undefined }, false)
+    } else if (data.section === 'rumors') {
+      updateNodeData(data.parentId, { rumorsNotes: nextText }, false)
     } else if (data.section === 'party') {
       updateNodeData(data.parentId, { partyNotes: nextText }, false)
     } else if (data.section === 'dm') {
@@ -230,11 +258,61 @@ export const LoreCalloutNode = memo(function LoreCalloutNode({
     return parent ? parent.position : null
   }
 
-  const startInlineEdit = () => {
+  const startInlineEdit = (focusField: 'body' | 'attribution' = 'body') => {
     if (!canEdit) return
-    useStore.getState().pushHistory(true)
-    setIsEditing(true)
+    pendingFocusFieldRef.current = focusField
+    if (!isEditing) {
+      useStore.getState().pushHistory(true)
+      setIsEditing(true)
+    } else {
+      requestAnimationFrame(() => {
+        if (focusField === 'attribution') {
+          attributionInputRef.current?.focus({ preventScroll: true })
+          attributionInputRef.current?.select()
+        } else {
+          const el = textareaRef.current
+          if (!el) return
+          el.focus({ preventScroll: true })
+          const len = el.value.length
+          el.setSelectionRange(len, len)
+        }
+      })
+    }
   }
+
+  useEffect(() => {
+    if (!isEditing) return
+    const frame = requestAnimationFrame(() => {
+      if (pendingFocusFieldRef.current === 'attribution') {
+        attributionInputRef.current?.focus({ preventScroll: true })
+        attributionInputRef.current?.select()
+      } else {
+        const el = textareaRef.current
+        if (!el) return
+        el.focus({ preventScroll: true })
+        const len = el.value.length
+        el.setSelectionRange(len, len)
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [isEditing])
+
+  useEffect(() => {
+    const handleEditEvent = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          parentId?: string
+          section?: LoreSectionKey
+          focusField?: 'body' | 'attribution'
+        }>
+      ).detail
+      if (!detail || detail.parentId !== data.parentId || detail.section !== data.section) return
+      if (!canEdit) return
+      startInlineEdit(detail.focusField === 'attribution' ? 'attribution' : 'body')
+    }
+    window.addEventListener('dcc:edit-lore-box', handleEditEvent)
+    return () => window.removeEventListener('dcc:edit-lore-box', handleEditEvent)
+  })
 
   return (
     <div
@@ -315,19 +393,27 @@ export const LoreCalloutNode = memo(function LoreCalloutNode({
       {/* Header Strip */}
       <div
         className={cn(
-          'px-2.5 py-1 border-b flex items-center justify-between gap-1.5 shrink-0',
+          'px-2.5 py-1 border-b flex items-start justify-between gap-1.5 shrink-0',
           themeStyle.header,
           !isReadOnly ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
         )}
       >
-        <div className="min-w-0 flex items-center gap-1.5">
-          <SectionIcon size={12} strokeWidth={2.3} className="shrink-0" aria-hidden="true" />
-          <span className="text-[11px] font-bold truncate" title={data.parentLabel}>
+        <div className="min-w-0 flex items-start gap-1.5">
+          <SectionIcon
+            size={12}
+            strokeWidth={2.3}
+            className="shrink-0 mt-[2px]"
+            aria-hidden="true"
+          />
+          <span
+            className="text-[11px] font-bold leading-snug line-clamp-2 break-words [text-wrap:balance]"
+            title={data.parentLabel}
+          >
             {data.parentLabel}
           </span>
           <span
             className={cn(
-              'text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded shrink-0',
+              'text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded shrink-0 mt-[1px]',
               themeStyle.badge
             )}
           >
@@ -420,24 +506,58 @@ export const LoreCalloutNode = memo(function LoreCalloutNode({
         )}
       >
         {isEditing ? (
-          <textarea
-            autoFocus
-            value={data.text}
-            onMouseDown={(e) => e.stopPropagation()}
-            onPointerDown={(e) => e.stopPropagation()}
-            onChange={(e) => handleTextChange(e.target.value)}
-            onBlur={() => setIsEditing(false)}
-            onKeyDown={(e) => {
-              e.stopPropagation()
-              if (e.key === 'Escape') {
-                e.preventDefault()
+          <div
+            className="nodrag nopan nowheel flex flex-col h-full gap-1.5"
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
                 setIsEditing(false)
               }
             }}
-            aria-label={`Edit ${sectionMeta.label} text for ${data.parentLabel}`}
-            placeholder={`Write ${sectionMeta.label.toLowerCase()}... Use [[Entity]] to link.`}
-            className="nodrag nopan nowheel w-full h-full resize-none bg-transparent border-0 outline-none text-xs leading-relaxed font-normal text-inherit"
-          />
+          >
+            <textarea
+              ref={textareaRef}
+              value={data.text}
+              onMouseDown={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              onChange={(e) => handleTextChange(e.target.value)}
+              onKeyDown={(e) => {
+                e.stopPropagation()
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setIsEditing(false)
+                }
+              }}
+              aria-label={`Edit ${sectionMeta.label} text for ${data.parentLabel}`}
+              placeholder={`Write ${sectionMeta.label.toLowerCase()}... Use [[Entity]] to link.`}
+              className="nodrag nopan nowheel w-full flex-1 min-h-0 resize-none bg-transparent border-0 outline-none text-xs leading-relaxed font-normal text-inherit"
+            />
+            <input
+              ref={attributionInputRef}
+              type="text"
+              maxLength={140}
+              value={liveCalloutCfg?.attribution ?? data.attribution ?? ''}
+              onMouseDown={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              onChange={(e) =>
+                updateLoreCalloutConfig(
+                  data.parentId,
+                  data.section,
+                  { attribution: e.target.value },
+                  false
+                )
+              }
+              onKeyDown={(e) => {
+                e.stopPropagation()
+                if (e.key === 'Escape' || e.key === 'Enter') {
+                  e.preventDefault()
+                  setIsEditing(false)
+                }
+              }}
+              aria-label={`Epigraph source or attribution for ${data.parentLabel}`}
+              placeholder="— Source / Attribution (optional)"
+              className="nodrag nopan w-full shrink-0 border-t border-current/20 pt-1 bg-transparent outline-none font-serif italic text-[10.5px] text-right text-inherit placeholder:opacity-55"
+            />
+          </div>
         ) : (
           <div
             onClick={(e) => {
@@ -446,6 +566,7 @@ export const LoreCalloutNode = memo(function LoreCalloutNode({
           >
             <RichLoreView
               text={data.text}
+              attribution={liveCalloutCfg?.attribution ?? data.attribution}
               nodes={nodes}
               isPlayerView={hideSecrets}
               paperLightSurface={isPaperCanvas}

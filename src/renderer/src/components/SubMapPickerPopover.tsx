@@ -1,14 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, EyeOff, FolderPlus, Layers } from 'lucide-react'
-import { SubMapDocument } from '../types'
+import { SubMapDocument, SubMapLensColor } from '../types'
 import { getNodeSubMapIds } from '../utils/subMapPipeline'
+import { getLensBadgeClasses } from '../utils/subMapLens'
 
 export interface SubMapPickerItem {
   id: string
   title: string
   count: number
   playerVisible: boolean
+  lensTag?: string
+  lensColor?: SubMapLensColor
 }
 
 export interface AttachedSubMapBadgeInfo {
@@ -17,6 +20,8 @@ export interface AttachedSubMapBadgeInfo {
   visibleSubCount: number
   playerVisible: boolean
   hideLocal: boolean
+  lensTag?: string
+  lensColor?: SubMapLensColor
 }
 
 export const MAX_INLINE_SUBMAP_PILLS = 3
@@ -46,7 +51,7 @@ export function selectEncodedAttachedSubMapBadges(params: {
       ? (sm.nodes || []).filter((n) => !n.data?.isHidden).length
       : (sm.nodes || []).length
     out.push(
-      `${smId}\u0000${sm.title || ''}\u0000${sm.playerVisible ? '1' : '0'}\u0000${cnt}\u0000${hideLocal ? '1' : '0'}`
+      `${smId}\u001f${sm.title || ''}\u001f${sm.playerVisible ? '1' : '0'}\u001f${cnt}\u001f${hideLocal ? '1' : '0'}\u001f${sm.lensTag || ''}\u001f${sm.lensColor || ''}`
     )
   }
   return out
@@ -54,13 +59,16 @@ export function selectEncodedAttachedSubMapBadges(params: {
 
 export function decodeAttachedSubMapBadges(encoded: ReadonlyArray<string>): AttachedSubMapBadgeInfo[] {
   return encoded.map((row) => {
-    const [subMapId, title, vis, cnt, hide] = row.split('\u0000')
+    const sep = row.includes('\u001f') ? '\u001f' : '\u0000'
+    const [subMapId, title, vis, cnt, hide, lensTag, lensColor] = row.split(sep)
     return {
       subMapId,
       title: title || '',
       playerVisible: vis === '1',
       visibleSubCount: Number(cnt) || 0,
-      hideLocal: hide === '1'
+      hideLocal: hide === '1',
+      ...(lensTag ? { lensTag } : {}),
+      ...(lensColor ? { lensColor: lensColor as SubMapLensColor } : {})
     }
   })
 }
@@ -178,18 +186,29 @@ export default function SubMapPickerPopover({
                   : 'hover:bg-slate-100 dark:hover:bg-slate-800/80 font-medium'
               }`}
             >
-              <span className="flex items-center gap-2 min-w-0">
-                <span
-                  className={`shrink-0 w-5 h-5 rounded-md inline-flex items-center justify-center ${
-                    item.playerVisible
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-indigo-700 text-white'
-                  }`}
-                >
-                  <Layers size={11} aria-hidden="true" />
+                <span className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`shrink-0 w-5 h-5 rounded-md inline-flex items-center justify-center ${
+                      item.playerVisible
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-indigo-700 text-white'
+                    }`}
+                  >
+                    <Layers size={11} aria-hidden="true" />
+                  </span>
+                  <span className="flex flex-col min-w-0">
+                    <span className="truncate">{item.title}</span>
+                    {item.lensTag && (
+                      <span
+                        className={`mt-0.5 self-start px-1.5 py-0 rounded-full border text-[9px] font-bold leading-tight ${getLensBadgeClasses(
+                          item.lensColor
+                        )}`}
+                      >
+                        {item.lensTag}
+                      </span>
+                    )}
+                  </span>
                 </span>
-                <span className="truncate">{item.title}</span>
-              </span>
               <span className="shrink-0 flex items-center gap-1.5">
                 {!hideSecrets && !item.playerVisible && (
                   <EyeOff

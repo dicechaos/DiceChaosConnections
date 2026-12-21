@@ -38,6 +38,15 @@ import SubMapPickerPopover, {
   MAX_INLINE_SUBMAP_PILLS,
   selectEncodedAttachedSubMapBadges
 } from '../SubMapPickerPopover'
+import PortalLinksPopover, {
+  decodePortalLinks,
+  dispatchRequestAddPortalLink,
+  dispatchWarpPortal,
+  formatPortalChipTitle,
+  MAX_INLINE_PORTAL_CHIPS,
+  PORTAL_OVERFLOW_BTN_CLASS,
+  selectEncodedPortalLinks
+} from '../PortalLinksPopover'
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -217,8 +226,28 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
     () => decodeAttachedSubMapBadges(encodedSubMapBadges),
     [encodedSubMapBadges]
   )
+  const hideSecrets = isPlayerView || campaignEdition === 'player'
+  const canAddPortal = !hideSecrets && activeSnapshotId === null
+  const rawPortalLinks = data.portalLinks
+  const encodedEntityPortals = useStore((s) =>
+    selectEncodedPortalLinks({
+      portalLinks: rawPortalLinks,
+      subMaps: s.subMaps,
+      rootNodes: s.rootNodes,
+      activeNodes: s.nodes,
+      isAtOvermap: s.activeMapStack.length === 0,
+      isPlayerView: s.isPlayerView,
+      campaignEdition: s.campaignEdition
+    })
+  )
+  const visiblePortalChips = useMemo(
+    () => decodePortalLinks(encodedEntityPortals),
+    [encodedEntityPortals]
+  )
   const [subMapPickerAnchor, setSubMapPickerAnchor] = useState<DOMRect | null>(null)
   const overflowBadgeBtnRef = useRef<HTMLButtonElement>(null)
+  const [portalPickerAnchor, setPortalPickerAnchor] = useState<DOMRect | null>(null)
+  const portalOverflowBtnRef = useRef<HTMLButtonElement>(null)
   const updateNodeInternals = useUpdateNodeInternals()
   const hasMountedInternalsRef = useRef(false)
   const resizeStartRef = useRef<{
@@ -314,7 +343,16 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
   const rarity = data.dndFields?.rarity
   const questStatus = data.dndFields?.questStatus
   const ovalSubRowCount =
-    Number(Boolean(data.stats)) + Number(Boolean(disposition || rarity || questStatus))
+    Number(Boolean(data.stats)) +
+    Number(
+      Boolean(
+        disposition ||
+          rarity ||
+          questStatus ||
+          data.linkedEntityId ||
+          visiblePortalChips.length > 0
+      )
+    )
 
   let shapeClass = 'rounded-lg'
   if (shape === 'box') shapeClass = 'rounded-none'
@@ -431,7 +469,14 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
         'relative shadow-md border-2 group transition-[box-shadow,border-color,opacity] duration-200',
         hasExplicitW
           ? 'w-full min-w-0 max-w-none entity-size-container'
-          : cn('min-w-[205px]', shape === 'oval' ? 'max-w-[285px]' : 'max-w-[270px]'),
+          : cn(
+              'min-w-[205px]',
+              shape === 'oval'
+                ? portraitMode === 'token'
+                  ? 'max-w-[340px]'
+                  : 'max-w-[285px]'
+                : 'max-w-[270px]'
+            ),
         portraitMode === 'card'
           ? cn('p-0 flex flex-col overflow-visible', hasExplicitH && 'h-full')
           : cn(
@@ -534,46 +579,23 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
         />
       )}
 
-      {/* Bottom-Left: Timeline Diff Pill + Linked Overmap Jump Pill (positioned below perimeter handles so bl/b/br ports never occlude clicks) */}
-      {(data.diffStatus || data.linkedEntityId) && (
+      {/* Bottom-Left: Timeline Diff Pill (Overmap link chip sits inside the card body so bottom perimeter ports stay unobstructed) */}
+      {data.diffStatus && (
         <div className="absolute top-[calc(100%+7px)] left-1.5 flex items-center gap-1 z-[45]">
-          {data.diffStatus && (
-            <div
-              className={cn(
-                'px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border shadow-sm',
-                data.diffStatus === 'added' && 'bg-emerald-600 text-white border-emerald-400',
-                data.diffStatus === 'modified' && 'bg-amber-500 text-slate-950 border-amber-300',
-                data.diffStatus === 'removed' && 'bg-rose-700 text-white border-rose-400'
-              )}
-            >
-              {data.diffStatus === 'added'
-                ? '+ New'
-                : data.diffStatus === 'modified'
-                  ? '~ Changed'
-                  : 'Removed'}
-            </div>
-          )}
-          {data.linkedEntityId && (
-            <button
-              type="button"
-              onMouseDown={(e) => e.stopPropagation()}
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation()
-                window.dispatchEvent(
-                  new CustomEvent('dcc:jump-canonical-node', {
-                    detail: { canonicalNodeId: data.linkedEntityId }
-                  })
-                )
-              }}
-              title="Linked to Overmap entity — click to jump to Overmap"
-              aria-label={`Jump to ${data.label} on Overmap`}
-              className="nodrag nopan px-1.5 py-0.5 rounded-full bg-sky-600 hover:bg-sky-500 text-white border border-sky-300/80 shadow-sm inline-flex items-center gap-0.5 text-[9px] font-bold tracking-wide transition-colors cursor-pointer"
-            >
-              <ArrowUpRight size={10} strokeWidth={2.5} aria-hidden="true" />
-              <span>Overmap</span>
-            </button>
-          )}
+          <div
+            className={cn(
+              'px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border shadow-sm',
+              data.diffStatus === 'added' && 'bg-emerald-600 text-white border-emerald-400',
+              data.diffStatus === 'modified' && 'bg-amber-500 text-slate-950 border-amber-300',
+              data.diffStatus === 'removed' && 'bg-rose-700 text-white border-rose-400'
+            )}
+          >
+            {data.diffStatus === 'added'
+              ? '+ New'
+              : data.diffStatus === 'modified'
+                ? '~ Changed'
+                : 'Removed'}
+          </div>
         </div>
       )}
 
@@ -594,8 +616,8 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
               }}
               title={
                 badge.playerVisible
-                  ? `Open nested map "${badge.title || `${data.label}'s Map`}" (${badge.visibleSubCount} items · Player-Visible)`
-                  : `Open nested map "${badge.title || `${data.label}'s Map`}" (${badge.visibleSubCount} items · Private DM Only)`
+                  ? `Open nested map "${badge.title || `${data.label}'s Map`}"${badge.lensTag ? ` [${badge.lensTag}]` : ''} (${badge.visibleSubCount} items · Player-Visible)`
+                  : `Open nested map "${badge.title || `${data.label}'s Map`}"${badge.lensTag ? ` [${badge.lensTag}]` : ''} (${badge.visibleSubCount} items · Private DM Only)`
               }
               aria-label={`Open ${badge.title || `${data.label}'s Map`} nested map (${badge.visibleSubCount} items)`}
               className={cn(
@@ -638,7 +660,9 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
               id: b.subMapId,
               title: b.title || `${data.label}'s Map`,
               count: b.visibleSubCount,
-              playerVisible: b.playerVisible
+              playerVisible: b.playerVisible,
+              lensTag: b.lensTag,
+              lensColor: b.lensColor
             }))}
             hideSecrets={isPlayerView || campaignEdition === 'player'}
             onSelect={(smId) => enterSubMap(id, smId)}
@@ -811,9 +835,13 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
             </div>
           )}
 
-          {/* Optional D&D Summary Pills (High-contrast on both light and dark card surfaces!) */}
-          {(disposition || rarity || questStatus) && (
-            <div className="flex flex-wrap gap-1 mt-1">
+          {/* Optional D&D Summary Pills & Inline Linked Overmap Chip (High-contrast on both light and dark card surfaces!) */}
+          {(disposition ||
+            rarity ||
+            questStatus ||
+            data.linkedEntityId ||
+            visiblePortalChips.length > 0) && (
+            <div className="flex flex-wrap items-center gap-1 mt-1">
               {disposition && dispositionMeta[disposition] && (
                 <span
                   className={cn(
@@ -851,6 +879,94 @@ function EntityNode({ id, data, selected }: NodeProps<DndNode>) {
                   {questStatus}
                 </span>
               )}
+              {data.linkedEntityId && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    window.dispatchEvent(
+                      new CustomEvent('dcc:jump-canonical-node', {
+                        detail: { canonicalNodeId: data.linkedEntityId }
+                      })
+                    )
+                  }}
+                  title="Linked to Overmap entity — click to jump to Overmap"
+                  aria-label={`Jump to ${data.label} on Overmap`}
+                  className="nodrag nopan px-1.5 py-0.5 rounded bg-sky-600 hover:bg-sky-500 text-white border border-sky-400/70 shadow-2xs inline-flex items-center gap-0.5 text-[9px] font-bold leading-tight tracking-wide transition-colors cursor-pointer"
+                >
+                  <ArrowUpRight size={9} strokeWidth={2.5} aria-hidden="true" />
+                  <span>Overmap</span>
+                </button>
+              )}
+              {visiblePortalChips.length > 0 && (
+                <span className="inline-flex items-center gap-1 max-w-full min-w-0">
+                  {visiblePortalChips.slice(0, MAX_INLINE_PORTAL_CHIPS).map((pl) => (
+                    <button
+                      key={pl.id}
+                      type="button"
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        dispatchWarpPortal(pl.targetSubMapId, pl.targetNodeId)
+                      }}
+                      title={formatPortalChipTitle(pl)}
+                      aria-label={`Warp to cross-map portal ${pl.label}`}
+                      className={cn(
+                        'nodrag nopan px-1.5 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white shadow-2xs inline-flex items-center gap-0.5 text-[9px] font-bold leading-tight tracking-wide transition-colors cursor-pointer min-w-0 max-w-28',
+                        pl.dmOnly
+                          ? 'border border-dashed border-amber-300'
+                          : 'border border-indigo-400/70'
+                      )}
+                    >
+                      <ArrowUpRight size={9} strokeWidth={2.5} className="shrink-0" aria-hidden="true" />
+                      <span className="truncate">{pl.label}</span>
+                      {!hideSecrets && (!pl.playerVisible || pl.dmOnly) && (
+                        <EyeOff
+                          size={8}
+                          strokeWidth={2.5}
+                          className="text-amber-300 shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  ))}
+                  {visiblePortalChips.length > MAX_INLINE_PORTAL_CHIPS && (
+                    <button
+                      ref={portalOverflowBtnRef}
+                      type="button"
+                      aria-haspopup="menu"
+                      aria-expanded={Boolean(portalPickerAnchor)}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        const rect = (portalOverflowBtnRef.current || e.currentTarget).getBoundingClientRect()
+                        setPortalPickerAnchor((prev) => (prev ? null : rect))
+                      }}
+                      title={`Show ${visiblePortalChips.length - MAX_INLINE_PORTAL_CHIPS} more portal links (${visiblePortalChips.length} total)`}
+                      aria-label={`Show all ${visiblePortalChips.length} portal links on ${data.label || 'Entity'}`}
+                      className={PORTAL_OVERFLOW_BTN_CLASS}
+                    >
+                      +{visiblePortalChips.length - MAX_INLINE_PORTAL_CHIPS}
+                    </button>
+                  )}
+                </span>
+              )}
+              <PortalLinksPopover
+                open={Boolean(portalPickerAnchor)}
+                anchorRect={portalPickerAnchor}
+                triggerRef={portalOverflowBtnRef}
+                ownerLabel={data.label || 'Entity'}
+                items={visiblePortalChips}
+                hideSecrets={hideSecrets}
+                canAdd={canAddPortal}
+                onWarp={(pl) => dispatchWarpPortal(pl.targetSubMapId, pl.targetNodeId)}
+                onAddPortal={() => dispatchRequestAddPortalLink('node', id)}
+                onClose={() => setPortalPickerAnchor(null)}
+              />
             </div>
           )}
         </div>

@@ -1,9 +1,11 @@
 import { Fragment, memo, useEffect, useRef, useState } from 'react'
-import { Handle, Position, useReactFlow, useUpdateNodeInternals } from '@xyflow/react'
+import { Handle, Position, useReactFlow, useUpdateNodeInternals, ViewportPortal } from '@xyflow/react'
 import {
   CustomPerimeterPort,
+  CustomPortLabelPlacement,
   CustomPortShape,
   CustomPortSize,
+  GroupHeaderPosition,
   LoreCalloutConfig,
   LoreSectionKey,
   PerimeterSide
@@ -22,6 +24,7 @@ import {
   resolveActiveLoreBoxPorts,
   resolveActivePerimeterPorts,
   resolveNodeLocalCustomPortStyle,
+  resolvePerimeterAnchorPoint,
   resolvePortDisplayName,
   sanitizeCustomPortShape,
   sanitizeCustomPortSize,
@@ -59,9 +62,23 @@ export function resolvePortDimensions(
   return { width: px, height: px }
 }
 
-export function resolvePortLabelTransform(side: PerimeterSide, size: CustomPortSize): string {
+export function resolvePortLabelTransform(
+  side: PerimeterSide,
+  size: CustomPortSize,
+  placement: CustomPortLabelPlacement = 'outside'
+): string {
   const gap = size === 'lg' ? 11 : size === 'sm' ? 7 : 9
-  switch (side) {
+  const effectiveSide: PerimeterSide =
+    placement === 'inside'
+      ? side === 'top'
+        ? 'bottom'
+        : side === 'bottom'
+          ? 'top'
+          : side === 'left'
+            ? 'right'
+            : 'left'
+      : side
+  switch (effectiveSide) {
     case 'top':
       return `translate(-50%, calc(-100% - ${gap}px))`
     case 'bottom':
@@ -71,6 +88,31 @@ export function resolvePortLabelTransform(side: PerimeterSide, size: CustomPortS
     case 'right':
       return `translate(${gap}px, -50%)`
   }
+}
+
+/**
+ * Resolves the effective side ('inside' | 'outside') for a connection point label badge:
+ * explicit `port.labelPlacement` always wins; otherwise Groups auto-tuck inside except on their
+ * active header edge (to avoid colliding with the Group title pill), and Entities/Labels/Lore Boxes default outside.
+ */
+export function resolveEffectivePortLabelPlacement(
+  port: Pick<CustomPerimeterPort, 'side' | 'labelPlacement'>,
+  options?: { isGroup?: boolean; headerPosition?: GroupHeaderPosition }
+): CustomPortLabelPlacement {
+  if (port.labelPlacement === 'inside' || port.labelPlacement === 'outside') {
+    return port.labelPlacement
+  }
+  if (options?.isGroup) {
+    const headerPos = options.headerPosition || 'top'
+    if (
+      (port.side === 'top' && headerPos === 'top') ||
+      (port.side === 'bottom' && headerPos === 'bottom')
+    ) {
+      return 'outside'
+    }
+    return 'inside'
+  }
+  return 'outside'
 }
 
 /**
@@ -141,6 +183,10 @@ interface CustomPerimeterHandlesProps {
   isLocked: boolean
   isGroup?: boolean
   loreTarget?: { parentId: string; section: LoreSectionKey }
+  worldOrigin?: { x: number; y: number }
+  headerPosition?: GroupHeaderPosition
+  containerOpacity?: number
+  isHostHovered?: boolean
 }
 
 function CustomPerimeterHandlesComponent({
@@ -155,7 +201,11 @@ function CustomPerimeterHandlesComponent({
   isReadOnly,
   isLocked,
   isGroup = false,
-  loreTarget
+  loreTarget,
+  worldOrigin,
+  headerPosition,
+  containerOpacity = 1,
+  isHostHovered = false
 }: CustomPerimeterHandlesProps) {
   const { screenToFlowPosition } = useReactFlow()
   const updateNodeInternals = useUpdateNodeInternals()
@@ -335,6 +385,8 @@ function CustomPerimeterHandlesComponent({
   }
 
   let customIdxCounter = 0
+  const useViewportPortalOverlay = Boolean(isGroup && worldOrigin)
+  const portalOverlays: React.ReactNode[] = []
 
   return (
     <>
@@ -386,6 +438,11 @@ function CustomPerimeterHandlesComponent({
         const dims = resolvePortDimensions(shape, size, port.side)
         const isPublicMarker = visibility === 'public' && shape !== 'none'
         const isPublicLabel = visibility === 'public' && Boolean(port.showLabel && displayName)
+        const effectivePlacement = resolveEffectivePortLabelPlacement(port, {
+          isGroup,
+          headerPosition
+        })
+        const labelTransform = resolvePortLabelTransform(port.side, size, effectivePlacement)
 
         const shapeStyle: React.CSSProperties =
           shape === 'none'
@@ -448,6 +505,232 @@ function CustomPerimeterHandlesComponent({
         const shouldRenderLabelBadge =
           Boolean(port.showLabel && displayName) && (!isReadOnly || visibility === 'public')
 
+        const labelColors: React.CSSProperties = {
+          borderColor: `color-mix(in oklab, ${resolvedColor} 65%, ${isDarkSurface ? '#475569' : '#cbd5e1'})`,
+          backgroundColor: isDarkSurface
+            ? `color-mix(in oklab, ${resolvedColor} 20%, #0f172a)`
+            : `color-mix(in oklab, ${resolvedColor} 12%, #ffffff)`,
+          color: isDarkSurface
+            ? `color-mix(in oklab, ${resolvedColor} 45%, #f8fafc)`
+            : `color-mix(in oklab, ${resolvedColor} 68%, #0f172a)`
+        }
+
+        const renderLabelElement = (
+          posOverride: React.CSSProperties,
+          zClass: string,
+          extraStyle?: React.CSSProperties,
+          forceHidden?: boolean
+        ) =>
+          isReadOnly ? (
+            <span
+              key={`lbl-${port.id}`}
+              aria-hidden="true"
+              style={{
+                ...posOverride,
+                ...labelColors,
+                ...extraStyle
+              }}
+              className={[
+                `absolute ${zClass} pointer-events-none select-none whitespace-nowrap px-1.5 py-0.5 rounded text-[9px] font-bold leading-none border shadow-2xs transition-opacity`,
+                !isPublicLabel ? 'no-export' : '',
+                !extraStyle?.opacity ? 'opacity-95' : ''
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            >
+              {displayName}
+            </span>
+          ) : (
+            <button
+              key={`lbl-${port.id}`}
+              type="button"
+              aria-label={`Connection point ${displayName}`}
+              title={
+                isLocked
+                  ? `${displayName} (Locked)`
+                  : `${displayName} — Click to edit & rename • Right-click to style • Alt+Drag to move • Ctrl+Alt+Click or Delete to remove`
+              }
+              onKeyDown={(e) => {
+                if (isLocked) return
+                if (e.key !== 'Delete' && e.key !== 'Backspace') return
+                e.preventDefault()
+                e.stopPropagation()
+                const st = useStore.getState()
+                if (loreTarget) {
+                  const isCreator = isEdgeProxyParentId(loreTarget.parentId)
+                    ? Boolean(
+                        st.edges.find(
+                          (ed) => ed.id === getEdgeIdFromProxyParentId(loreTarget.parentId)
+                        )?.data?.isPlayerCreated
+                      )
+                    : Boolean(
+                        st.nodes.find((n) => n.id === loreTarget.parentId)?.data?.isPlayerCreated
+                      )
+                  if (
+                    st.campaignEdition === 'player' &&
+                    loreTarget.section !== 'party' &&
+                    !isCreator
+                  ) {
+                    return
+                  }
+                  st.removeLoreBoxPort(loreTarget.parentId, loreTarget.section, port.id)
+                } else {
+                  const owner = st.nodes.find((n) => n.id === nodeId)
+                  if (st.campaignEdition === 'player' && !owner?.data?.isPlayerCreated) return
+                  st.removeCustomPort(nodeId, port.id)
+                }
+                requestAnimationFrame(() => updateNodeInternals(nodeId))
+                window.dispatchEvent(
+                  new CustomEvent('dcc:announce', {
+                    detail: { message: `Removed connection point ${displayName}` }
+                  })
+                )
+              }}
+              onPointerDownCapture={(e) => handleAltPointerDownCapture(e, port)}
+              onMouseDownCapture={(e) => {
+                e.stopPropagation()
+                if (e.altKey && e.button === 0) {
+                  e.preventDefault()
+                }
+              }}
+              onClick={(e) => {
+                if (e.altKey) return
+                e.stopPropagation()
+                e.preventDefault()
+                const rect = e.currentTarget.getBoundingClientRect()
+                const screenX =
+                  e.clientX === 0 && e.clientY === 0 ? rect.left + rect.width / 2 : e.clientX
+                const screenY = e.clientX === 0 && e.clientY === 0 ? rect.bottom : e.clientY
+                window.dispatchEvent(
+                  new CustomEvent('dcc:port-context-menu', {
+                    detail: {
+                      nodeId,
+                      portId: port.id,
+                      screenX,
+                      screenY,
+                      focusName: true,
+                      ...(loreTarget
+                        ? { loreParentId: loreTarget.parentId, loreSection: loreTarget.section }
+                        : {})
+                    }
+                  })
+                )
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                window.dispatchEvent(
+                  new CustomEvent('dcc:port-context-menu', {
+                    detail: {
+                      nodeId,
+                      portId: port.id,
+                      screenX: e.clientX,
+                      screenY: e.clientY,
+                      focusName: false,
+                      ...(loreTarget
+                        ? { loreParentId: loreTarget.parentId, loreSection: loreTarget.section }
+                        : {})
+                    }
+                  })
+                )
+              }}
+              style={{
+                ...posOverride,
+                ...labelColors,
+                ...extraStyle
+              }}
+              className={[
+                `absolute ${zClass} nodrag nopan select-none whitespace-nowrap px-1.5 py-0.5 rounded text-[9px] font-bold leading-none border shadow-2xs transition-opacity cursor-pointer hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500`,
+                forceHidden ? 'pointer-events-none' : 'pointer-events-auto',
+                isGroup ? 'dcc-group-interactive' : '',
+                isBeingDragged ? 'cursor-grabbing ring-2 ring-amber-400/70' : '',
+                !isPublicLabel ? 'no-export' : '',
+                extraStyle?.opacity !== undefined
+                  ? 'hover:!opacity-100'
+                  : visibility === 'hover' && !selected && !isBeingDragged
+                    ? 'opacity-0 group-hover:opacity-100 hover:opacity-100'
+                    : 'opacity-95 hover:opacity-100'
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            >
+              {displayName}
+            </button>
+          )
+
+        if (useViewportPortalOverlay && worldOrigin) {
+          const worldPt = resolvePerimeterAnchorPoint(
+            port,
+            {
+              positionAbsolute: worldOrigin,
+              width: Math.max(2, localWidth),
+              height: Math.max(2, localHeight),
+              shape: shapeKey,
+              scaleFactor: 1
+            },
+            0
+          )
+          const showVisualCap =
+            shape !== 'none' &&
+            (isPublicMarker ||
+              (!isReadOnly && (visibility !== 'hover' || selected || isHostHovered || isBeingDragged)))
+          if (showVisualCap) {
+            const capOpacity =
+              containerOpacity *
+              (isReadOnly ? 1 : selected || isHostHovered || isBeingDragged ? 1 : 0.85)
+            portalOverlays.push(
+              <div
+                key={`cap-${port.id}`}
+                aria-hidden="true"
+                className={[
+                  'absolute pointer-events-none',
+                  !isPublicMarker ? 'no-export' : '',
+                  isBeingDragged ? 'ring-2 ring-amber-400/70' : ''
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                style={{
+                  left: 0,
+                  top: 0,
+                  width: shapeStyle.width,
+                  height: shapeStyle.height,
+                  backgroundColor: shapeStyle.backgroundColor,
+                  borderColor: shapeStyle.borderColor,
+                  borderWidth: shapeStyle.borderWidth,
+                  borderStyle: shapeStyle.borderStyle,
+                  borderRadius: shapeStyle.borderRadius,
+                  transform: `translate(${worldPt.x}px, ${worldPt.y}px) ${
+                    shapeStyle.transform || 'translate(-50%, -50%)'
+                  }${isBeingDragged ? ' scale(1.2)' : ''}`,
+                  opacity: capOpacity,
+                  zIndex: 1445
+                }}
+              />
+            )
+          }
+          if (shouldRenderLabelBadge) {
+            const isHoverHidden =
+              !isReadOnly &&
+              visibility === 'hover' &&
+              !selected &&
+              !isHostHovered &&
+              !isBeingDragged
+            portalOverlays.push(
+              renderLabelElement(
+                {
+                  left: 0,
+                  top: 0,
+                  transform: `translate(${worldPt.x}px, ${worldPt.y}px) ${labelTransform}`,
+                  zIndex: 1450
+                },
+                '',
+                { opacity: isHoverHidden ? 0 : containerOpacity * 0.96 },
+                isHoverHidden
+              )
+            )
+          }
+        }
+
         return (
           <Fragment key={port.id}>
             <Handle
@@ -504,154 +787,22 @@ function CustomPerimeterHandlesComponent({
                 .filter(Boolean)
                 .join(' ')}
             />
-            {shouldRenderLabelBadge &&
-              (isReadOnly ? (
-                <span
-                  aria-hidden="true"
-                  style={{
-                    left: posStyle.left,
-                    top: posStyle.top,
-                    transform: resolvePortLabelTransform(port.side, size),
-                    borderColor: `color-mix(in oklab, ${resolvedColor} 65%, ${isDarkSurface ? '#475569' : '#cbd5e1'})`,
-                    backgroundColor: isDarkSurface
-                      ? `color-mix(in oklab, ${resolvedColor} 20%, #0f172a)`
-                      : `color-mix(in oklab, ${resolvedColor} 12%, #ffffff)`,
-                    color: isDarkSurface
-                      ? `color-mix(in oklab, ${resolvedColor} 45%, #f8fafc)`
-                      : `color-mix(in oklab, ${resolvedColor} 68%, #0f172a)`
-                  }}
-                  className={[
-                    'absolute z-35 pointer-events-none select-none whitespace-nowrap px-1.5 py-0.5 rounded text-[9px] font-bold leading-none border shadow-2xs transition-opacity',
-                    !isPublicLabel ? 'no-export' : '',
-                    'opacity-95'
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                >
-                  {displayName}
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  aria-label={`Connection point ${displayName}`}
-                  title={
-                    isLocked
-                      ? `${displayName} (Locked)`
-                      : `${displayName} — Click to edit & rename • Right-click to style • Alt+Drag to move • Ctrl+Alt+Click or Delete to remove`
-                  }
-                  onKeyDown={(e) => {
-                    if (isLocked) return
-                    if (e.key !== 'Delete' && e.key !== 'Backspace') return
-                    e.preventDefault()
-                    e.stopPropagation()
-                    const st = useStore.getState()
-                    if (loreTarget) {
-                      const isCreator = isEdgeProxyParentId(loreTarget.parentId)
-                        ? Boolean(
-                            st.edges.find(
-                              (ed) => ed.id === getEdgeIdFromProxyParentId(loreTarget.parentId)
-                            )?.data?.isPlayerCreated
-                          )
-                        : Boolean(
-                            st.nodes.find((n) => n.id === loreTarget.parentId)?.data?.isPlayerCreated
-                          )
-                      if (
-                        st.campaignEdition === 'player' &&
-                        loreTarget.section !== 'party' &&
-                        !isCreator
-                      ) {
-                        return
-                      }
-                      st.removeLoreBoxPort(loreTarget.parentId, loreTarget.section, port.id)
-                    } else {
-                      const owner = st.nodes.find((n) => n.id === nodeId)
-                      if (st.campaignEdition === 'player' && !owner?.data?.isPlayerCreated) return
-                      st.removeCustomPort(nodeId, port.id)
-                    }
-                    requestAnimationFrame(() => updateNodeInternals(nodeId))
-                    window.dispatchEvent(
-                      new CustomEvent('dcc:announce', {
-                        detail: { message: `Removed connection point ${displayName}` }
-                      })
-                    )
-                  }}
-                  onPointerDownCapture={(e) => handleAltPointerDownCapture(e, port)}
-                  onMouseDownCapture={(e) => {
-                    e.stopPropagation()
-                    if (e.altKey && e.button === 0) {
-                      e.preventDefault()
-                    }
-                  }}
-                  onClick={(e) => {
-                    if (e.altKey) return
-                    e.stopPropagation()
-                    e.preventDefault()
-                    const rect = e.currentTarget.getBoundingClientRect()
-                    const screenX = e.clientX === 0 && e.clientY === 0 ? rect.left + rect.width / 2 : e.clientX
-                    const screenY = e.clientX === 0 && e.clientY === 0 ? rect.bottom : e.clientY
-                    window.dispatchEvent(
-                      new CustomEvent('dcc:port-context-menu', {
-                        detail: {
-                          nodeId,
-                          portId: port.id,
-                          screenX,
-                          screenY,
-                          focusName: true,
-                          ...(loreTarget
-                            ? { loreParentId: loreTarget.parentId, loreSection: loreTarget.section }
-                            : {})
-                        }
-                      })
-                    )
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    window.dispatchEvent(
-                      new CustomEvent('dcc:port-context-menu', {
-                        detail: {
-                          nodeId,
-                          portId: port.id,
-                          screenX: e.clientX,
-                          screenY: e.clientY,
-                          focusName: false,
-                          ...(loreTarget
-                            ? { loreParentId: loreTarget.parentId, loreSection: loreTarget.section }
-                            : {})
-                        }
-                      })
-                    )
-                  }}
-                  style={{
-                    left: posStyle.left,
-                    top: posStyle.top,
-                    transform: resolvePortLabelTransform(port.side, size),
-                    borderColor: `color-mix(in oklab, ${resolvedColor} 65%, ${isDarkSurface ? '#475569' : '#cbd5e1'})`,
-                    backgroundColor: isDarkSurface
-                      ? `color-mix(in oklab, ${resolvedColor} 20%, #0f172a)`
-                      : `color-mix(in oklab, ${resolvedColor} 12%, #ffffff)`,
-                    color: isDarkSurface
-                      ? `color-mix(in oklab, ${resolvedColor} 45%, #f8fafc)`
-                      : `color-mix(in oklab, ${resolvedColor} 68%, #0f172a)`
-                  }}
-                  className={[
-                    'absolute z-35 nodrag nopan pointer-events-auto select-none whitespace-nowrap px-1.5 py-0.5 rounded text-[9px] font-bold leading-none border shadow-2xs transition-opacity cursor-pointer hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
-                    isGroup ? 'dcc-group-interactive' : '',
-                    isBeingDragged ? 'cursor-grabbing ring-2 ring-amber-400/70' : '',
-                    !isPublicLabel ? 'no-export' : '',
-                    visibility === 'hover' && !selected && !isBeingDragged
-                      ? 'opacity-0 group-hover:opacity-100 hover:opacity-100'
-                      : 'opacity-95 hover:opacity-100'
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                >
-                  {displayName}
-                </button>
-              ))}
+            {!useViewportPortalOverlay &&
+              shouldRenderLabelBadge &&
+              renderLabelElement(
+                {
+                  left: posStyle.left,
+                  top: posStyle.top,
+                  transform: labelTransform
+                },
+                'z-35'
+              )}
           </Fragment>
         )
       })}
+      {useViewportPortalOverlay && portalOverlays.length > 0 && (
+        <ViewportPortal>{portalOverlays}</ViewportPortal>
+      )}
     </>
   )
 }

@@ -90,6 +90,7 @@ const BADGE_STYLE: Record<SearchMatchBadge, string> = {
   Type: 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200',
   Sheet: 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200',
   Lore: 'bg-sky-100 dark:bg-sky-900/50 text-sky-800 dark:text-sky-200',
+  Rumor: 'bg-teal-100 dark:bg-teal-900/50 text-teal-800 dark:text-teal-200',
   'Party Note': 'bg-indigo-100 dark:bg-indigo-900/50 text-indigo-800 dark:text-indigo-200',
   'DM Secret': 'bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200'
 }

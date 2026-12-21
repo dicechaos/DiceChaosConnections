@@ -5,7 +5,9 @@ import {
   CampaignSnapshot,
   CanvasTheme,
   ConnectionPreset,
+  CrossMapPortalLink,
   CustomEntityType,
+  CustomMetaLinkVerb,
   CustomPerimeterPort,
   DndEdge,
   DndNode,
@@ -15,6 +17,8 @@ import {
   PerimeterAnchor,
   SubMapDocument
 } from '../types'
+import { sanitizeLensColor, sanitizeLensTag } from './subMapLens'
+import { sanitizeCustomMetaLinkVerbs, sanitizeMetaLinkVerb } from './metaLinkVerbs'
 import {
   clampPerimeterOffset,
   getBuiltinPortSpec,
@@ -93,6 +97,58 @@ function formatBannerPositionX(raw: unknown): string {
   if (normalized === 50) return 'Center (50%)'
   if (normalized === 100) return 'Right (100%)'
   return `${normalized}%`
+}
+
+export function sanitizePortalLinks(raw: unknown): CrossMapPortalLink[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const seen = new Set<string>()
+  const out: CrossMapPortalLink[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const targetSubMapId =
+      typeof (item as any).targetSubMapId === 'string'
+        ? (item as any).targetSubMapId.trim()
+        : ''
+    if (!targetSubMapId) continue
+    const rawId = typeof (item as any).id === 'string' ? (item as any).id.trim() : ''
+    const id = rawId || `portal-${crypto.randomUUID()}`
+    if (seen.has(id)) continue
+    seen.add(id)
+    const targetNodeId =
+      typeof (item as any).targetNodeId === 'string' && (item as any).targetNodeId.trim()
+        ? (item as any).targetNodeId.trim()
+        : undefined
+    const label =
+      typeof (item as any).label === 'string' && (item as any).label.trim()
+        ? (item as any).label.trim().slice(0, 48)
+        : undefined
+    const dmOnly = Boolean((item as any).dmOnly)
+    out.push({
+      id,
+      targetSubMapId,
+      ...(targetNodeId ? { targetNodeId } : {}),
+      ...(label ? { label } : {}),
+      ...(dmOnly ? { dmOnly: true } : {})
+    })
+  }
+  return out.length > 0 ? out : undefined
+}
+
+export function sanitizeSpoilerWatchlist(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim().replace(/\s+/g, ' ')
+    if (!trimmed) continue
+    const key = trimmed.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(trimmed.slice(0, 64))
+    if (out.length >= 120) break
+  }
+  return out.length > 0 ? out : undefined
 }
 
 export function getNodeSubMapIds(
@@ -189,13 +245,14 @@ export function cleanNodeForPersistence(node: DndNode): DndNode {
   } = node.data || { label: 'Entity', entityType: 'NPC' }
 
   const resolvedPublic = publicNotes !== undefined ? publicNotes : description || ''
-  const isGroupNode = node.type === 'groupRegion' || Boolean(restData.isGroup)
+  const isPortalNode = node.type === 'portal' || Boolean(restData.isPortal)
+  const isGroupNode = !isPortalNode && (node.type === 'groupRegion' || Boolean(restData.isGroup))
   const sanitizedEntityWidth =
-    !isGroupNode && typeof restData.entityWidth === 'number' && Number.isFinite(restData.entityWidth) && restData.entityWidth > 0
+    !isGroupNode && !isPortalNode && typeof restData.entityWidth === 'number' && Number.isFinite(restData.entityWidth) && restData.entityWidth > 0
       ? Math.round(restData.entityWidth)
       : undefined
   const sanitizedEntityHeight =
-    !isGroupNode && typeof restData.entityHeight === 'number' && Number.isFinite(restData.entityHeight) && restData.entityHeight > 0
+    !isGroupNode && !isPortalNode && typeof restData.entityHeight === 'number' && Number.isFinite(restData.entityHeight) && restData.entityHeight > 0
       ? Math.round(restData.entityHeight)
       : undefined
   const sanitizedCustomPorts = sanitizeCustomPorts(restData.customPorts, isGroupNode, false)
@@ -203,24 +260,41 @@ export function cleanNodeForPersistence(node: DndNode): DndNode {
   const sanitizedBannerPositionX = isGroupNode
     ? sanitizeBannerPositionX(restData.groupBannerPositionX)
     : undefined
+  const sanitizedPortalLinks = sanitizePortalLinks(restData.portalLinks)
+  const sanitizedPortalTargetSubMapId =
+    isPortalNode && typeof restData.portalTargetSubMapId === 'string' && restData.portalTargetSubMapId.trim()
+      ? restData.portalTargetSubMapId.trim()
+      : undefined
+  const sanitizedPortalTargetNodeId =
+    isPortalNode && typeof restData.portalTargetNodeId === 'string' && restData.portalTargetNodeId.trim()
+      ? restData.portalTargetNodeId.trim()
+      : undefined
+  const sanitizedPortalDmOnly = isPortalNode && Boolean(restData.portalDmOnly)
   const {
     entityWidth: _ew,
     entityHeight: _eh,
     customPorts: _cp,
     loreCallouts: _lc,
     groupBannerPositionX: _gbpx,
+    portalLinks: _pl,
+    portalTargetSubMapId: _ptsm,
+    portalTargetNodeId: _ptn,
+    portalDmOnly: _pdm,
+    isPortal: _ip,
     subMapId: rawSubMapId,
     subMapIds: rawSubMapIds,
     ...cleanRestData
   } = restData
-  const normalizedSubMapIds = getNodeSubMapIds({
-    subMapId: rawSubMapId,
-    subMapIds: rawSubMapIds
-  })
+  const normalizedSubMapIds = isPortalNode
+    ? []
+    : getNodeSubMapIds({
+        subMapId: rawSubMapId,
+        subMapIds: rawSubMapIds
+      })
 
   return {
     id: node.id,
-    type: isGroupNode ? 'groupRegion' : 'entity',
+    type: isPortalNode ? 'portal' : isGroupNode ? 'groupRegion' : 'entity',
     position: {
       x: Math.round(node.position.x * 100) / 100,
       y: Math.round(node.position.y * 100) / 100
@@ -237,13 +311,31 @@ export function cleanNodeForPersistence(node: DndNode): DndNode {
       ...(sanitizedBannerPositionX !== undefined
         ? { groupBannerPositionX: sanitizedBannerPositionX }
         : {}),
-      ...(isGroupNode ? { isGroup: true, entityType: cleanRestData.entityType || 'Group' } : {}),
+      ...(sanitizedPortalLinks ? { portalLinks: sanitizedPortalLinks } : {}),
+      ...(isPortalNode
+        ? {
+            isPortal: true,
+            entityType: cleanRestData.entityType || 'Portal',
+            ...(sanitizedPortalTargetSubMapId
+              ? { portalTargetSubMapId: sanitizedPortalTargetSubMapId }
+              : {}),
+            ...(sanitizedPortalTargetNodeId
+              ? { portalTargetNodeId: sanitizedPortalTargetNodeId }
+              : {}),
+            ...(sanitizedPortalDmOnly ? { portalDmOnly: true } : {})
+          }
+        : isGroupNode
+          ? { isGroup: true, entityType: cleanRestData.entityType || 'Group' }
+          : {}),
       publicNotes: resolvedPublic
     }
   }
 }
 
-export function cleanEdgeForPersistence(edge: DndEdge): DndEdge {
+export function cleanEdgeWithVerbs(
+  edge: DndEdge,
+  customMetaVerbs?: CustomMetaLinkVerb[]
+): DndEdge {
   const {
     isSearchFaded: _sf,
     isDegreeFaded: _df,
@@ -255,6 +347,8 @@ export function cleanEdgeForPersistence(edge: DndEdge): DndEdge {
     targetLoreSection: rawTargetLoreSection,
     loreCallouts: rawLoreCallouts,
     labelPorts: rawLabelPorts,
+    metaVerb: rawMetaVerb,
+    portalLinks: rawPortalLinks,
     ...restData
   } = edge.data || {}
 
@@ -264,6 +358,8 @@ export function cleanEdgeForPersistence(edge: DndEdge): DndEdge {
   const sanitizedTargetLoreSection = sanitizeLoreSectionKey(rawTargetLoreSection, false)
   const sanitizedLoreCallouts = sanitizeLoreCallouts(rawLoreCallouts, false, LORE_EDGE_SECTIONS)
   const sanitizedLabelPorts = restData.label ? sanitizeLabelPorts(rawLabelPorts, false) : undefined
+  const sanitizedMetaVerb = sanitizeMetaLinkVerb(rawMetaVerb, customMetaVerbs)
+  const sanitizedPortalLinks = sanitizePortalLinks(rawPortalLinks)
 
   return {
     id: edge.id,
@@ -279,9 +375,15 @@ export function cleanEdgeForPersistence(edge: DndEdge): DndEdge {
       ...(sanitizedSourceLoreSection ? { sourceLoreSection: sanitizedSourceLoreSection } : {}),
       ...(sanitizedTargetLoreSection ? { targetLoreSection: sanitizedTargetLoreSection } : {}),
       ...(sanitizedLoreCallouts ? { loreCallouts: sanitizedLoreCallouts } : {}),
-      ...(sanitizedLabelPorts ? { labelPorts: sanitizedLabelPorts } : {})
+      ...(sanitizedLabelPorts ? { labelPorts: sanitizedLabelPorts } : {}),
+      ...(sanitizedMetaVerb ? { metaVerb: sanitizedMetaVerb } : {}),
+      ...(sanitizedPortalLinks ? { portalLinks: sanitizedPortalLinks } : {})
     }
   }
+}
+
+export function cleanEdgeForPersistence(edge: DndEdge): DndEdge {
+  return cleanEdgeWithVerbs(edge)
 }
 
 export function cleanSubMapForPersistence(raw: SubMapDocument): SubMapDocument {
@@ -308,13 +410,23 @@ export function cleanSubMapForPersistence(raw: SubMapDocument): SubMapDocument {
         }))
     : undefined
 
+  const lensTag = sanitizeLensTag(raw.lensTag)
+  const lensColor = lensTag ? sanitizeLensColor(raw.lensColor) : undefined
+  const narratorSubtitle =
+    typeof raw.narratorSubtitle === 'string' && raw.narratorSubtitle.trim()
+      ? raw.narratorSubtitle.trim().slice(0, 140)
+      : undefined
+
   return {
     id: raw.id,
     ...(typeof raw.title === 'string' && raw.title.trim() ? { title: raw.title.trim() } : {}),
     ...(canvasTheme ? { canvasTheme } : {}),
+    ...(lensTag ? { lensTag } : {}),
+    ...(lensColor ? { lensColor } : {}),
+    ...(narratorSubtitle ? { narratorSubtitle } : {}),
     playerVisible: Boolean(raw.playerVisible),
     nodes: Array.isArray(raw.nodes) ? raw.nodes.map(cleanNodeForPersistence) : [],
-    edges: Array.isArray(raw.edges) ? raw.edges.map(cleanEdgeForPersistence) : [],
+    edges: Array.isArray(raw.edges) ? raw.edges.map((e) => cleanEdgeForPersistence(e)) : [],
     ...(cameraBookmarks && cameraBookmarks.length > 0 ? { cameraBookmarks } : {})
   }
 }
@@ -343,11 +455,16 @@ export function serializeCampaign(params: {
   edges: DndEdge[]
   connectionPresets: ConnectionPreset[]
   customEntityTypes: CustomEntityType[]
+  customMetaVerbs?: CustomMetaLinkVerb[]
   snapshots: CampaignSnapshot[]
   cameraBookmarks?: CameraBookmark[]
   subMaps?: Record<string, SubMapDocument>
+  spoilerWatchlist?: string[]
 }): string {
   const cleanedSubMaps = cleanSubMapsRegistry(params.subMaps)
+  const cleanedCustomVerbs = sanitizeCustomMetaLinkVerbs(params.customMetaVerbs)
+  const cleanedWatchlist =
+    params.edition === 'player' ? undefined : sanitizeSpoilerWatchlist(params.spoilerWatchlist)
   const payload: CampaignFileV2 = {
     version: 2,
     format: CAMPAIGN_FILE_FORMAT_ID,
@@ -355,22 +472,24 @@ export function serializeCampaign(params: {
     campaignTitle: params.campaignTitle,
     canvasTheme: params.canvasTheme,
     nodes: params.nodes.map(cleanNodeForPersistence),
-    edges: params.edges.map(cleanEdgeForPersistence),
+    edges: params.edges.map((e) => cleanEdgeWithVerbs(e, cleanedCustomVerbs.length ? cleanedCustomVerbs : undefined)),
     connectionPresets: params.connectionPresets,
     customEntityTypes: params.customEntityTypes,
+    ...(cleanedCustomVerbs.length > 0 ? { customMetaVerbs: cleanedCustomVerbs } : {}),
     snapshots: params.snapshots.map((s) => {
       const snapSubMaps = cleanSubMapsRegistry(s.subMaps)
       return {
         ...s,
         nodes: s.nodes.map(cleanNodeForPersistence),
-        edges: s.edges.map(cleanEdgeForPersistence),
+        edges: s.edges.map((e) => cleanEdgeWithVerbs(e, cleanedCustomVerbs.length ? cleanedCustomVerbs : undefined)),
         ...(snapSubMaps ? { subMaps: snapSubMaps } : {})
       }
     }),
     ...(params.cameraBookmarks && params.cameraBookmarks.length > 0
       ? { cameraBookmarks: params.cameraBookmarks }
       : {}),
-    ...(cleanedSubMaps ? { subMaps: cleanedSubMaps } : {})
+    ...(cleanedSubMaps ? { subMaps: cleanedSubMaps } : {}),
+    ...(cleanedWatchlist ? { spoilerWatchlist: cleanedWatchlist } : {})
   }
   return JSON.stringify(payload, null, 2)
 }
@@ -385,6 +504,7 @@ export function serializeSubMapAsStandaloneCampaign(params: {
   fallbackTheme: CanvasTheme
   connectionPresets: ConnectionPreset[]
   customEntityTypes: CustomEntityType[]
+  customMetaVerbs?: CustomMetaLinkVerb[]
   allSubMaps?: Record<string, SubMapDocument>
 }): string {
   const nestedDescendants: Record<string, SubMapDocument> = {}
@@ -417,6 +537,9 @@ export function serializeSubMapAsStandaloneCampaign(params: {
     edges: params.subMap.edges || [],
     connectionPresets: params.connectionPresets,
     customEntityTypes: params.customEntityTypes,
+    ...(params.customMetaVerbs && params.customMetaVerbs.length > 0
+      ? { customMetaVerbs: params.customMetaVerbs }
+      : {}),
     snapshots: [],
     cameraBookmarks: params.subMap.cameraBookmarks,
     subMaps: Object.keys(nestedDescendants).length > 0 ? nestedDescendants : undefined
@@ -431,9 +554,11 @@ export function migrateLoadedCampaign(raw: any): {
   edges: DndEdge[]
   connectionPresets: ConnectionPreset[]
   customEntityTypes: CustomEntityType[]
+  customMetaVerbs: CustomMetaLinkVerb[]
   snapshots: CampaignSnapshot[]
   cameraBookmarks: CameraBookmark[]
   subMaps: Record<string, SubMapDocument>
+  spoilerWatchlist: string[]
 } {
   const edition: CampaignEdition = raw?.edition === 'player' ? 'player' : 'dm'
   const validThemes: CanvasTheme[] = ['modern', 'arcane', 'parchment', 'corkboard']
@@ -441,12 +566,15 @@ export function migrateLoadedCampaign(raw: any): {
     ? raw.canvasTheme
     : 'modern'
 
+  const customMetaVerbs = sanitizeCustomMetaLinkVerbs(raw?.customMetaVerbs)
+  const verbFilter = customMetaVerbs.length > 0 ? customMetaVerbs : undefined
+
   const nodes: DndNode[] = Array.isArray(raw?.nodes)
     ? raw.nodes.map((n: any) => cleanNodeForPersistence(n as DndNode))
     : []
 
   const edges: DndEdge[] = Array.isArray(raw?.edges)
-    ? raw.edges.map((e: any) => cleanEdgeForPersistence(e as DndEdge))
+    ? raw.edges.map((e: any) => cleanEdgeWithVerbs(e as DndEdge, verbFilter))
     : []
 
   const defaultPresets: ConnectionPreset[] = [
@@ -490,7 +618,7 @@ export function migrateLoadedCampaign(raw: any): {
           summary: s.summary || '',
           playerVisible: s.playerVisible !== false,
           nodes: Array.isArray(s.nodes) ? s.nodes.map((n: any) => cleanNodeForPersistence(n)) : [],
-          edges: Array.isArray(s.edges) ? s.edges.map((e: any) => cleanEdgeForPersistence(e)) : [],
+          edges: Array.isArray(s.edges) ? s.edges.map((e: any) => cleanEdgeWithVerbs(e, verbFilter)) : [],
           ...(snapSubMaps ? { subMaps: snapSubMaps } : {})
         }
       })
@@ -517,6 +645,8 @@ export function migrateLoadedCampaign(raw: any): {
     : []
 
   const subMaps = cleanSubMapsRegistry(raw?.subMaps) || {}
+  const spoilerWatchlist =
+    edition === 'player' ? [] : sanitizeSpoilerWatchlist(raw?.spoilerWatchlist) || []
 
   return {
     edition,
@@ -527,9 +657,11 @@ export function migrateLoadedCampaign(raw: any): {
     edges,
     connectionPresets,
     customEntityTypes,
+    customMetaVerbs,
     snapshots,
     cameraBookmarks,
-    subMaps
+    subMaps,
+    spoilerWatchlist
   }
 }
 
@@ -580,6 +712,7 @@ export function computeNodeDiffFields(
     pushScalar('Group Icon', b.groupIcon || 'Default', a.groupIcon || 'Default')
     pushScalar('Group Shape', b.groupShape || 'rounded', a.groupShape || 'rounded')
     pushScalar('Header Align', b.groupHeaderAlign || 'left', a.groupHeaderAlign || 'left')
+    pushScalar('Header Position', b.groupHeaderPosition || 'top', a.groupHeaderPosition || 'top')
     pushScalar(
       'Banner Size',
       b.groupBannerCoverage != null ? `${Math.round(b.groupBannerCoverage)}%` : 'Default',
@@ -652,6 +785,16 @@ export function computeNodeDiffFields(
       field: 'Public Lore',
       before: summarizeNoteValue(bPub),
       after: summarizeNoteValue(aPub)
+    })
+  }
+
+  const bRumors = (b.rumorsNotes || '').trim()
+  const aRumors = (a.rumorsNotes || '').trim()
+  if (bRumors !== aRumors) {
+    entries.push({
+      field: 'Rumors',
+      before: summarizeNoteValue(bRumors),
+      after: summarizeNoteValue(aRumors)
     })
   }
 
@@ -745,6 +888,13 @@ export function computeEdgeDiffFields(
       after: summarizeNoteValue(a.publicNotes)
     })
   }
+  if ((b.rumorsNotes || '').trim() !== (a.rumorsNotes || '').trim()) {
+    entries.push({
+      field: 'Rumors',
+      before: summarizeNoteValue(b.rumorsNotes),
+      after: summarizeNoteValue(a.rumorsNotes)
+    })
+  }
   if ((b.partyNotes || '').trim() !== (a.partyNotes || '').trim()) {
     entries.push({
       field: 'Party Notes',
@@ -797,6 +947,7 @@ function nodeSignature(n: DndNode, hideSecrets: boolean): string {
     groupIcon: d.groupIcon || '',
     groupShape: d.groupShape || '',
     groupHeaderAlign: d.groupHeaderAlign || '',
+    groupHeaderPosition: d.groupHeaderPosition || '',
     groupPortraitMode: d.groupPortraitMode || '',
     groupBannerCoverage:
       typeof d.groupBannerCoverage === 'number' ? Math.round(d.groupBannerCoverage) : null,
@@ -805,6 +956,7 @@ function nodeSignature(n: DndNode, hideSecrets: boolean): string {
     groupBannerPositionX: sanitizeBannerPositionX(d.groupBannerPositionX) ?? null,
     portrait: d.portrait ? 'has-portrait' : '',
     publicNotes: d.publicNotes ?? d.description ?? '',
+    rumorsNotes: d.rumorsNotes || '',
     partyNotes: d.partyNotes || '',
     statusIcons: [...(d.statusIcons || [])].sort(),
     disposition: d.dndFields?.disposition || '',
@@ -849,6 +1001,7 @@ function edgeSignature(e: DndEdge, hideSecrets: boolean): string {
     lineStyle: d.lineStyle || 'solid',
     direction: d.direction || 'none',
     publicNotes: d.publicNotes || '',
+    rumorsNotes: d.rumorsNotes || '',
     partyNotes: d.partyNotes || '',
     ...(hideSecrets ? {} : { isHidden: !!d.isHidden, dmNotes: d.dmNotes || '' })
   })
@@ -944,9 +1097,11 @@ export interface PersistentCampaignSlice {
   edges: DndEdge[]
   connectionPresets: ConnectionPreset[]
   customEntityTypes: CustomEntityType[]
+  customMetaVerbs?: CustomMetaLinkVerb[]
   snapshots: CampaignSnapshot[]
   cameraBookmarks: CameraBookmark[]
   subMaps?: Record<string, SubMapDocument>
+  spoilerWatchlist?: string[]
 }
 
 export function capturePersistentCampaignSlice(state: PersistentCampaignSlice): PersistentCampaignSlice {
@@ -958,15 +1113,18 @@ export function capturePersistentCampaignSlice(state: PersistentCampaignSlice): 
     edges: state.edges,
     connectionPresets: state.connectionPresets,
     customEntityTypes: state.customEntityTypes,
+    customMetaVerbs: state.customMetaVerbs,
     snapshots: state.snapshots,
     cameraBookmarks: state.cameraBookmarks,
-    subMaps: state.subMaps
+    subMaps: state.subMaps,
+    spoilerWatchlist: state.spoilerWatchlist
   }
 }
 
 function isSameNodePersistence(a: DndNode, b: DndNode): boolean {
   if (a === b) return true
   if (a.id !== b.id) return false
+  if (a.type !== b.type) return false
   const isGroupA = a.type === 'groupRegion' || Boolean(a.data?.isGroup)
   const isGroupB = b.type === 'groupRegion' || Boolean(b.data?.isGroup)
   if (isGroupA !== isGroupB) return false
@@ -1042,8 +1200,22 @@ export function hasPersistentCampaignDiff(
   }
 
   if (
+    prev.customMetaVerbs !== next.customMetaVerbs &&
+    JSON.stringify(prev.customMetaVerbs || []) !== JSON.stringify(next.customMetaVerbs || [])
+  ) {
+    return true
+  }
+
+  if (
     prev.cameraBookmarks !== next.cameraBookmarks &&
     JSON.stringify(prev.cameraBookmarks) !== JSON.stringify(next.cameraBookmarks)
+  ) {
+    return true
+  }
+
+  if (
+    prev.spoilerWatchlist !== next.spoilerWatchlist &&
+    JSON.stringify(prev.spoilerWatchlist || []) !== JSON.stringify(next.spoilerWatchlist || [])
   ) {
     return true
   }
@@ -1053,12 +1225,12 @@ export function hasPersistentCampaignDiff(
     const cleanPrevSnaps = prev.snapshots.map((s) => ({
       ...s,
       nodes: s.nodes.map(cleanNodeForPersistence),
-      edges: s.edges.map(cleanEdgeForPersistence)
+      edges: s.edges.map((e) => cleanEdgeForPersistence(e))
     }))
     const cleanNextSnaps = next.snapshots.map((s) => ({
       ...s,
       nodes: s.nodes.map(cleanNodeForPersistence),
-      edges: s.edges.map(cleanEdgeForPersistence)
+      edges: s.edges.map((e) => cleanEdgeForPersistence(e))
     }))
     if (JSON.stringify(cleanPrevSnaps) !== JSON.stringify(cleanNextSnaps)) return true
   }

@@ -7,8 +7,10 @@ import {
   GlobalNodeRef,
   MapStackFrame,
   SubMapDocument,
-  SubMapImportMatch
+  SubMapImportMatch,
+  SubMapLensColor
 } from '../types'
+import { pickClosestPerimeterHandle, resolveNodeSize } from './graphPipeline'
 import {
   cleanEdgeForPersistence,
   cleanNodeForPersistence,
@@ -42,6 +44,7 @@ export const CANONICAL_SHARED_IDENTITY_KEYS: ReadonlyArray<keyof EntityNodeData>
   'stats',
   'dndFields',
   'publicNotes',
+  'rumorsNotes',
   'dmNotes',
   'partyNotes'
 ]
@@ -1545,17 +1548,32 @@ export function buildGroupSubMapFromMembers(params: {
       return memberIdRemap.get(ep) || ep
     }
 
+    const subNodeById = new Map(subNodes.map((n) => [n.id, n]))
     const subEdges: DndEdge[] = internalEdges.map((e) => {
       const cleaned = cleanEdgeForPersistence(e)
       const { sourceAnchor: _sa, targetAnchor: _ta, ...restEdgeData } = cleaned.data || {}
+      const nextSrc = remapSeedEndpoint(cleaned.source)
+      const nextTgt = remapSeedEndpoint(cleaned.target)
+      const srcNode = !nextSrc.startsWith('proxy-') ? subNodeById.get(nextSrc) : undefined
+      const tgtNode = !nextTgt.startsWith('proxy-') ? subNodeById.get(nextTgt) : undefined
+      let sourceHandle: string | null = null
+      let targetHandle: string | null = null
+      if (srcNode && tgtNode) {
+        const sSz = resolveNodeSize(srcNode)
+        const tSz = resolveNodeSize(tgtNode)
+        const sCenter = { x: srcNode.position.x + sSz.w / 2, y: srcNode.position.y + sSz.h / 2 }
+        const tCenter = { x: tgtNode.position.x + tSz.w / 2, y: tgtNode.position.y + tSz.h / 2 }
+        sourceHandle = pickClosestPerimeterHandle(srcNode, tCenter)
+        targetHandle = pickClosestPerimeterHandle(tgtNode, sCenter)
+      }
       return {
         ...cleaned,
         id: edgeIdRemap.get(e.id)!,
         selected: false,
-        source: remapSeedEndpoint(cleaned.source),
-        target: remapSeedEndpoint(cleaned.target),
-        sourceHandle: null,
-        targetHandle: null,
+        source: nextSrc,
+        target: nextTgt,
+        sourceHandle,
+        targetHandle,
         data: {
           ...restEdgeData,
           ...(cleaned.data?.waypoints
@@ -1827,6 +1845,280 @@ export function buildGroupSubMapFromMembers(params: {
   }
 }
 
+export interface EntityPovAppearance {
+  mapId: string | null
+  mapPath: MapStackFrame[]
+  mapTitle: string
+  ownerLabel: string
+  lensTag?: string
+  lensColor?: SubMapLensColor
+  playerVisible: boolean
+  localNodeId: string
+  isCurrentMap: boolean
+  povNotes: string
+  localEdgeCount: number
+  isHidden: boolean
+}
+
+export interface AtlasTreeSubMapNode {
+  subMapId: string
+  ownerNodeId: string
+  ownerLabel: string
+  title: string
+  lensTag?: string
+  lensColor?: SubMapLensColor
+  playerVisible: boolean
+  nodeCount: number
+  edgeCount: number
+  mapPath: MapStackFrame[]
+  siblingIds: string[]
+  isActive: boolean
+  depth: number
+  childOwners: AtlasTreeOwnerNode[]
+}
+
+export interface AtlasTreeOwnerNode {
+  ownerNodeId: string
+  ownerLabel: string
+  isGroup: boolean
+  groupIcon?: string
+  entityType: string
+  isHidden: boolean
+  parentMapId: string | null
+  parentMapPath: MapStackFrame[]
+  subMaps: AtlasTreeSubMapNode[]
+}
+
+export interface AtlasTreeData {
+  campaignTitle: string
+  rootNodeCount: number
+  rootEdgeCount: number
+  totalAccessibleSubMaps: number
+  owners: AtlasTreeOwnerNode[]
+}
+
+/**
+ * Resolves the canonical `MapStackFrame[]` path from Overmap to `subMapId` (cycle-safe).
+ * Returns `[]` for `'__overmap__'`, or `null` if missing / blocked by `hideSecrets`.
+ */
+export function findMapPathBySubMapId(
+  subMapId: string,
+  graphs: MaterializedCampaignGraphs,
+  hideSecrets: boolean
+): MapStackFrame[] | null {
+  const target = (subMapId || '').trim()
+  if (!target) return null
+  if (target === '__overmap__') return []
+  const accessible = collectAccessibleMaps(graphs, hideSecrets)
+  const hit = accessible.find((entry) => entry.mapId === target)
+  return hit ? hit.mapPath : null
+}
+
+/**
+ * Finds the owning node and canonical parent map path for any attached `subMapId`.
+ */
+export function findSubMapOwnerLocation(
+  ownerNodeId: string,
+  graphs: MaterializedCampaignGraphs
+): { parentMapId: string | null; parentMapPath: MapStackFrame[]; owner: DndNode } | null {
+  const accessible = collectAccessibleMaps(graphs, false)
+  for (const entry of accessible) {
+    const owner = entry.nodes.find((n) => n.id === ownerNodeId)
+    if (owner) {
+      return {
+        parentMapId: entry.mapId,
+        parentMapPath: entry.mapPath,
+        owner
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Returns every accessible map view (Overmap + sub-maps) where the same canonical entity
+ * (`linkedEntityId || id`) appears, including lens metadata, local `povNotes`, and incident link count.
+ */
+export function collectCanonicalEntityPovAppearances(
+  node: DndNode,
+  graphs: MaterializedCampaignGraphs,
+  options: { hideSecrets: boolean; activeMapId: string | null }
+): EntityPovAppearance[] {
+  const canonicalId = node.data?.linkedEntityId || node.id
+  const accessible = collectAccessibleMaps(graphs, options.hideSecrets)
+  const appearances: EntityPovAppearance[] = []
+
+  for (const entry of accessible) {
+    const match = entry.nodes.find((candidate) => {
+      if (candidate.type === 'portal' || candidate.data?.isPortal) return false
+      if (options.hideSecrets && candidate.data?.isHidden) return false
+      return candidate.id === canonicalId || candidate.data?.linkedEntityId === canonicalId
+    })
+    if (!match) continue
+
+    const visibleNodeIds = new Set(entry.nodes.map((n) => n.id))
+    let localEdgeCount = 0
+    for (const e of entry.edges) {
+      if (e.source === match.id || e.target === match.id) {
+        const otherId = e.source === match.id ? e.target : e.source
+        if (visibleNodeIds.has(otherId) || otherId.startsWith('proxy-')) {
+          localEdgeCount++
+        }
+      }
+    }
+
+    const subMapDoc = entry.mapId ? graphs.subMaps[entry.mapId] : undefined
+    const ownerLabel =
+      entry.mapPath.length > 0
+        ? entry.mapPath[entry.mapPath.length - 1].ownerLabel
+        : 'Campaign Root'
+
+    appearances.push({
+      mapId: entry.mapId,
+      mapPath: entry.mapPath,
+      mapTitle: entry.mapId ? subMapDoc?.title?.trim() || entry.mapLabel : 'Overmap',
+      ownerLabel,
+      lensTag: subMapDoc?.lensTag,
+      lensColor: subMapDoc?.lensColor,
+      playerVisible: entry.playerVisible,
+      localNodeId: match.id,
+      isCurrentMap: entry.mapId === options.activeMapId,
+      povNotes: (match.data?.povNotes || '').trim(),
+      localEdgeCount,
+      isHidden: Boolean(match.data?.isHidden)
+    })
+  }
+
+  appearances.sort((a, b) => {
+    if (a.mapId === null && b.mapId !== null) return -1
+    if (b.mapId === null && a.mapId !== null) return 1
+    const ownerCmp = a.ownerLabel.localeCompare(b.ownerLabel)
+    if (ownerCmp !== 0) return ownerCmp
+    return a.mapTitle.localeCompare(b.mapTitle)
+  })
+  return appearances
+}
+
+/**
+ * Builds the cycle-safe hierarchical Atlas Navigator tree (`Overmap -> Owners -> Sub-Maps -> L2/L3/L4 Inception`).
+ */
+export function buildAtlasTree(
+  graphs: MaterializedCampaignGraphs,
+  options: { hideSecrets: boolean; campaignTitle: string; activeMapId: string | null }
+): AtlasTreeData {
+  const { hideSecrets, campaignTitle, activeMapId } = options
+  const canonicalIndex = buildCanonicalEntityIndex(graphs)
+  let totalAccessibleSubMaps = 0
+
+  const buildOwners = (
+    rawNodes: DndNode[],
+    parentMapId: string | null,
+    parentMapPath: MapStackFrame[],
+    depth: number,
+    branchVisited: ReadonlySet<string>
+  ): AtlasTreeOwnerNode[] => {
+    const hydrated = hydrateMapNodesWithCanonical(rawNodes, canonicalIndex)
+    const visibleNodes = hideSecrets ? hydrated.filter((n) => !n.data?.isHidden) : hydrated
+    const owners: AtlasTreeOwnerNode[] = []
+
+    for (const node of visibleNodes) {
+      if (node.type === 'portal' || node.data?.isPortal) continue
+      const attachedIds = getNodeSubMapIds(node.data)
+      if (attachedIds.length === 0) continue
+
+      const ownerLabel =
+        node.data?.label || (isGroupNode(node) ? 'Unnamed Group' : 'Unnamed Entity')
+      const accessibleSiblingIds = attachedIds.filter((smId) => {
+        const sm = graphs.subMaps[smId]
+        if (!sm) return false
+        if (hideSecrets && !sm.playerVisible) return false
+        return true
+      })
+      if (accessibleSiblingIds.length === 0) continue
+
+      const subMapNodes: AtlasTreeSubMapNode[] = []
+      for (const smId of accessibleSiblingIds) {
+        if (branchVisited.has(smId)) continue
+        const sm = graphs.subMaps[smId]
+        if (!sm) continue
+        totalAccessibleSubMaps++
+
+        const nextFrame: MapStackFrame = {
+          subMapId: smId,
+          ownerNodeId: node.id,
+          ownerLabel,
+          ownerIsGroup: isGroupNode(node),
+          ...(node.data?.groupIcon ? { ownerGroupIcon: node.data.groupIcon } : {})
+        }
+        const nextPath = [...parentMapPath, nextFrame]
+        const nextVisited = new Set(branchVisited)
+        nextVisited.add(smId)
+
+        const smVisibleNodes = hideSecrets
+          ? (sm.nodes || []).filter((n) => !n.data?.isHidden)
+          : sm.nodes || []
+        const smVisibleEdges = hideSecrets
+          ? (sm.edges || []).filter((e) => !e.data?.isHidden)
+          : sm.edges || []
+
+        subMapNodes.push({
+          subMapId: smId,
+          ownerNodeId: node.id,
+          ownerLabel,
+          title: sm.title?.trim() || `${ownerLabel}'s Map`,
+          lensTag: sm.lensTag,
+          lensColor: sm.lensColor,
+          playerVisible: Boolean(sm.playerVisible),
+          nodeCount: smVisibleNodes.filter((n) => n.type !== 'portal' && !n.data?.isPortal).length,
+          edgeCount: smVisibleEdges.length,
+          mapPath: nextPath,
+          siblingIds: accessibleSiblingIds,
+          isActive: smId === activeMapId,
+          depth,
+          childOwners: buildOwners(sm.nodes || [], smId, nextPath, depth + 1, nextVisited)
+        })
+      }
+
+      if (subMapNodes.length > 0) {
+        owners.push({
+          ownerNodeId: node.id,
+          ownerLabel,
+          isGroup: isGroupNode(node),
+          groupIcon: node.data?.groupIcon,
+          entityType: String(node.data?.entityType || (isGroupNode(node) ? 'Group' : 'NPC')),
+          isHidden: Boolean(node.data?.isHidden),
+          parentMapId,
+          parentMapPath,
+          subMaps: subMapNodes
+        })
+      }
+    }
+
+    owners.sort((a, b) => {
+      if (a.isGroup !== b.isGroup) return a.isGroup ? -1 : 1
+      return a.ownerLabel.localeCompare(b.ownerLabel)
+    })
+    return owners
+  }
+
+  const rootVisibleNodes = hideSecrets
+    ? graphs.rootNodes.filter((n) => !n.data?.isHidden)
+    : graphs.rootNodes
+  const rootVisibleEdges = hideSecrets
+    ? graphs.rootEdges.filter((e) => !e.data?.isHidden)
+    : graphs.rootEdges
+
+  const owners = buildOwners(graphs.rootNodes, null, [], 1, new Set())
+
+  return {
+    campaignTitle,
+    rootNodeCount: rootVisibleNodes.filter((n) => n.type !== 'portal' && !n.data?.isPortal).length,
+    rootEdgeCount: rootVisibleEdges.length,
+    totalAccessibleSubMaps,
+    owners
+  }
+}
+
 /**
  * Appends any newly added Group members on the parent canvas into an existing Group Sub-Map
  * as linked cards (without duplicating members already represented in the sub-map).
@@ -1925,14 +2217,18 @@ export function syncMissingGroupMembersIntoSubMap(params: {
     const cleaned = cleanEdgeForPersistence(e)
     const { sourceAnchor: _sa, targetAnchor: _ta, waypoints: _wp, ...restEdgeData } =
       cleaned.data || {}
+    const sSz = resolveNodeSize(mappedSource)
+    const tSz = resolveNodeSize(mappedTarget)
+    const sCenter = { x: mappedSource.position.x + sSz.w / 2, y: mappedSource.position.y + sSz.h / 2 }
+    const tCenter = { x: mappedTarget.position.x + tSz.w / 2, y: mappedTarget.position.y + tSz.h / 2 }
     addedEdges.push({
       ...cleaned,
       id: `sme-${suffix}-${edgeIdx}-${Math.random().toString(36).slice(2, 5)}`,
       selected: false,
       source: mappedSource.id,
       target: mappedTarget.id,
-      sourceHandle: null,
-      targetHandle: null,
+      sourceHandle: pickClosestPerimeterHandle(mappedSource, tCenter),
+      targetHandle: pickClosestPerimeterHandle(mappedTarget, sCenter),
       data: restEdgeData
     })
   }
@@ -1945,4 +2241,101 @@ export function syncMissingGroupMembersIntoSubMap(params: {
     },
     addedCount: addedNodes.length
   }
+}
+
+export interface IncomingPortalRef {
+  id: string
+  /** null for Overmap, or source SubMapDocument.id */
+  sourceMapId: string | null
+  sourceMapLabel: string
+  sourceMapPath: MapStackFrame[]
+  sourceKind: 'portal-node' | 'entity-chip' | 'group-chip' | 'edge-chip'
+  sourceId: string
+  sourceLabel: string
+  chipLabel?: string
+  dmOnly?: boolean
+}
+
+/**
+ * Discovers every Portal Gateway node and portal chip across the Overmap and all accessible
+ * sub-maps that points into `targetSubMapId`, strictly respecting `hideSecrets`.
+ */
+export function findIncomingPortals(
+  graphs: MaterializedCampaignGraphs,
+  targetSubMapId: string,
+  hideSecrets: boolean
+): IncomingPortalRef[] {
+  if (!targetSubMapId) return []
+  const accessibleMaps = collectAccessibleMaps(graphs, hideSecrets)
+  const out: IncomingPortalRef[] = []
+
+  for (const mapEntry of accessibleMaps) {
+    if (mapEntry.mapId === targetSubMapId) continue
+    const mapTitle = mapEntry.mapId
+      ? graphs.subMaps[mapEntry.mapId]?.title?.trim() || mapEntry.mapLabel
+      : 'Overmap'
+    const nodeById = new Map(mapEntry.nodes.map((n) => [n.id, n]))
+
+    for (const n of mapEntry.nodes) {
+      if (hideSecrets && n.data?.isHidden) continue
+      const isPortal = n.type === 'portal' || Boolean(n.data?.isPortal)
+      if (isPortal) {
+        if (hideSecrets && n.data?.portalDmOnly) continue
+        if ((n.data?.portalTargetSubMapId || '').trim() === targetSubMapId) {
+          out.push({
+            id: `in-pn-${mapEntry.mapId || 'root'}-${n.id}`,
+            sourceMapId: mapEntry.mapId,
+            sourceMapLabel: mapTitle,
+            sourceMapPath: mapEntry.mapPath,
+            sourceKind: 'portal-node',
+            sourceId: n.id,
+            sourceLabel: n.data?.label?.trim() || 'Portal Gateway',
+            ...(n.data?.portalDmOnly ? { dmOnly: true } : {})
+          })
+        }
+        continue
+      }
+      const isGroup = n.type === 'groupRegion' || Boolean(n.data?.isGroup)
+      for (const pl of n.data?.portalLinks || []) {
+        if (hideSecrets && pl.dmOnly) continue
+        if ((pl.targetSubMapId || '').trim() === targetSubMapId) {
+          out.push({
+            id: `in-np-${mapEntry.mapId || 'root'}-${n.id}-${pl.id}`,
+            sourceMapId: mapEntry.mapId,
+            sourceMapLabel: mapTitle,
+            sourceMapPath: mapEntry.mapPath,
+            sourceKind: isGroup ? 'group-chip' : 'entity-chip',
+            sourceId: n.id,
+            sourceLabel: n.data?.label?.trim() || (isGroup ? 'Group' : 'Entity'),
+            ...(pl.label?.trim() ? { chipLabel: pl.label.trim() } : {}),
+            ...(pl.dmOnly ? { dmOnly: true } : {})
+          })
+        }
+      }
+    }
+
+    for (const e of mapEntry.edges) {
+      if (hideSecrets && e.data?.isHidden) continue
+      for (const pl of e.data?.portalLinks || []) {
+        if (hideSecrets && pl.dmOnly) continue
+        if ((pl.targetSubMapId || '').trim() === targetSubMapId) {
+          const sLbl = nodeById.get(e.source)?.data?.label?.trim() || 'Entity'
+          const tLbl = nodeById.get(e.target)?.data?.label?.trim() || 'Entity'
+          out.push({
+            id: `in-ep-${mapEntry.mapId || 'root'}-${e.id}-${pl.id}`,
+            sourceMapId: mapEntry.mapId,
+            sourceMapLabel: mapTitle,
+            sourceMapPath: mapEntry.mapPath,
+            sourceKind: 'edge-chip',
+            sourceId: e.id,
+            sourceLabel: e.data?.label?.trim() || `${sLbl} → ${tLbl}`,
+            ...(pl.label?.trim() ? { chipLabel: pl.label.trim() } : {}),
+            ...(pl.dmOnly ? { dmOnly: true } : {})
+          })
+        }
+      }
+    }
+  }
+
+  return out
 }

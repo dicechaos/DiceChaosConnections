@@ -156,6 +156,8 @@ function TimelineBarComponent({
     campaignEdition,
     snapshots,
     activeSnapshotId,
+    activeMapStack,
+    subMaps,
     showSnapshotDiff,
     diffTargetSnapshotId,
     setDiffTargetSnapshotId,
@@ -171,6 +173,8 @@ function TimelineBarComponent({
       campaignEdition: s.campaignEdition,
       snapshots: s.snapshots,
       activeSnapshotId: s.activeSnapshotId,
+      activeMapStack: s.activeMapStack,
+      subMaps: s.subMaps,
       showSnapshotDiff: s.showSnapshotDiff,
       diffTargetSnapshotId: s.diffTargetSnapshotId,
       setDiffTargetSnapshotId: s.setDiffTargetSnapshotId,
@@ -260,6 +264,17 @@ function TimelineBarComponent({
     : snapshots
 
   const activeSnapshot = snapshots.find((s) => s.id === activeSnapshotId) || null
+  const activeMapId =
+    activeMapStack.length > 0 ? activeMapStack[activeMapStack.length - 1].subMapId : null
+  const hasNarratorSubtitle = Boolean(
+    activeMapId && subMaps[activeMapId]?.narratorSubtitle?.trim()
+  )
+  const bannerTopClass =
+    activeMapStack.length === 0
+      ? 'top-[52px]'
+      : hasNarratorSubtitle
+        ? 'top-[114px]'
+        : 'top-[88px]'
 
   const openCreateSnapshot = () => {
     const maxSession = snapshots.reduce(
@@ -318,14 +333,18 @@ function TimelineBarComponent({
     <>
       {/* Top Time-Machine Banner when viewing a historical snapshot */}
       {activeSnapshot && (
-        <div className="no-export fixed top-[52px] left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 max-w-3xl w-[92%] pointer-events-auto">
+        <div
+          className={`no-export fixed ${bannerTopClass} left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-1.5 max-w-3xl w-[92%] pointer-events-auto`}
+        >
           <div className="w-full rounded-xl border border-amber-400/70 bg-amber-950 text-amber-50 shadow-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <History size={18} className="text-amber-400 shrink-0" />
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                    Time Machine (Read-Only)
+                    {activeMapStack.length > 0
+                      ? 'Sub-Map Time Machine'
+                      : 'Time Machine (Read-Only)'}
                   </span>
                   <span className="text-sm font-bold truncate">
                     {activeSnapshot.sessionNumber

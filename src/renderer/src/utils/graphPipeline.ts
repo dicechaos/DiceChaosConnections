@@ -14,6 +14,7 @@ import {
   DragSnapOption,
   DragSnapSize,
   EntityNodeData,
+  GroupHeaderPosition,
   LabelBuiltinPortId,
   LoreCalloutConfig,
   LoreSectionKey,
@@ -47,6 +48,7 @@ import {
   resolveCanonicalEndpointId,
   resolveLoreBoxPerimeterPorts,
   resolveLoreCalloutDimensions,
+  sanitizeCustomPortLabelPlacement,
   sanitizeCustomPortShape,
   sanitizeCustomPortSize,
   sanitizeCustomPortVisibility,
@@ -65,6 +67,7 @@ export {
   PERIMETER_MIN_OFFSET,
   resolveActiveLoreBoxPorts,
   resolveLoreBoxPerimeterPorts,
+  sanitizeCustomPortLabelPlacement,
   sanitizeCustomPortShape,
   sanitizeCustomPortSize,
   sanitizeCustomPortVisibility,
@@ -135,6 +138,7 @@ export type SearchMatchBadge =
   | 'Type'
   | 'Sheet'
   | 'Lore'
+  | 'Rumor'
   | 'Party Note'
   | 'DM Secret'
 
@@ -242,6 +246,11 @@ export function matchNodeAgainstQuery(
     snippet = snippet || extractMatchSnippet(pubLore, q)
   }
 
+  if (d.rumorsNotes?.toLowerCase().includes(q)) {
+    badges.push('Rumor')
+    snippet = snippet || extractMatchSnippet(d.rumorsNotes, q)
+  }
+
   if (d.partyNotes?.toLowerCase().includes(q)) {
     badges.push('Party Note')
     snippet = snippet || extractMatchSnippet(d.partyNotes, q)
@@ -275,6 +284,10 @@ export function matchEdgeAgainstQuery(
     badges.push('Lore')
     snippet = snippet || extractMatchSnippet(d.publicNotes, q)
   }
+  if (d.rumorsNotes?.toLowerCase().includes(q)) {
+    badges.push('Rumor')
+    snippet = snippet || extractMatchSnippet(d.rumorsNotes, q)
+  }
   if (d.partyNotes?.toLowerCase().includes(q)) {
     badges.push('Party Note')
     snippet = snippet || extractMatchSnippet(d.partyNotes, q)
@@ -298,6 +311,8 @@ export function computeVisibleGraph(params: {
   hideSecrets: boolean
   visibleTypes: Record<string, boolean>
   visibleEdgeTypes: Record<string, boolean>
+  visibleMetaVerbs?: Record<string, boolean>
+  soloMetaVerb?: string | null
   connectionPresets: ConnectionPreset[]
   degrees: number | ''
   degreeMode: 'fade' | 'hide'
@@ -314,6 +329,8 @@ export function computeVisibleGraph(params: {
   isSubMap?: boolean
   /** When true (Player Handout Edition), only Party Notes Lore Boxes can be dragged/resized/edited */
   isPlayerEdition?: boolean
+  /** Accessible sub-map IDs for scrubbing private Portal Gateway nodes in Player View */
+  accessibleSubMapIds?: ReadonlySet<string>
 }): {
   displayNodes: DndNode[]
   displayEdges: DndEdge[]
@@ -332,6 +349,8 @@ export function computeVisibleGraph(params: {
     hideSecrets,
     visibleTypes,
     visibleEdgeTypes,
+    visibleMetaVerbs,
+    soloMetaVerb = null,
     connectionPresets,
     degrees,
     degreeMode,
@@ -341,14 +360,26 @@ export function computeVisibleGraph(params: {
     selectedLoreBoxId = null,
     selectedLoreTetherId = null,
     isSubMap = false,
-    isPlayerEdition = false
+    isPlayerEdition = false,
+    accessibleSubMapIds
   } = params
 
-  // 1. Filter visible entity & group region nodes
+  // 1. Filter visible entity, portal & group region nodes
   //    Toggling `visibleTypes['Group'] === false` hides only the group boundary frames while keeping
   //    all member entities inside them visible on the canvas.
   const displayNodes = baseNodes.filter((n) => {
     if (hideSecrets && n.data?.isHidden) return false
+    const isPortal = n.type === 'portal' || Boolean(n.data?.isPortal)
+    if (isPortal) {
+      if (hideSecrets && n.data?.portalDmOnly) return false
+      if (hideSecrets && accessibleSubMapIds) {
+        const target = n.data?.portalTargetSubMapId?.trim()
+        if (!target || (target !== '__overmap__' && !accessibleSubMapIds.has(target))) {
+          return false
+        }
+      }
+      return true
+    }
     const isGroup = n.type === 'groupRegion' || Boolean(n.data?.isGroup)
     if (isGroup && visibleTypes['Group'] === false) {
       return false
@@ -363,8 +394,48 @@ export function computeVisibleGraph(params: {
   const displayNodeById = new Map(displayNodes.map((n) => [n.id, n]))
 
   // 2. Iteratively resolve visible edges (preserving connections attached to `proxy-<edgeId>` labels)
+  let soloMatchedIds: Set<string> | null = null
+  let soloAncestorIds: Set<string> | null = null
+  if (soloMetaVerb) {
+    const edgeByIdMap = new Map(baseEdges.map((e) => [e.id, e]))
+    soloMatchedIds = new Set<string>()
+    for (const e of baseEdges) {
+      if (hideSecrets && e.data?.isHidden) continue
+      if (e.data?.metaVerb === soloMetaVerb) {
+        soloMatchedIds.add(e.id)
+      }
+    }
+    soloAncestorIds = new Set<string>()
+    const queue = Array.from(soloMatchedIds)
+    let guardSteps = 0
+    while (queue.length > 0 && guardSteps < 2000) {
+      guardSteps++
+      const curId = queue.shift()!
+      const cur = edgeByIdMap.get(curId)
+      if (!cur) continue
+      for (const ep of [cur.source, cur.target]) {
+        if (ep.startsWith('proxy-')) {
+          const parentId = ep.slice(6)
+          if (!soloMatchedIds.has(parentId) && !soloAncestorIds.has(parentId)) {
+            const pEdge = edgeByIdMap.get(parentId)
+            if (pEdge && (!hideSecrets || !pEdge.data?.isHidden)) {
+              soloAncestorIds.add(parentId)
+              queue.push(parentId)
+            }
+          }
+        }
+      }
+    }
+  }
+
   const candidateEdges = baseEdges.filter((e) => {
     if (hideSecrets && e.data?.isHidden) return false
+    if (soloMatchedIds && soloAncestorIds) {
+      return soloMatchedIds.has(e.id) || soloAncestorIds.has(e.id)
+    }
+    if (e.data?.metaVerb && visibleMetaVerbs && visibleMetaVerbs[e.data.metaVerb] === false) {
+      return false
+    }
     const filterKey = resolveEdgeFilterKey(e, connectionPresets)
     if (visibleEdgeTypes[filterKey] === false) return false
     return true
@@ -391,7 +462,13 @@ export function computeVisibleGraph(params: {
     }
   }
 
-  const displayEdges = candidateEdges.filter((e) => visibleEdgeIds.has(e.id))
+  const displayEdges = candidateEdges
+    .filter((e) => visibleEdgeIds.has(e.id))
+    .map((e) =>
+      soloAncestorIds && soloAncestorIds.has(e.id) && !(soloMatchedIds && soloMatchedIds.has(e.id))
+        ? { ...e, data: { ...(e.data || {}), isDegreeFaded: true } }
+        : e
+    )
 
   let finalNodes: DndNode[] = displayNodes
   let finalEdges: DndEdge[] = displayEdges
@@ -596,7 +673,17 @@ export function computeVisibleGraph(params: {
     const { width: boxW, height: boxH } = resolveLoreCalloutDimensions(cfg)
     const isSelectedLore = selectedLoreBoxId === loreId
     const isSelectedTether = selectedLoreTetherId === tetherId
-    const canDragLore = !parentLocked && (!isPlayerEdition || section === 'party')
+    const canDragLore =
+      !parentLocked &&
+      (!isPlayerEdition ||
+        section === 'party' ||
+        ((section === 'public' || section === 'rumors') &&
+          Boolean(
+            (parentIsEdge
+              ? baseEdges.find((ed) => ed.id === getEdgeIdFromProxyParentId(parentId))?.data
+                  ?.isPlayerCreated
+              : displayNodeById.get(parentId)?.data?.isPlayerCreated)
+          )))
     const showTether = cfg.showTether !== false
 
     visibleLoreNodeIds.add(loreId)
@@ -623,6 +710,7 @@ export function computeVisibleGraph(params: {
         parentIsEdge,
         section,
         text,
+        ...(cfg.attribution ? { attribution: cfg.attribution } : {}),
         width: boxW,
         height: boxH,
         showTether,
@@ -719,9 +807,10 @@ export function computeVisibleGraph(params: {
       markProxyChain(edgeId)
     }
     for (const e of finalEdges) {
-      if (e.selected && e.data?.label) {
+      const hasPill = Boolean(e.data?.label?.trim() || e.data?.metaVerb)
+      if (e.selected && hasPill) {
         markProxyChain(e.id)
-      } else if (e.data?.label && hasAlwaysVisibleLabelPort(e.data, hideSecrets)) {
+      } else if (hasPill && hasAlwaysVisibleLabelPort(e.data, hideSecrets)) {
         markProxyChain(e.id)
       }
       if (e.source.startsWith('proxy-')) markProxyChain(e.source.slice(6))
@@ -730,7 +819,7 @@ export function computeVisibleGraph(params: {
   }
 
   for (const e of finalEdges) {
-    const hasLabelText = Boolean(e.data?.label?.trim())
+    const hasLabelText = Boolean(e.data?.label?.trim() || e.data?.metaVerb)
     const hasEdgeLore = edgesWithLoreSet.has(e.id)
     if (!hasLabelText && !hasEdgeLore) continue
     if (requiredProxyEdgeIds && !requiredProxyEdgeIds.has(e.id)) continue
@@ -926,6 +1015,35 @@ function getBezierControlWithCurvature(
 }
 
 /**
+ * Evaluates a cubic Bezier curve matching `@xyflow/system`'s `getBezierPath` at any `t` in `[0, 1]`.
+ * Used by both `CustomEdge` and `resolveEdgeLabelBox` so `.edge-label-pill`, proxy handles, and
+ * Lore Box tethers share identical geometry even when a label shifts away from a facet port.
+ */
+export function computeBezierEdgePointAtT(
+  sx: number,
+  sy: number,
+  sSide: PerimeterSide,
+  tx: number,
+  ty: number,
+  tSide: PerimeterSide,
+  t = 0.5,
+  curvature = 0.25
+): { x: number; y: number } {
+  const [scx, scy] = getBezierControlWithCurvature(sSide, sx, sy, tx, ty, curvature)
+  const [tcx, tcy] = getBezierControlWithCurvature(tSide, tx, ty, sx, sy, curvature)
+  const u = Math.max(0, Math.min(1, t))
+  const mt = 1 - u
+  const w0 = mt * mt * mt
+  const w1 = 3 * mt * mt * u
+  const w2 = 3 * mt * u * u
+  const w3 = u * u * u
+  return {
+    x: sx * w0 + scx * w1 + tcx * w2 + tx * w3,
+    y: sy * w0 + scy * w1 + tcy * w2 + ty * w3
+  }
+}
+
+/**
  * Matches `@xyflow/system`'s exact `getBezierPath` cubic midpoint (`t = 0.5`) so
  * unmeasured `EdgeLabelProxyNode` anchors align with `.edge-label-pill` on frame 0.
  */
@@ -938,12 +1056,51 @@ export function computeBezierEdgeMidpoint(
   tSide: PerimeterSide,
   curvature = 0.25
 ): { x: number; y: number } {
-  const [scx, scy] = getBezierControlWithCurvature(sSide, sx, sy, tx, ty, curvature)
-  const [tcx, tcy] = getBezierControlWithCurvature(tSide, tx, ty, sx, sy, curvature)
-  return {
-    x: sx * 0.125 + scx * 0.375 + tcx * 0.375 + tx * 0.125,
-    y: sy * 0.125 + scy * 0.375 + tcy * 0.375 + ty * 0.125
-  }
+  return computeBezierEdgePointAtT(sx, sy, sSide, tx, ty, tSide, 0.5, curvature)
+}
+
+/** Returns true when a perimeter port displays a visible protruding named facet badge. */
+export function isPortVisibleNamedFacet(
+  port: CustomPerimeterPort | undefined,
+  hideSecrets: boolean
+): boolean {
+  if (!port || port.disabled || !port.showLabel || !port.label?.trim()) return false
+  if (port.visibility === 'public') return true
+  if (hideSecrets) return false
+  return port.visibility !== 'hover'
+}
+
+/**
+ * Biases an edge label slightly away from a protruding named facet port on tight spans
+ * so edge labels and facet port badges never collide.
+ */
+export function resolveDefaultEdgeLabelT(params: {
+  hasWaypoints: boolean
+  hasManualLabelPos: boolean
+  sourceFacetVisible: boolean
+  targetFacetVisible: boolean
+  sx: number
+  sy: number
+  tx: number
+  ty: number
+}): number {
+  const {
+    hasWaypoints,
+    hasManualLabelPos,
+    sourceFacetVisible,
+    targetFacetVisible,
+    sx,
+    sy,
+    tx,
+    ty
+  } = params
+  if (hasWaypoints || hasManualLabelPos || sourceFacetVisible === targetFacetVisible) return 0.5
+  const dx = Math.abs(tx - sx)
+  const dy = Math.abs(ty - sy)
+  const span = Math.hypot(dx, dy)
+  const isTightSpan = (dy < 140 && span < 440) || (dx < 140 && span < 260) || span < 320
+  if (!isTightSpan) return 0.5
+  return sourceFacetVisible ? 0.6 : 0.4
 }
 
 /**
@@ -959,6 +1116,7 @@ export function estimateEdgeLabelPillSize(
   if (data?.diffStatus) extraIcons += 22
   if (!hideSecrets && data?.isHidden) extraIcons += 15
   if (data?.publicNotes?.trim()) extraIcons += 14
+  if (data?.rumorsNotes?.trim()) extraIcons += 14
   if (data?.partyNotes?.trim()) extraIcons += 14
   if (!hideSecrets && data?.dmNotes?.trim()) extraIcons += 15
   const estimatedWidth = Math.round(Math.max(64, Math.min(340, labelText.length * 6.9 + 30 + extraIcons)))
@@ -1016,7 +1174,43 @@ export function resolveEdgeLabelBox(
     midX = mid.x
     midY = mid.y
   } else {
-    const mid = computeBezierEdgeMidpoint(src.x, src.y, src.side, tgt.x, tgt.y, tgt.side)
+    const hasManualLabelPos =
+      (edge.data?.labelPos?.x || 0) !== 0 || (edge.data?.labelPos?.y || 0) !== 0
+    const srcNode =
+      !edge.source.startsWith('proxy-') && !parseLoreNodeId(edge.source)
+        ? nodes.find((n) => n.id === edge.source)
+        : undefined
+    const tgtNode =
+      !edge.target.startsWith('proxy-') && !parseLoreNodeId(edge.target)
+        ? nodes.find((n) => n.id === edge.target)
+        : undefined
+    const srcAnchorInfo = srcNode
+      ? resolveEffectiveEdgePerimeterAnchor({
+          handleId: edge.sourceHandle,
+          explicitAnchor: edge.data?.sourceAnchor,
+          nodeData: srcNode.data,
+          fallbackSide: src.side
+        })
+      : undefined
+    const tgtAnchorInfo = tgtNode
+      ? resolveEffectiveEdgePerimeterAnchor({
+          handleId: edge.targetHandle,
+          explicitAnchor: edge.data?.targetAnchor,
+          nodeData: tgtNode.data,
+          fallbackSide: tgt.side
+        })
+      : undefined
+    const labelT = resolveDefaultEdgeLabelT({
+      hasWaypoints: false,
+      hasManualLabelPos,
+      sourceFacetVisible: isPortVisibleNamedFacet(srcAnchorInfo?.customPort, hideSecrets),
+      targetFacetVisible: isPortVisibleNamedFacet(tgtAnchorInfo?.customPort, hideSecrets),
+      sx: src.x,
+      sy: src.y,
+      tx: tgt.x,
+      ty: tgt.y
+    })
+    const mid = computeBezierEdgePointAtT(src.x, src.y, src.side, tgt.x, tgt.y, tgt.side, labelT)
     midX = mid.x
     midY = mid.y
   }
@@ -1693,8 +1887,27 @@ export interface LabelBuiltinPortSpec {
 
 export const LABEL_BUILTIN_PERIMETER_PORTS: readonly LabelBuiltinPortSpec[] = [
   { id: 'target', side: 'left', offset: 0.5, defaultLabel: 'Left' },
-  { id: 'source', side: 'right', offset: 0.5, defaultLabel: 'Right' }
+  { id: 'source', side: 'right', offset: 0.5, defaultLabel: 'Right' },
+  { id: 'top', side: 'top', offset: 0.5, defaultLabel: 'Top' },
+  { id: 'bottom', side: 'bottom', offset: 0.5, defaultLabel: 'Bottom' }
 ]
+
+/** Normalizes shorthand directional IDs (`t`/`b`/`l`/`r`) onto built-in edge label handle IDs. */
+export function normalizeEdgeLabelHandleId(handleId?: string | null): string | undefined {
+  if (!handleId) return undefined
+  switch (handleId) {
+    case 't':
+      return 'top'
+    case 'b':
+      return 'bottom'
+    case 'l':
+      return 'target'
+    case 'r':
+      return 'source'
+    default:
+      return handleId
+  }
+}
 
 const LABEL_BUILTIN_PORT_BY_ID: ReadonlyMap<string, LabelBuiltinPortSpec> = new Map(
   LABEL_BUILTIN_PERIMETER_PORTS.map((spec) => [spec.id, spec])
@@ -1823,6 +2036,7 @@ export function isBuiltinPortModified(
     return true
   }
   if (port.showLabel) return true
+  if (sanitizeCustomPortLabelPlacement(port.labelPlacement)) return true
   return false
 }
 
@@ -1855,7 +2069,10 @@ export function resolveNodePerimeterPorts(
         ...(normalizeHexColor(raw.color) ? { color: normalizeHexColor(raw.color) } : {}),
         size: sanitizeCustomPortSize(raw.size, defaults.size),
         visibility: sanitizeCustomPortVisibility(raw.visibility, defaults.visibility),
-        ...(raw.showLabel ? { showLabel: true } : {})
+        ...(raw.showLabel ? { showLabel: true } : {}),
+        ...(sanitizeCustomPortLabelPlacement(raw.labelPlacement)
+          ? { labelPlacement: sanitizeCustomPortLabelPlacement(raw.labelPlacement) }
+          : {})
       })
     }
   }
@@ -1883,6 +2100,9 @@ export function resolveNodePerimeterPorts(
       size: sanitizeCustomPortSize(ov.size, defaults.size),
       visibility: sanitizeCustomPortVisibility(ov.visibility, defaults.visibility),
       ...(ov.showLabel ? { showLabel: true } : {}),
+      ...(sanitizeCustomPortLabelPlacement(ov.labelPlacement)
+        ? { labelPlacement: sanitizeCustomPortLabelPlacement(ov.labelPlacement) }
+        : {}),
       ...(ov.disabled ? { disabled: true } : {})
     }
   })
@@ -1925,6 +2145,7 @@ export function isLabelBuiltinPortModified(port: CustomPerimeterPort): boolean {
     return true
   }
   if (port.showLabel) return true
+  if (sanitizeCustomPortLabelPlacement(port.labelPlacement)) return true
   return false
 }
 
@@ -1955,7 +2176,10 @@ export function resolveEdgeLabelPerimeterPorts(
         ...(normalizeHexColor(raw.color) ? { color: normalizeHexColor(raw.color) } : {}),
         size: sanitizeCustomPortSize(raw.size, defaults.size),
         visibility: sanitizeCustomPortVisibility(raw.visibility, defaults.visibility),
-        ...(raw.showLabel ? { showLabel: true } : {})
+        ...(raw.showLabel ? { showLabel: true } : {}),
+        ...(sanitizeCustomPortLabelPlacement(raw.labelPlacement)
+          ? { labelPlacement: sanitizeCustomPortLabelPlacement(raw.labelPlacement) }
+          : {})
       })
     }
   }
@@ -1983,6 +2207,9 @@ export function resolveEdgeLabelPerimeterPorts(
       size: sanitizeCustomPortSize(ov.size, defaults.size),
       visibility: sanitizeCustomPortVisibility(ov.visibility, defaults.visibility),
       ...(ov.showLabel ? { showLabel: true } : {}),
+      ...(sanitizeCustomPortLabelPlacement(ov.labelPlacement)
+        ? { labelPlacement: sanitizeCustomPortLabelPlacement(ov.labelPlacement) }
+        : {}),
       ...(ov.disabled ? { disabled: true } : {})
     }
   })
@@ -2118,9 +2345,20 @@ export function resolveEffectiveEdgePerimeterAnchor(params: {
   // 2b. Match against edge label perimeter ports when targeting a `proxy-<edgeId>` label pill
   if (edgeLabelData) {
     const labelPorts = resolveEdgeLabelPerimeterPorts(edgeLabelData)
-    const fallbackPortId = fallbackSide === 'right' ? 'source' : 'target'
+    const normalizedHandleId = normalizeEdgeLabelHandleId(handleId)
+    const fallbackPortId =
+      fallbackSide === 'top'
+        ? 'top'
+        : fallbackSide === 'bottom'
+          ? 'bottom'
+          : fallbackSide === 'right'
+            ? 'source'
+            : 'target'
     const matchedPort =
       (handleId ? labelPorts.find((p) => p.id === handleId && !p.disabled) : undefined) ||
+      (normalizedHandleId
+        ? labelPorts.find((p) => p.id === normalizedHandleId && !p.disabled)
+        : undefined) ||
       labelPorts.find((p) => p.id === fallbackPortId && !p.disabled)
     if (matchedPort) {
       const spec = getLabelBuiltinPortSpec(matchedPort.id)
@@ -2412,6 +2650,12 @@ export function resolveNodeSize(n: {
       h: n.measured?.height || 20
     }
   }
+  if (n.type === 'portal' || n.data?.isPortal) {
+    return {
+      w: n.measured?.width || 216,
+      h: n.measured?.height || 64
+    }
+  }
   if (n.type === 'groupRegion' || n.data?.isGroup) {
     return {
       w: Math.max(220, n.data?.groupWidth || n.measured?.width || 360),
@@ -2441,6 +2685,160 @@ export function resolveNodeSize(n: {
     explicitH ??
     (n.data?.portraitMode === 'card' && n.data?.portrait ? 195 : 88)
   return { w: baseW * scale, h: baseH * scale }
+}
+
+/**
+ * Resolves the exact world-space `{ x, y }` coordinates of the handle a wire was dragged from
+ * (`entity`, `groupRegion`, `portal`, `loreCallout`, or `edgeProxy`).
+ */
+export function resolveOriginHandleWorldPoint(
+  originId: string,
+  originHandleId: string | null | undefined,
+  nodes: DndNode[],
+  edges: DndEdge[],
+  options?: { hideSecrets?: boolean }
+): { x: number; y: number } | null {
+  const parsedLore = parseLoreNodeId(originId)
+  if (parsedLore) {
+    const isEdgeParent = isEdgeProxyParentId(parsedLore.parentId)
+    let parentOrigin: { x: number; y: number } | null = null
+    let cfg: LoreCalloutConfig | undefined
+    if (isEdgeParent) {
+      const parentEdge = edges.find((e) => e.id === getEdgeIdFromProxyParentId(parsedLore.parentId))
+      if (parentEdge) {
+        const box = resolveEdgeLabelBox(parentEdge, nodes, edges, {
+          hideSecrets: options?.hideSecrets
+        })
+        parentOrigin = { x: box.x, y: box.y }
+        cfg = parentEdge.data?.loreCallouts?.[parsedLore.section]
+      }
+    } else {
+      const parentNode = nodes.find((n) => n.id === parsedLore.parentId)
+      if (parentNode) {
+        parentOrigin = parentNode.position
+        cfg = parentNode.data?.loreCallouts?.[parsedLore.section]
+      }
+    }
+    if (!parentOrigin || !cfg) return null
+    const dims = resolveLoreCalloutDimensions(cfg)
+    const boxGeom: NodeBorderGeometryInput = {
+      positionAbsolute: { x: parentOrigin.x + cfg.offsetX, y: parentOrigin.y + cfg.offsetY },
+      width: dims.width,
+      height: dims.height,
+      shape: 'box',
+      scaleFactor: 1
+    }
+    const ports = resolveActiveLoreBoxPorts(cfg)
+    const matched = originHandleId ? ports.find((p) => p.id === originHandleId) : undefined
+    if (matched) {
+      const pt = resolvePerimeterAnchorPoint(matched, boxGeom, 0)
+      return { x: pt.x, y: pt.y }
+    }
+    return {
+      x: boxGeom.positionAbsolute.x + dims.width / 2,
+      y: boxGeom.positionAbsolute.y + dims.height / 2
+    }
+  }
+
+  if (isEdgeProxyParentId(originId)) {
+    const parentEdge = edges.find((e) => e.id === getEdgeIdFromProxyParentId(originId))
+    if (!parentEdge) return null
+    const box = resolveEdgeLabelBox(parentEdge, nodes, edges, {
+      hideSecrets: options?.hideSecrets
+    })
+    const normHandle = normalizeEdgeLabelHandleId(originHandleId)
+    const ports = resolveActiveEdgeLabelPorts(parentEdge.data)
+    const matched = normHandle ? ports.find((p) => p.id === normHandle) : undefined
+    if (matched) {
+      const labelGeom: NodeBorderGeometryInput = {
+        positionAbsolute: { x: box.x, y: box.y },
+        width: box.width,
+        height: box.height,
+        shape: 'label-pill',
+        scaleFactor: 1
+      }
+      const pt = resolvePerimeterAnchorPoint(matched, labelGeom, 0)
+      return { x: pt.x, y: pt.y }
+    }
+    return { x: box.cx, y: box.cy }
+  }
+
+  const originNode = nodes.find((n) => n.id === originId)
+  if (!originNode) return null
+  const sz = resolveNodeSize(originNode)
+  if (originNode.type === 'portal' || originNode.data?.isPortal) {
+    switch (originHandleId) {
+      case 't':
+        return { x: originNode.position.x + sz.w / 2, y: originNode.position.y }
+      case 'r':
+        return { x: originNode.position.x + sz.w, y: originNode.position.y + sz.h / 2 }
+      case 'b':
+        return { x: originNode.position.x + sz.w / 2, y: originNode.position.y + sz.h }
+      case 'l':
+        return { x: originNode.position.x, y: originNode.position.y + sz.h / 2 }
+      default:
+        return { x: originNode.position.x + sz.w / 2, y: originNode.position.y + sz.h / 2 }
+    }
+  }
+
+  const isGroup = originNode.type === 'groupRegion' || Boolean(originNode.data?.isGroup)
+  const geom = buildNodeBorderGeometry(originNode, edges)
+  const ports = resolveActivePerimeterPorts(originNode.data, isGroup)
+  const matched = originHandleId ? ports.find((p) => p.id === originHandleId) : undefined
+  if (matched) {
+    const pt = resolvePerimeterAnchorPoint(matched, geom, 0)
+    return { x: pt.x, y: pt.y }
+  }
+  return { x: originNode.position.x + sz.w / 2, y: originNode.position.y + sz.h / 2 }
+}
+
+/**
+ * Picks the active perimeter handle ID on `targetNode` closest in Euclidean distance to `towardsPoint`.
+ * Evaluates all 4 cardinal handles (`t`, `r`, `b`, `l`) on Portal nodes, and all active perimeter
+ * ports (`t`, `r`, `b`, `l`, `tl`, `tr`, `bl`, `br`, + custom ports) on Entities and Groups.
+ */
+export function pickClosestPerimeterHandle(
+  targetNode: DndNode,
+  towardsPoint: { x: number; y: number } | null | undefined,
+  edges: DndEdge[] = []
+): string {
+  if (!towardsPoint) return 't'
+  const sz = resolveNodeSize(targetNode)
+
+  if (targetNode.type === 'portal' || targetNode.data?.isPortal) {
+    const candidates: Array<{ id: string; x: number; y: number }> = [
+      { id: 't', x: targetNode.position.x + sz.w / 2, y: targetNode.position.y },
+      { id: 'r', x: targetNode.position.x + sz.w, y: targetNode.position.y + sz.h / 2 },
+      { id: 'b', x: targetNode.position.x + sz.w / 2, y: targetNode.position.y + sz.h },
+      { id: 'l', x: targetNode.position.x, y: targetNode.position.y + sz.h / 2 }
+    ]
+    let bestId = 't'
+    let bestDist = Infinity
+    for (const c of candidates) {
+      const d = Math.hypot(c.x - towardsPoint.x, c.y - towardsPoint.y)
+      if (d < bestDist) {
+        bestDist = d
+        bestId = c.id
+      }
+    }
+    return bestId
+  }
+
+  const isGroup = targetNode.type === 'groupRegion' || Boolean(targetNode.data?.isGroup)
+  const geom = buildNodeBorderGeometry(targetNode, edges)
+  const ports = resolveActivePerimeterPorts(targetNode.data, isGroup)
+  if (ports.length === 0) return 't'
+  let bestId = ports[0].id
+  let bestDist = Infinity
+  for (const port of ports) {
+    const pt = resolvePerimeterAnchorPoint(port, geom, 0)
+    const d = Math.hypot(pt.x - towardsPoint.x, pt.y - towardsPoint.y)
+    if (d < bestDist) {
+      bestDist = d
+      bestId = port.id
+    }
+  }
+  return bestId
 }
 
 /**
@@ -3312,14 +3710,17 @@ export function isNodeEffectivelyLocked(
 }
 
 export function computeGroupBoundsForMembers(
-  members: DndNode[]
+  members: DndNode[],
+  options?: { headerPosition?: GroupHeaderPosition; hasSubBadges?: boolean }
 ): { x: number; y: number; width: number; height: number } | null {
   const validMembers = members.filter((m) => m.type !== 'groupRegion' && !m.data?.isGroup)
   if (validMembers.length === 0) return null
 
-  const padTop = 52
+  const isBottomHeader = options?.headerPosition === 'bottom'
+  const hasSubBadges = Boolean(options?.hasSubBadges)
+  const padTop = isBottomHeader ? 32 : hasSubBadges ? 72 : 52
   const padX = 32
-  const padBottom = 32
+  const padBottom = isBottomHeader ? (hasSubBadges ? 76 : 56) : 32
 
   let minX = Number.POSITIVE_INFINITY
   let minY = Number.POSITIVE_INFINITY

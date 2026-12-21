@@ -356,7 +356,7 @@ function EdgeLabelProxyNodeComponent({
                   style={{
                     left: posStyle.left,
                     top: posStyle.top,
-                    transform: resolvePortLabelTransform(port.side, size),
+                    transform: resolvePortLabelTransform(port.side, size, port.labelPlacement || 'outside'),
                     borderColor: `color-mix(in oklab, ${resolvedColor} 65%, ${isDarkSurface ? '#475569' : '#cbd5e1'})`,
                     backgroundColor: isDarkSurface
                       ? `color-mix(in oklab, ${resolvedColor} 20%, #0f172a)`
@@ -439,7 +439,7 @@ function EdgeLabelProxyNodeComponent({
                   style={{
                     left: posStyle.left,
                     top: posStyle.top,
-                    transform: resolvePortLabelTransform(port.side, size),
+                    transform: resolvePortLabelTransform(port.side, size, port.labelPlacement || 'outside'),
                     borderColor: `color-mix(in oklab, ${resolvedColor} 65%, ${isDarkSurface ? '#475569' : '#cbd5e1'})`,
                     backgroundColor: isDarkSurface
                       ? `color-mix(in oklab, ${resolvedColor} 20%, #0f172a)`

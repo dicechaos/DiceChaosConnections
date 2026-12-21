@@ -1,5 +1,6 @@
 import {
   CustomPerimeterPort,
+  CustomPortLabelPlacement,
   CustomPortShape,
   CustomPortSize,
   CustomPortVisibility,
@@ -83,6 +84,13 @@ export function sanitizeCustomPortVisibility(
   return fallback
 }
 
+export function sanitizeCustomPortLabelPlacement(
+  val: unknown
+): CustomPortLabelPlacement | undefined {
+  if (val === 'inside' || val === 'outside') return val
+  return undefined
+}
+
 export interface LoreBoxBuiltinPortSpec {
   id: LoreBoxBuiltinPortId
   side: PerimeterSide
@@ -146,6 +154,7 @@ export function isLoreBoxBuiltinPortModified(port: CustomPerimeterPort): boolean
     return true
   }
   if (port.showLabel) return true
+  if (sanitizeCustomPortLabelPlacement(port.labelPlacement)) return true
   return false
 }
 
@@ -176,7 +185,10 @@ export function resolveLoreBoxPerimeterPorts(
         ...(normalizeHexColor(raw.color) ? { color: normalizeHexColor(raw.color) } : {}),
         size: sanitizeCustomPortSize(raw.size, defaults.size),
         visibility: sanitizeCustomPortVisibility(raw.visibility, defaults.visibility),
-        ...(raw.showLabel ? { showLabel: true } : {})
+        ...(raw.showLabel ? { showLabel: true } : {}),
+        ...(sanitizeCustomPortLabelPlacement(raw.labelPlacement)
+          ? { labelPlacement: sanitizeCustomPortLabelPlacement(raw.labelPlacement) }
+          : {})
       })
     }
   }
@@ -204,6 +216,9 @@ export function resolveLoreBoxPerimeterPorts(
       size: sanitizeCustomPortSize(ov.size, defaults.size),
       visibility: sanitizeCustomPortVisibility(ov.visibility, defaults.visibility),
       ...(ov.showLabel ? { showLabel: true } : {}),
+      ...(sanitizeCustomPortLabelPlacement(ov.labelPlacement)
+        ? { labelPlacement: sanitizeCustomPortLabelPlacement(ov.labelPlacement) }
+        : {}),
       ...(ov.disabled ? { disabled: true } : {})
     }
   })
@@ -275,6 +290,10 @@ export function sanitizePortCollection(
         : defaults.size
     const effectiveVisibility = !hideSecrets || isPublic ? visibility : defaults.visibility
     const showLabel = Boolean((!hideSecrets || isPublic) && (item as any).showLabel)
+    const labelPlacement =
+      !hideSecrets || isPublic
+        ? sanitizeCustomPortLabelPlacement((item as any).labelPlacement)
+        : undefined
 
     const entry: CustomPerimeterPort = {
       id,
@@ -286,6 +305,7 @@ export function sanitizePortCollection(
       ...(size !== defaults.size ? { size } : {}),
       ...(effectiveVisibility !== defaults.visibility ? { visibility: effectiveVisibility } : {}),
       ...(showLabel ? { showLabel: true } : {}),
+      ...(labelPlacement ? { labelPlacement } : {}),
       ...(disabled ? { disabled: true } : {})
     }
 
@@ -318,14 +338,14 @@ export const LORE_BOX_MAX_HEIGHT = 460
 export const LORE_BOX_DEFAULT_WIDTH = 248
 export const LORE_BOX_DEFAULT_HEIGHT = 136
 
-export const ALL_LORE_SECTIONS: LoreSectionKey[] = ['public', 'party', 'dm', 'pov']
-export const LORE_EDGE_SECTIONS: LoreSectionKey[] = ['public', 'party', 'dm']
+export const ALL_LORE_SECTIONS: LoreSectionKey[] = ['public', 'rumors', 'party', 'dm', 'pov']
+export const LORE_EDGE_SECTIONS: LoreSectionKey[] = ['public', 'rumors', 'party', 'dm']
 
 export interface LoreSectionMeta {
   key: LoreSectionKey
   label: string
   shortLabel: string
-  fieldKey: 'publicNotes' | 'partyNotes' | 'dmNotes' | 'povNotes'
+  fieldKey: 'publicNotes' | 'rumorsNotes' | 'partyNotes' | 'dmNotes' | 'povNotes'
   accentColor: string
   staggerIndex: number
 }
@@ -339,13 +359,21 @@ export const LORE_SECTION_META: Record<LoreSectionKey, LoreSectionMeta> = {
     accentColor: '#3b82f6',
     staggerIndex: 0
   },
+  rumors: {
+    key: 'rumors',
+    label: 'Rumors & Whispers',
+    shortLabel: 'Rumors',
+    fieldKey: 'rumorsNotes',
+    accentColor: '#0d9488',
+    staggerIndex: 1
+  },
   party: {
     key: 'party',
     label: 'Party Notes & Theories',
     shortLabel: 'Party Notes',
     fieldKey: 'partyNotes',
     accentColor: '#6366f1',
-    staggerIndex: 1
+    staggerIndex: 2
   },
   dm: {
     key: 'dm',
@@ -353,7 +381,7 @@ export const LORE_SECTION_META: Record<LoreSectionKey, LoreSectionMeta> = {
     shortLabel: 'DM Secret',
     fieldKey: 'dmNotes',
     accentColor: '#f59e0b',
-    staggerIndex: 2
+    staggerIndex: 3
   },
   pov: {
     key: 'pov',
@@ -361,12 +389,18 @@ export const LORE_SECTION_META: Record<LoreSectionKey, LoreSectionMeta> = {
     shortLabel: 'POV Notes',
     fieldKey: 'povNotes',
     accentColor: '#8b5cf6',
-    staggerIndex: 3
+    staggerIndex: 4
   }
 }
 
 export function isValidLoreSectionKey(val: unknown): val is LoreSectionKey {
-  return val === 'public' || val === 'party' || val === 'dm' || val === 'pov'
+  return (
+    val === 'public' ||
+    val === 'rumors' ||
+    val === 'party' ||
+    val === 'dm' ||
+    val === 'pov'
+  )
 }
 
 /** Formats the synthetic canvas node ID for a parent entity/group/connection's pinned Lore Box. */
@@ -423,6 +457,8 @@ export function getLoreSectionText(
   switch (section) {
     case 'public':
       return data.publicNotes ?? data.description ?? ''
+    case 'rumors':
+      return data.rumorsNotes || ''
     case 'party':
       return data.partyNotes || ''
     case 'dm':
@@ -450,6 +486,95 @@ export function getDefaultLoreCalloutOffset(
     offsetX: parentWidth + 28,
     offsetY: staggerIndex * (LORE_BOX_DEFAULT_HEIGHT + 20)
   }
+}
+
+/**
+ * Computes a comfortable initial Lore Callout Box width tailored to the parent label length
+ * so brand-new boxes avoid instant header truncation without affecting saved legacy boxes.
+ */
+export function computeSmartInitialLoreBoxWidth(parentLabel: string): number {
+  const len = (parentLabel || '').trim().length
+  return Math.min(420, Math.max(272, Math.round(165 + len * 6.2)))
+}
+
+export interface LoreObstacleRect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+function rectOverlapArea(a: LoreObstacleRect, b: LoreObstacleRect, margin = 10): number {
+  const ix = Math.min(a.x + a.w + margin, b.x + b.w) - Math.max(a.x - margin, b.x)
+  const iy = Math.min(a.y + a.h + margin, b.y + b.h) - Math.max(a.y - margin, b.y)
+  if (ix <= 0 || iy <= 0) return 0
+  return ix * iy
+}
+
+/**
+ * Picks the first collision-free (or lowest-overlap) quadrant around a parent entity, group, or
+ * edge label pill when spawning a new Lore Box: Right -> Above -> Below -> Left.
+ */
+export function findBestLoreCalloutSpawnOffset(params: {
+  parentOriginX: number
+  parentOriginY: number
+  parentWidth: number
+  parentHeight: number
+  boxWidth: number
+  boxHeight: number
+  section: LoreSectionKey
+  obstacleRects: LoreObstacleRect[]
+}): { offsetX: number; offsetY: number } {
+  const {
+    parentOriginX,
+    parentOriginY,
+    parentWidth,
+    parentHeight,
+    boxWidth,
+    boxHeight,
+    section,
+    obstacleRects
+  } = params
+  const staggerIndex = LORE_SECTION_META[section].staggerIndex
+  const candidates: Array<{ offsetX: number; offsetY: number }> = [
+    {
+      offsetX: Math.round(parentWidth + 28),
+      offsetY: Math.round(staggerIndex * (boxHeight + 18))
+    },
+    {
+      offsetX: Math.round((parentWidth - boxWidth) / 2 + staggerIndex * 24),
+      offsetY: Math.round(-boxHeight - 28)
+    },
+    {
+      offsetX: Math.round((parentWidth - boxWidth) / 2 + staggerIndex * 24),
+      offsetY: Math.round(parentHeight + 34)
+    },
+    {
+      offsetX: Math.round(-boxWidth - 28),
+      offsetY: Math.round(staggerIndex * (boxHeight + 18))
+    }
+  ]
+
+  let best = candidates[0]
+  let bestScore = Infinity
+  for (const cand of candidates) {
+    const rect: LoreObstacleRect = {
+      x: parentOriginX + cand.offsetX,
+      y: parentOriginY + cand.offsetY,
+      w: boxWidth,
+      h: boxHeight
+    }
+    let score = 0
+    for (const obs of obstacleRects) {
+      score += rectOverlapArea(rect, obs, 10)
+    }
+    if (score === 0) return cand
+    if (score < bestScore) {
+      bestScore = score
+      best = cand
+    }
+  }
+  return best
 }
 
 /** Resolves clamped Lore Box dimensions (falling back to default callout card dimensions). */
@@ -504,6 +629,8 @@ export function getEdgeLoreSectionText(
   switch (section) {
     case 'public':
       return data.publicNotes || ''
+    case 'rumors':
+      return data.rumorsNotes || ''
     case 'party':
       return data.partyNotes || ''
     case 'dm':
@@ -665,6 +792,13 @@ export function sanitizeLoreCallouts(
     const cleanWaypoints = sanitizeTetherWaypoints(cfg.tetherWaypoints)
     if (cleanWaypoints) {
       entry.tetherWaypoints = cleanWaypoints
+    }
+    const cleanAttribution =
+      typeof cfg.attribution === 'string' && cfg.attribution.trim()
+        ? cfg.attribution.trim().slice(0, 140)
+        : undefined
+    if (cleanAttribution) {
+      entry.attribution = cleanAttribution
     }
     out[key] = entry
     count++

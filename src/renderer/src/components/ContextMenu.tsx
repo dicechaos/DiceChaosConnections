@@ -1,20 +1,26 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useStore } from '../store/useStore'
+import { ConnectFromSpec, useStore } from '../store/useStore'
 import {
   BuiltinPortId,
   CustomPortSize,
   CustomPortVisibility,
+  DndEdgeData,
   DragSnapOption,
+  EdgeDirection,
   LabelBuiltinPortId,
   LoreBoxBuiltinPortId,
   LoreSectionKey,
   LoreTetherLineStyle,
+  MetaLinkVerb,
   PartyDisposition,
   PerimeterAnchor,
   PerimeterSide
 } from '../types'
 import { GROUP_TINT_PALETTE, resolveGroupTint } from './nodes/GroupNode'
-import { PortShapePreviewGlyph } from './nodes/CustomPerimeterHandles'
+import {
+  PortShapePreviewGlyph,
+  resolveEffectivePortLabelPlacement
+} from './nodes/CustomPerimeterHandles'
 import {
   CUSTOM_PORT_SWATCHES,
   ENTITY_BG_SWATCHES,
@@ -22,6 +28,7 @@ import {
   normalizeHexColor,
   resolveDefaultNodePortAccent
 } from '../utils/colorUtils'
+import { getAllMetaLinkVerbs, getMetaLinkVerbSpec, isProxyMetaLink } from '../utils/metaLinkVerbs'
 import {
   buildEdgeLoreCalloutBorderGeometry,
   buildEdgeProxyBorderGeometry,
@@ -68,11 +75,13 @@ import {
 import { getMeasuredEdgeLabelSize } from '../utils/edgeLabelMetrics'
 import {
   getEdgeIdFromProxyParentId,
+  getLoreSectionText,
   hasCustomLoreTetherRouting,
   isEdgeLoreCalloutVisible,
   isEdgeProxyParentId,
   isLoreCalloutVisible,
-  LORE_SECTION_META
+  LORE_SECTION_META,
+  makeEdgeProxyParentId
 } from '../utils/loreCalloutUtils'
 import {
   Plus,
@@ -83,6 +92,7 @@ import {
   EyeOff,
   Eye,
   ArrowLeftRight,
+  ArrowRight,
   GitCommitHorizontal,
   RotateCcw,
   Trash2,
@@ -118,7 +128,18 @@ import {
   Package,
   MapPin,
   Link2,
-  Unlink2
+  Unlink2,
+  Compass,
+  Globe,
+  MessageCircleQuestion,
+  MessageSquareText,
+  VenetianMask,
+  Scissors,
+  Edit3,
+  Quote,
+  Ban,
+  PanelTop,
+  PanelBottom
 } from 'lucide-react'
 import { getVisibleAttachedSubMaps } from '../utils/subMapPipeline'
 
@@ -246,6 +267,7 @@ interface ContextMenuProps {
   onSpotlightNode?: (nodeId: string) => void
   onMysterySpotlightNode?: (nodeId: string) => void
   onSpotlightEdge?: (edgeId: string) => void
+  onStartAttachMetaLink?: (targetEdgeId: string) => void
   onFocusDegrees?: (nodeId: string, degrees: number | '') => void
   activeFocusDegrees?: number | ''
   onFitView: () => void
@@ -254,6 +276,19 @@ interface ContextMenuProps {
   onJumpCanonicalNode?: (canonicalNodeId: string) => void
   onRequestUngroup?: (groupId: string) => void
   onRequestPackGroupToSubMap?: (groupId: string) => void
+  onRequestDuplicateSubMap?: (ownerNodeId: string, sourceSubMapId: string) => void
+  onRequestAddPortalNode?: (pos: { x: number; y: number }, connectFrom?: ConnectFromSpec) => void
+  onRequestAddPortalChip?: (target: { kind: 'node' | 'edge'; id: string }) => void
+  onRequestEditPortalNode?: (nodeId: string) => void
+}
+
+const BUILTIN_TYPE_COLORS: Record<string, string> = {
+  NPC: '#10b981',
+  Location: '#d97706',
+  Organization: '#e11d48',
+  Item: '#7c3aed',
+  Event: '#64748b',
+  PC: '#3b82f6'
 }
 
 const QUICK_ENTITY_TYPES = [
@@ -262,7 +297,7 @@ const QUICK_ENTITY_TYPES = [
   { type: 'Organization', label: 'Organization' },
   { type: 'Item', label: 'Item' },
   { type: 'Event', label: 'Event / Quest' },
-  { type: 'PC', label: 'Player Character' }
+  { type: 'PC', label: 'Player (PC)' }
 ]
 
 const QUICK_CARD_BG_SWATCHES = ENTITY_BG_SWATCHES.filter((s) =>
@@ -281,6 +316,7 @@ export default function ContextMenu({
   onSpotlightNode,
   onMysterySpotlightNode,
   onSpotlightEdge,
+  onStartAttachMetaLink,
   onFocusDegrees,
   activeFocusDegrees = '',
   onFitView,
@@ -288,22 +324,37 @@ export default function ContextMenu({
   onRequestExportSubMap,
   onJumpCanonicalNode,
   onRequestUngroup,
-  onRequestPackGroupToSubMap
+  onRequestPackGroupToSubMap,
+  onRequestDuplicateSubMap,
+  onRequestAddPortalNode,
+  onRequestAddPortalChip,
+  onRequestEditPortalNode
 }: ContextMenuProps) {
   const anchorRef = useRef<HTMLDivElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
   const groupRef = useRef<HTMLDivElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
+  const skipNextFocusRestoreRef = useRef(false)
   const suppressToggleCloseRef = useRef(false)
   const portNameInputRef = useRef<HTMLInputElement>(null)
   const portNameHistoryPushedRef = useRef(false)
   const pendingSelectNameRef = useRef(false)
   const expectedPortLabelRef = useRef('')
+  const edgeLabelInputRef = useRef<HTMLInputElement>(null)
+  const edgeLabelHistoryPushedRef = useRef(false)
   const [portLabelDraft, setPortLabelDraft] = useState('')
+  const [edgeLabelDraft, setEdgeLabelDraft] = useState('')
+  const [edgeSyncVerbStyle, setEdgeSyncVerbStyle] = useState(false)
   const [expandedNestedMaps, setExpandedNestedMaps] = useState(false)
+  const [connectPresetLabel, setConnectPresetLabel] = useState<string | null>(null)
+  const [connectMetaVerb, setConnectMetaVerb] = useState<MetaLinkVerb | null>(null)
+  const [connectHidden, setConnectHidden] = useState(false)
 
   const {
     campaignEdition,
+    campaignTitle,
+    isPlayerView,
+    activeSnapshotId,
     canvasTheme,
     isDarkMode,
     nodes,
@@ -330,10 +381,12 @@ export default function ContextMenu({
     createBlankSubMap,
     syncGroupMembersToSubMap,
     detachSubMap,
+    createReturnPortal,
     unlinkNodeFromCanonical,
     promoteNodeToOvermap,
     clipboard,
     customEntityTypes,
+    customMetaVerbs,
     connectionPresets,
     addNode,
     addConnectedNode,
@@ -371,6 +424,7 @@ export default function ContextMenu({
     removeWaypoint,
     clearWaypoints,
     copySelection,
+    cutSelection,
     pasteClipboard,
     duplicateSelection,
     dragSnapEnabled,
@@ -378,9 +432,23 @@ export default function ContextMenu({
     setDragSnapOption
   } = useStore()
 
+  const activeEdgeMenuLabel =
+    menu?.mode === 'edge' ? edges.find((e) => e.id === menu.edgeId)?.data?.label || '' : ''
+
   useEffect(() => {
     setExpandedNestedMaps(false)
+    setConnectPresetLabel(null)
+    setConnectMetaVerb(null)
+    setConnectHidden(false)
     portNameHistoryPushedRef.current = false
+    edgeLabelHistoryPushedRef.current = false
+    if (menu?.mode === 'edge') {
+      const ed = useStore.getState().edges.find((e) => e.id === menu.edgeId)
+      setEdgeLabelDraft(ed?.data?.label || '')
+      setEdgeSyncVerbStyle(ed ? isProxyMetaLink(ed) : false)
+      pendingSelectNameRef.current = false
+      return
+    }
     if (menu?.mode !== 'custom-port') {
       pendingSelectNameRef.current = false
       return
@@ -414,6 +482,12 @@ export default function ContextMenu({
   }, [menu])
 
   useEffect(() => {
+    if (menu?.mode !== 'edge') return
+    if (document.activeElement === edgeLabelInputRef.current) return
+    setEdgeLabelDraft(activeEdgeMenuLabel)
+  }, [menu?.mode, activeEdgeMenuLabel])
+
+  useEffect(() => {
     if (menu?.mode !== 'custom-port' || !pendingSelectNameRef.current) return
     const input = portNameInputRef.current
     if (!input || input.disabled) {
@@ -442,6 +516,10 @@ export default function ContextMenu({
       }
       const restoreTarget = previousFocusRef.current
       previousFocusRef.current = null
+      if (skipNextFocusRestoreRef.current) {
+        skipNextFocusRestoreRef.current = false
+        return
+      }
       if (restoreTarget && document.contains(restoreTarget)) {
         requestAnimationFrame(() => {
           if (!document.contains(restoreTarget)) return
@@ -471,32 +549,49 @@ export default function ContextMenu({
       suppressToggleCloseRef.current = false
     }
 
+    popover.style.removeProperty('position-area')
+    popover.style.left = ''
+    popover.style.top = ''
+
     try {
       ;(popover as any).showPopover({ source: anchor })
     } catch {
       popover.showPopover?.()
     }
 
-    // Fallback flip + viewport clamping where CSS Anchor Positioning (`position-area`) is unsupported
-    if (typeof CSS === 'undefined' || !CSS.supports('position-area: block-end')) {
-      const rect = popover.getBoundingClientRect()
-      const w = rect.width || 240
+    // Clamp to viewport whenever CSS Anchor Positioning is unsupported or overflows any edge
+    const supportsAnchor = typeof CSS !== 'undefined' && CSS.supports('position-area: block-end')
+    const rect = popover.getBoundingClientRect()
+    const margin = 10
+    const overflows =
+      rect.bottom > window.innerHeight - margin ||
+      rect.top < margin ||
+      rect.right > window.innerWidth - margin ||
+      rect.left < margin
+    if (!supportsAnchor || overflows) {
+      if (supportsAnchor) {
+        popover.style.setProperty('position-area', 'none')
+      }
+      const w = rect.width || 256
       const h = rect.height || 300
       const flippedX =
-        menu.screenX + w > window.innerWidth - 8 && menu.screenX - w >= 8
+        menu.screenX + w > window.innerWidth - margin && menu.screenX - w >= margin
           ? menu.screenX - w
           : menu.screenX
       const flippedY =
-        menu.screenY + h > window.innerHeight - 8 && menu.screenY - h >= 8
+        menu.screenY + h > window.innerHeight - margin && menu.screenY - h >= margin
           ? menu.screenY - h
           : menu.screenY
-      const clampedX = Math.min(Math.max(8, flippedX), Math.max(8, window.innerWidth - w - 8))
-      const clampedY = Math.min(Math.max(8, flippedY), Math.max(8, window.innerHeight - h - 8))
+      const clampedX = Math.min(
+        Math.max(margin, flippedX),
+        Math.max(margin, window.innerWidth - w - margin)
+      )
+      const clampedY = Math.min(
+        Math.max(margin, flippedY),
+        Math.max(margin, window.innerHeight - h - margin)
+      )
       popover.style.left = `${clampedX}px`
       popover.style.top = `${clampedY}px`
-    } else {
-      popover.style.left = ''
-      popover.style.top = ''
     }
 
     if (
@@ -612,6 +707,11 @@ export default function ContextMenu({
   const itemClass =
     'w-full px-3 py-1.5 text-left text-xs font-medium flex items-center justify-between gap-3 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70 focus-visible:bg-slate-100 dark:focus-visible:bg-slate-700/70 outline-none transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed'
 
+  const closeWithoutFocusRestore = () => {
+    skipNextFocusRestoreRef.current = true
+    onClose()
+  }
+
   const renderStackingMenuItems = (
     targetIds: string[],
     scope: 'entity' | 'selection' | 'group'
@@ -621,84 +721,298 @@ export default function ContextMenu({
       scope === 'group' ? 'Group ' : scope === 'selection' ? 'Selected ' : ''
     const groupHint =
       scope === 'group'
-        ? 'Reorders overlapping group frames while keeping connection lines and entities on top'
-        : undefined
+        ? ' (reorders overlapping group frames while keeping lines & entities on top)'
+        : ''
+    const layerBtnCls =
+      'px-1 py-1 min-h-6 rounded border text-[9.5px] font-semibold inline-flex items-center justify-center gap-0.5 bg-slate-50 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-blue-500 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap'
 
     return (
-      <>
-        <button
-          type="button"
-          disabled={!canBringFront}
-          title={groupHint}
-          onClick={() => {
-            reorderNodes(targetIds, 'front')
-            onClose()
-          }}
-          className={itemClass}
+      <div className="px-3 py-1 flex items-center justify-between gap-2">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 shrink-0">
+          Layer
+        </span>
+        <div className="grid grid-cols-4 gap-1 flex-1 min-w-0">
+          <button
+            type="button"
+            disabled={!canBringFront}
+            title={`Bring ${nounPrefix}to Front (Ctrl+])${groupHint}`}
+            aria-label={`Bring ${nounPrefix}to Front`}
+            onClick={() => {
+              reorderNodes(targetIds, 'front')
+              onClose()
+            }}
+            className={layerBtnCls}
+          >
+            <BringToFront size={10} className="text-blue-500 shrink-0" aria-hidden="true" />
+            <span>Front</span>
+          </button>
+          <button
+            type="button"
+            disabled={!canBringFront}
+            title={`Bring ${nounPrefix}Forward (])${groupHint}`}
+            aria-label={`Bring ${nounPrefix}Forward`}
+            onClick={() => {
+              reorderNodes(targetIds, 'forward')
+              onClose()
+            }}
+            className={layerBtnCls}
+          >
+            <ArrowUp size={10} className="shrink-0" aria-hidden="true" />
+            <span>Fwd</span>
+          </button>
+          <button
+            type="button"
+            disabled={!canSendBack}
+            title={`Send ${nounPrefix}Backward ([)${groupHint}`}
+            aria-label={`Send ${nounPrefix}Backward`}
+            onClick={() => {
+              reorderNodes(targetIds, 'backward')
+              onClose()
+            }}
+            className={layerBtnCls}
+          >
+            <ArrowDown size={10} className="shrink-0" aria-hidden="true" />
+            <span>Back</span>
+          </button>
+          <button
+            type="button"
+            disabled={!canSendBack}
+            title={`Send ${nounPrefix}to Back (Ctrl+[)${groupHint}`}
+            aria-label={`Send ${nounPrefix}to Back`}
+            onClick={() => {
+              reorderNodes(targetIds, 'back')
+              onClose()
+            }}
+            className={layerBtnCls}
+          >
+            <SendToBack size={10} className="text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
+            <span>Bottom</span>
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  const renderFocusWebRow = (nodeId: string) => {
+    if (!onFocusDegrees) return null
+    const pillCls = (active: boolean) =>
+      `px-2 py-0.5 min-h-6 rounded border text-[10px] font-semibold inline-flex items-center justify-center whitespace-nowrap transition-colors cursor-pointer ${
+        active
+          ? 'bg-blue-600 text-white border-blue-500'
+          : 'bg-slate-50 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+      }`
+    return (
+      <div className="px-3 py-1 flex items-center justify-between gap-1.5">
+        <span className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 shrink-0 whitespace-nowrap">
+          <Network size={13} className="text-blue-500 shrink-0" aria-hidden="true" />
+          Focus Web
+        </span>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            aria-pressed={activeFocusDegrees === 1}
+            title="Focus connected web within 1 hop"
+            onClick={() => {
+              onFocusDegrees(nodeId, 1)
+              onClose()
+            }}
+            className={pillCls(activeFocusDegrees === 1)}
+          >
+            1 Hop
+          </button>
+          <button
+            type="button"
+            aria-pressed={activeFocusDegrees === 2}
+            title="Focus connected web within 2 hops"
+            onClick={() => {
+              onFocusDegrees(nodeId, 2)
+              onClose()
+            }}
+            className={pillCls(activeFocusDegrees === 2)}
+          >
+            2 Hops
+          </button>
+          {activeFocusDegrees !== '' && (
+            <button
+              type="button"
+              title="Clear Focus Web"
+              aria-label="Clear Focus Web"
+              onClick={() => {
+                onFocusDegrees(nodeId, '')
+                onClose()
+              }}
+              className="px-1.5 py-0.5 min-h-6 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/90 text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center justify-center cursor-pointer"
+            >
+              <RotateCcw size={10} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  const renderSpotlightRow = (nodeId: string, hasPortrait: boolean, isGroup: boolean) => {
+    if (isPlayerEdition || !onSpotlightNode) return null
+    if (onMysterySpotlightNode && hasPortrait) {
+      return (
+        <div className="px-2.5 py-1 grid grid-cols-2 gap-1">
+          <button
+            type="button"
+            title={isGroup ? 'Spotlight Group on Player Screen' : 'Spotlight on Player Screen'}
+            onClick={() => {
+              onSpotlightNode(nodeId)
+              onClose()
+            }}
+            className="px-2 py-1 min-h-7 rounded border border-amber-300/70 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/35 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors cursor-pointer"
+          >
+            <Sparkles size={12} className="shrink-0" aria-hidden="true" />
+            <span>Spotlight</span>
+          </button>
+          <button
+            type="button"
+            title={
+              isGroup ? 'Mystery Crest Spotlight (???)' : 'Mystery Spotlight (??? Art Only)'
+            }
+            onClick={() => {
+              onMysterySpotlightNode(nodeId)
+              onClose()
+            }}
+            className="px-2 py-1 min-h-7 rounded border border-purple-300/70 dark:border-purple-700/60 bg-purple-50/70 dark:bg-purple-950/35 hover:bg-purple-100 dark:hover:bg-purple-900/50 text-purple-800 dark:text-purple-300 text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors cursor-pointer"
+          >
+            <HelpCircle size={12} className="shrink-0" aria-hidden="true" />
+            <span>??? Mystery</span>
+          </button>
+        </div>
+      )
+    }
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          onSpotlightNode(nodeId)
+          onClose()
+        }}
+        className={itemClass}
+      >
+        <span className="flex items-center gap-2 text-amber-700 dark:text-amber-300 font-semibold whitespace-nowrap">
+          <Sparkles size={13} className="shrink-0" aria-hidden="true" /> Spotlight on Player Screen
+        </span>
+      </button>
+    )
+  }
+
+  const renderNodeLorePinSection = (
+    targetNode: (typeof nodes)[number],
+    canModifyNode: boolean
+  ) => {
+    const isSubMapCtx =
+      activeMapStack.length > 0 ||
+      Boolean(targetNode.data?.linkedEntityId) ||
+      Boolean(targetNode.data?.povNotes?.trim())
+    const sections: LoreSectionKey[] = isPlayerEdition
+      ? canModifyNode
+        ? ['public', 'rumors', 'party', ...(isSubMapCtx ? (['pov'] as LoreSectionKey[]) : [])]
+        : ['party']
+      : ['public', 'rumors', 'party', 'dm', ...(isSubMapCtx ? (['pov'] as LoreSectionKey[]) : [])]
+
+    return (
+      <div className="px-2.5 py-1.5 border-y border-slate-100 dark:border-slate-700/70 flex flex-col gap-1">
+        <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+          Pin Lore Box
+        </span>
+        <div
+          className={`grid gap-1 ${sections.length === 1 ? 'grid-cols-1' : 'grid-cols-2'}`}
         >
-          <span className="flex items-center gap-2">
-            <BringToFront size={13} className="text-blue-500" />
-            {`Bring ${nounPrefix}to Front`}
-          </span>
-          <span className="text-[10px] text-slate-400" aria-hidden="true">
-            Ctrl+]
-          </span>
-        </button>
-        <button
-          type="button"
-          disabled={!canBringFront}
-          title={groupHint}
-          onClick={() => {
-            reorderNodes(targetIds, 'forward')
-            onClose()
-          }}
-          className={itemClass}
-        >
-          <span className="flex items-center gap-2">
-            <ArrowUp size={13} />
-            {`Bring ${nounPrefix}Forward`}
-          </span>
-          <span className="text-[10px] text-slate-400" aria-hidden="true">
-            ]
-          </span>
-        </button>
-        <button
-          type="button"
-          disabled={!canSendBack}
-          title={groupHint}
-          onClick={() => {
-            reorderNodes(targetIds, 'backward')
-            onClose()
-          }}
-          className={itemClass}
-        >
-          <span className="flex items-center gap-2">
-            <ArrowDown size={13} />
-            {`Send ${nounPrefix}Backward`}
-          </span>
-          <span className="text-[10px] text-slate-400" aria-hidden="true">
-            [
-          </span>
-        </button>
-        <button
-          type="button"
-          disabled={!canSendBack}
-          title={groupHint}
-          onClick={() => {
-            reorderNodes(targetIds, 'back')
-            onClose()
-          }}
-          className={itemClass}
-        >
-          <span className="flex items-center gap-2">
-            <SendToBack size={13} className="text-slate-500 dark:text-slate-400" />
-            {`Send ${nounPrefix}to Back`}
-          </span>
-          <span className="text-[10px] text-slate-400" aria-hidden="true">
-            Ctrl+[
-          </span>
-        </button>
-      </>
+          {sections.map((sec) => {
+            const pinned = isLoreCalloutVisible(
+              targetNode,
+              sec,
+              isPlayerEdition,
+              activeMapStack.length > 0
+            )
+            const hasNote = Boolean(getLoreSectionText(targetNode.data, sec).trim())
+            const SecIcon =
+              sec === 'public'
+                ? Globe
+                : sec === 'rumors'
+                  ? MessageCircleQuestion
+                  : sec === 'party'
+                    ? MessageSquareText
+                    : sec === 'pov'
+                      ? Layers
+                      : VenetianMask
+            const secLabel =
+              sec === 'public'
+                ? 'Public'
+                : sec === 'rumors'
+                  ? 'Rumors'
+                  : sec === 'party'
+                    ? 'Party'
+                    : sec === 'pov'
+                      ? 'POV Notes'
+                      : 'DM Secret'
+            const activeCls =
+              sec === 'public'
+                ? 'bg-sky-600 text-white border-sky-500'
+                : sec === 'rumors'
+                  ? 'bg-teal-600 text-white border-teal-500'
+                  : sec === 'party'
+                    ? 'bg-indigo-600 text-white border-indigo-500'
+                    : sec === 'pov'
+                      ? 'bg-violet-600 text-white border-violet-500'
+                      : 'bg-amber-500 text-slate-950 border-amber-400'
+            const dotCls =
+              sec === 'public'
+                ? pinned
+                  ? 'bg-white'
+                  : 'bg-sky-500'
+                : sec === 'rumors'
+                  ? pinned
+                    ? 'bg-white'
+                    : 'bg-teal-500'
+                  : sec === 'party'
+                    ? pinned
+                      ? 'bg-white'
+                      : 'bg-indigo-500'
+                    : sec === 'pov'
+                      ? pinned
+                        ? 'bg-white'
+                        : 'bg-violet-500'
+                      : pinned
+                        ? 'bg-slate-900'
+                        : 'bg-amber-500'
+            return (
+              <button
+                key={sec}
+                type="button"
+                aria-pressed={pinned}
+                title={
+                  pinned
+                    ? `Unpin ${secLabel} Lore Box from map`
+                    : `Pin ${secLabel} Lore Box onto map`
+                }
+                onClick={() => toggleLoreCallout(targetNode.id, sec)}
+                className={`px-1.5 py-1 min-h-6 rounded border text-[9.5px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
+                  sections.length === 5 && sec === 'pov' ? 'col-span-2' : ''
+                } ${
+                  pinned
+                    ? activeCls
+                    : 'bg-slate-50 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                }`}
+              >
+                <SecIcon size={11} className="shrink-0" aria-hidden="true" />
+                <span className="truncate">{secLabel}</span>
+                {hasNote && (
+                  <span
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotCls}`}
+                  />
+                )}
+              </button>
+            )
+          })}
+        </div>
+      </div>
     )
   }
 
@@ -777,6 +1091,21 @@ export default function ContextMenu({
                       )}
                     </span>
                   </button>
+                  {canModify && onRequestDuplicateSubMap && (
+                    <button
+                      type="button"
+                      title={`Duplicate "${label}" as alternate POV…`}
+                      aria-label={`Duplicate ${label} as alternate POV`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onRequestDuplicateSubMap(targetNode.id, subMap.id)
+                        onClose()
+                      }}
+                      className="p-1 rounded hover:bg-sky-100 dark:hover:bg-sky-950/60 text-sky-600 dark:text-sky-400 shrink-0 cursor-pointer"
+                    >
+                      <Copy size={12} />
+                    </button>
+                  )}
                   {onRequestExportSubMap && (
                     <button
                       type="button"
@@ -857,17 +1186,15 @@ export default function ContextMenu({
         {canModify && isTargetGroup && groupMembers.length > 0 && (
           <button
             type="button"
+            title={`Pack members into ${visibleMaps.length > 0 ? 'a new ' : ''}sub-map (${groupMembers.length})`}
             onClick={() => {
               onRequestPackGroupToSubMap?.(targetNode.id)
               onClose()
             }}
             className={itemClass}
           >
-            <span className="flex items-center gap-2 font-semibold text-sky-600 dark:text-sky-400">
-              <Package size={13} />{' '}
-              {visibleMaps.length > 0
-                ? `Pack Members into New Sub-Map (${groupMembers.length})…`
-                : `Pack Members into Sub-Map (${groupMembers.length})…`}
+            <span className="flex items-center gap-2 font-semibold text-sky-600 dark:text-sky-400 whitespace-nowrap">
+              <Package size={13} className="shrink-0" /> Pack Members ({groupMembers.length})…
             </span>
           </button>
         )}
@@ -881,9 +1208,25 @@ export default function ContextMenu({
             }}
             className={itemClass}
           >
-            <span className="flex items-center gap-2">
-              <FolderPlus size={13} className="text-sky-500" />{' '}
+            <span className="flex items-center gap-2 whitespace-nowrap">
+              <FolderPlus size={13} className="text-sky-500 shrink-0" />{' '}
               {visibleMaps.length > 0 ? 'Add Blank Sub-Map' : 'Create Blank Sub-Map'}
+            </span>
+          </button>
+        )}
+
+        {!isPlayerEdition && onRequestAddPortalChip && (
+          <button
+            type="button"
+            title="Add Portal Chip to Sub-Map…"
+            onClick={() => {
+              onRequestAddPortalChip({ kind: 'node', id: targetNode.id })
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2 whitespace-nowrap">
+              <Compass size={13} className="text-indigo-500 shrink-0" /> Add Portal Chip…
             </span>
           </button>
         )}
@@ -891,15 +1234,16 @@ export default function ContextMenu({
         {canModify && onRequestImportSubMap && (
           <button
             type="button"
+            title="Attach / Import Sub-Map (.dcmind)…"
             onClick={() => {
               onRequestImportSubMap(targetNode.id)
               onClose()
             }}
             className={itemClass}
           >
-            <span className="flex items-center gap-2">
-              <Upload size={13} className="text-indigo-500" />
-              Attach / Import Sub-Map (.dcmind)…
+            <span className="flex items-center gap-2 whitespace-nowrap">
+              <Upload size={13} className="text-indigo-500 shrink-0" />
+              Import Sub-Map (.dcmind)…
             </span>
           </button>
         )}
@@ -1366,6 +1710,42 @@ export default function ContextMenu({
             {port.showLabel && <Check size={12} className="text-blue-600 dark:text-blue-400" />}
           </button>
 
+          {port.showLabel && (() => {
+            const effectiveLabelPlacement = resolveEffectivePortLabelPlacement(port, {
+              isGroup: isGroupTarget,
+              headerPosition: targetNode?.data?.groupHeaderPosition
+            })
+            return (
+              <div className="px-3 py-1 flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 shrink-0">
+                  Label Side
+                </span>
+                <div className="grid grid-cols-2 gap-1 w-32">
+                  {(['inside', 'outside'] as const).map((sideOpt) => {
+                    const active = effectiveLabelPlacement === sideOpt
+                    return (
+                      <button
+                        key={sideOpt}
+                        type="button"
+                        disabled={!canEditPort}
+                        aria-pressed={active}
+                        title={`Place port label badge ${sideOpt} the border`}
+                        onClick={() => updatePort({ labelPlacement: sideOpt }, true)}
+                        className={`px-1.5 py-0.5 min-h-6 rounded border text-[10px] font-semibold capitalize transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                          active
+                            ? 'bg-blue-600 text-white border-blue-500'
+                            : 'bg-slate-50 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {sideOpt}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          })()}
+
           {activePorts.length > 1 && (
             <button
               type="button"
@@ -1421,44 +1801,269 @@ export default function ContextMenu({
       )
     }
   } else if (menu?.mode === 'connect-end') {
-    menuLabel = 'Create and Connect Entity'
+    menuLabel = 'Create and Connect'
+    widthClass = 'w-[276px]'
+    const isFromEdgePill = isEdgeProxyParentId(menu.sourceNodeId)
     const allTypes = [
       ...QUICK_ENTITY_TYPES,
       ...customEntityTypes.map((c) => ({ type: c.label, label: c.label }))
     ]
+    const resolveTypeColor = (type: string) =>
+      BUILTIN_TYPE_COLORS[type] ||
+      customEntityTypes.find((c) => c.label === type)?.color ||
+      '#6366f1'
+    const resolveEdgeOverrides = (): Partial<DndEdgeData> | undefined => {
+      const hiddenPatch: Partial<DndEdgeData> =
+        connectHidden && !isPlayerEdition ? { isHidden: true } : {}
+      const preset = connectPresetLabel
+        ? connectionPresets.find((p) => p.label === connectPresetLabel)
+        : undefined
+      const verbSpec =
+        connectMetaVerb && !isPlayerEdition
+          ? getMetaLinkVerbSpec(connectMetaVerb, customMetaVerbs)
+          : undefined
+
+      if (preset && verbSpec) {
+        return {
+          label: preset.label,
+          preset: preset.label,
+          color: preset.color,
+          lineStyle: preset.lineStyle,
+          thickness: preset.thickness,
+          direction:
+            preset.direction && preset.direction !== 'none'
+              ? preset.direction
+              : 'forward',
+          metaVerb: verbSpec.verb,
+          ...hiddenPatch
+        }
+      }
+      if (verbSpec) {
+        return {
+          metaVerb: verbSpec.verb,
+          color: verbSpec.color,
+          lineStyle: verbSpec.lineStyle,
+          direction: 'forward',
+          ...hiddenPatch
+        }
+      }
+      if (preset) {
+        return {
+          label: preset.label,
+          preset: preset.label,
+          color: preset.color,
+          lineStyle: preset.lineStyle,
+          thickness: preset.thickness,
+          direction: preset.direction || 'forward',
+          ...hiddenPatch
+        }
+      }
+      if (connectHidden && !isPlayerEdition) {
+        return hiddenPatch
+      }
+      return undefined
+    }
+    const renderSemanticVerbStrip = (heading: string) => (
+      <div className="px-2.5 pb-1.5 flex flex-col gap-1 border-b border-slate-100 dark:border-slate-700/70 mb-1">
+        <span className="text-[9.5px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-300">
+          {heading}
+        </span>
+        <div className="flex flex-wrap gap-1">
+          {getAllMetaLinkVerbs(customMetaVerbs).map((spec) => {
+            const active = connectMetaVerb === spec.verb
+            return (
+              <button
+                key={spec.verb}
+                type="button"
+                aria-pressed={active}
+                title={spec.description}
+                onClick={() => setConnectMetaVerb(active ? null : spec.verb)}
+                className={`px-1.5 py-0.5 rounded border text-[9.5px] font-bold inline-flex items-center gap-0.5 cursor-pointer transition-colors ${
+                  active
+                    ? 'text-white'
+                    : 'bg-slate-50 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                }`}
+                style={
+                  active
+                    ? { backgroundColor: spec.color, borderColor: spec.color }
+                    : { borderLeftWidth: 2.5, borderLeftColor: spec.color }
+                }
+              >
+                <span aria-hidden="true">{spec.shortSymbol}</span>
+                <span>{spec.label}</span>
+              </button>
+            )
+          })}
+        </div>
+      </div>
+    )
+    const buildConnectSpec = (): ConnectFromSpec => ({
+      source: menu.sourceNodeId,
+      sourceHandle: menu.sourceHandleId,
+      isFromTargetHandle: menu.isFromTargetHandle,
+      edgeOverrides: resolveEdgeOverrides()
+    })
     bodyContent = (
       <>
-        <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400 border-b border-slate-100 dark:border-slate-700/70 mb-1">
-          Create &amp; Connect Entity
+        <div className="px-3 py-1 flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-700/70 mb-1">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+            Create &amp; Connect
+          </span>
+          {!isPlayerEdition && (
+            <button
+              type="button"
+              aria-pressed={connectHidden}
+              title="Mark the new connection hidden from Players (DM Secret)"
+              onClick={() => setConnectHidden((h) => !h)}
+              className={`px-1.5 py-0.5 rounded border text-[9.5px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                connectHidden
+                  ? 'bg-amber-500 text-slate-950 border-amber-400'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:text-slate-800 dark:hover:text-white'
+              }`}
+            >
+              <EyeOff size={10} aria-hidden="true" />
+              <span>{connectHidden ? 'DM Hidden' : 'Secret'}</span>
+            </button>
+          )}
         </div>
-        {allTypes.map((item) => (
+
+        {/* Optional 1-Click Wire Style / Semantic Verb Bar */}
+        {isFromEdgePill ? (
+          !isPlayerEdition && renderSemanticVerbStrip('Meta-Link Verb (Optional)')
+        ) : (
+          <>
+            {connectionPresets.length > 0 && (
+              <div className="px-2.5 pb-1.5 flex flex-col gap-1 border-b border-slate-100 dark:border-slate-700/70 mb-1">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+                  Wire Style (Optional)
+                </span>
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    aria-pressed={connectPresetLabel === null}
+                    onClick={() => setConnectPresetLabel(null)}
+                    className={`px-1.5 py-0.5 rounded border text-[9.5px] font-bold cursor-pointer transition-colors ${
+                      connectPresetLabel === null
+                        ? 'bg-blue-600 text-white border-blue-500'
+                        : 'bg-slate-50 dark:bg-slate-800/90 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    Plain
+                  </button>
+                  {connectionPresets.map((p) => {
+                    const active = connectPresetLabel === p.label
+                    return (
+                      <button
+                        key={p.label}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setConnectPresetLabel(active ? null : p.label)}
+                        className={`px-1.5 py-0.5 rounded border text-[9.5px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-blue-600 text-white border-blue-500'
+                            : 'bg-slate-50 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: active ? '#ffffff' : p.color }}
+                        />
+                        <span className="truncate max-w-20">{p.label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+            {!isPlayerEdition && renderSemanticVerbStrip('Semantic Verb (Optional)')}
+          </>
+        )}
+
+        <div className="px-2 pb-1 grid grid-cols-2 gap-1">
+          {allTypes.map((item) => {
+            const dotColor = resolveTypeColor(item.type)
+            return (
+              <button
+                key={item.type}
+                type="button"
+                title={`Create & connect ${item.label}`}
+                onClick={() => {
+                  addConnectedNode(
+                    {
+                      id: crypto.randomUUID(),
+                      type: 'entity',
+                      position: { x: menu.flowX - 95, y: menu.flowY - 24 },
+                      data: { label: `New ${item.type}`, entityType: item.type }
+                    },
+                    buildConnectSpec()
+                  )
+                  onClose()
+                }}
+                className="px-2 py-1.5 rounded-md text-left text-[11px] font-semibold flex items-center gap-1.5 text-slate-700 dark:text-slate-200 bg-slate-50/70 dark:bg-slate-800/55 hover:bg-blue-50 dark:hover:bg-blue-950/50 border border-slate-200/70 dark:border-slate-700/70 cursor-pointer transition-colors min-w-0"
+              >
+                <span
+                  aria-hidden="true"
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: dotColor }}
+                />
+                <span className="truncate">{item.label}</span>
+              </button>
+            )
+          })}
+        </div>
+
+        <hr className="my-1 border-slate-200 dark:border-slate-700" />
+        <button
+          type="button"
+          onClick={() => {
+            addConnectedNode(
+              {
+                id: crypto.randomUUID(),
+                type: 'groupRegion',
+                position: { x: menu.flowX - 180, y: menu.flowY - 120 },
+                data: {
+                  label: 'New Group',
+                  entityType: 'Group',
+                  isGroup: true,
+                  groupWidth: 360,
+                  groupHeight: 240,
+                  hasBackground: true,
+                  groupColor: 'blue',
+                  groupOpacity: 0.14,
+                  groupBorderStyle: 'solid',
+                  groupShape: 'rounded'
+                }
+              },
+              buildConnectSpec()
+            )
+            onClose()
+          }}
+          className={itemClass}
+        >
+          <span className="flex items-center gap-2 font-medium">
+            <FolderKanban size={13} className="text-sky-500" />
+            <span>Group / Territory Frame</span>
+          </span>
+        </button>
+        {!isPlayerEdition && onRequestAddPortalNode && (
           <button
-            key={item.type}
             type="button"
             onClick={() => {
-              addConnectedNode(
-                {
-                  id: crypto.randomUUID(),
-                  type: 'entity',
-                  position: { x: menu.flowX - 95, y: menu.flowY - 24 },
-                  data: { label: `New ${item.type}`, entityType: item.type }
-                },
-                {
-                  source: menu.sourceNodeId,
-                  sourceHandle: menu.sourceHandleId,
-                  isFromTargetHandle: menu.isFromTargetHandle
-                }
+              onRequestAddPortalNode(
+                { x: menu.flowX - 110, y: menu.flowY - 34 },
+                buildConnectSpec()
               )
               onClose()
             }}
             className={itemClass}
           >
-            <span className="flex items-center gap-2">
-              <Plus size={13} className="text-blue-500" />
-              <span>{item.label}</span>
+            <span className="flex items-center gap-2 text-indigo-700 dark:text-indigo-300 font-semibold">
+              <Compass size={13} className="text-indigo-500" />
+              <span>Cross-Map Portal Node…</span>
             </span>
           </button>
-        ))}
+        )}
       </>
     )
   } else if (menu?.mode === 'selection') {
@@ -1772,6 +2377,23 @@ export default function ContextMenu({
             Ctrl+C
           </span>
         </button>
+        {canModifySelection && (
+          <button
+            type="button"
+            onClick={() => {
+              cutSelection()
+              onClose()
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <Scissors size={13} /> Cut Selected
+            </span>
+            <span className="text-[10px] text-slate-400" aria-hidden="true">
+              Ctrl+X
+            </span>
+          </button>
+        )}
 
         {canModifySelection && onRequestBatchDeleteNodes && (
           <>
@@ -1791,7 +2413,7 @@ export default function ContextMenu({
       </>
     )
   } else if (menu?.mode === 'group') {
-    widthClass = 'w-60'
+    widthClass = 'w-64'
     const groupNode = nodes.find((n) => n.id === menu.groupId)
     if (groupNode) {
       menuLabel = `Group Actions for ${groupNode.data.label}`
@@ -1800,6 +2422,7 @@ export default function ContextMenu({
       const isHidden = Boolean(groupNode.data?.isHidden)
       const memberCount = nodes.filter((n) => n.data?.groupId === menu.groupId).length
       const canModifyGroup = !isPlayerEdition || Boolean(groupNode.data?.isPlayerCreated)
+      const activeHeaderPosition = groupNode.data.groupHeaderPosition || 'top'
 
       bodyContent = (
         <>
@@ -1819,42 +2442,41 @@ export default function ContextMenu({
                 }}
                 className={itemClass}
               >
-                <span className="flex items-center gap-2 font-semibold">
+                <span className="flex items-center gap-2 font-semibold whitespace-nowrap">
                   {isLocked ? (
-                    <Unlock size={13} className="text-emerald-600 dark:text-emerald-400" />
+                    <Unlock size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
                   ) : (
-                    <Lock size={13} className="text-amber-600 dark:text-amber-400" />
+                    <Lock size={13} className="text-amber-600 dark:text-amber-400 shrink-0" />
                   )}
                   {isLocked ? 'Unlock Group & Members' : 'Lock Group & Members'}
                 </span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  updateNodeData(
-                    menu.groupId,
-                    {
-                      hasBackground: !hasBackground,
-                      groupBorderStyle: !hasBackground ? 'solid' : 'dashed'
-                    },
-                    true
-                  )
-                  onClose()
-                }}
-                className={itemClass}
-              >
-                <span className="flex items-center gap-2">
-                  <PaintBucket size={13} className="text-blue-500" />
-                  {hasBackground ? 'Remove Group Background' : 'Add Background to Group'}
-                </span>
-              </button>
-
-              <div className="px-3 py-1.5 flex items-center justify-between gap-1">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <div className="px-3 py-1 flex items-center justify-between gap-1">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 shrink-0">
                   Backdrop
                 </span>
                 <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    title="No group background (dashed outline)"
+                    aria-label="Remove group background"
+                    aria-pressed={!hasBackground}
+                    onClick={() => {
+                      updateNodeData(
+                        menu.groupId,
+                        { hasBackground: false, groupBorderStyle: 'dashed' },
+                        true
+                      )
+                    }}
+                    className={`w-4 h-4 rounded-full border inline-flex items-center justify-center transition-transform cursor-pointer outline-none ${
+                      !hasBackground
+                        ? 'ring-2 ring-blue-500 border-blue-500 bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-100 scale-110'
+                        : 'border-slate-400/80 dark:border-slate-500 bg-transparent text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:scale-110'
+                    }`}
+                  >
+                    <Ban size={9} strokeWidth={2.5} aria-hidden="true" />
+                  </button>
                   {GROUP_TINT_PALETTE.map((swatch) => {
                     const isActive =
                       hasBackground &&
@@ -1918,8 +2540,8 @@ export default function ContextMenu({
               </div>
 
               {/* Quick Group Standing Picker */}
-              <div className="px-3 py-1.5 flex items-center justify-between gap-1.5">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <div className="px-3 py-1 flex items-center justify-between gap-1.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 shrink-0">
                   Standing
                 </span>
                 <div className="flex items-center gap-1">
@@ -1967,46 +2589,91 @@ export default function ContextMenu({
                 </div>
               </div>
 
+              {/* Group Header Placement (Top / Bottom) */}
+              <div className="px-3 py-1 flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 shrink-0">
+                  Header
+                </span>
+                <div className="grid grid-cols-2 gap-1 w-32">
+                  {(
+                    [
+                      { key: 'top', label: 'Top', Icon: PanelTop },
+                      { key: 'bottom', label: 'Bottom', Icon: PanelBottom }
+                    ] as const
+                  ).map(({ key, label, Icon }) => {
+                    const active = activeHeaderPosition === key
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={active}
+                        title={`Place group header on ${label.toLowerCase()} edge`}
+                        onClick={() =>
+                          updateNodeData(menu.groupId, { groupHeaderPosition: key }, true)
+                        }
+                        className={`px-1.5 py-0.5 min-h-6 rounded border text-[10px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-blue-600 text-white border-blue-500'
+                            : 'bg-slate-50 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        <Icon size={10} className="shrink-0" aria-hidden="true" />
+                        <span>{label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
               {memberCount > 0 && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      tidyGroupMembers(menu.groupId)
-                      onClose()
-                    }}
-                    className={itemClass}
-                  >
-                    <span className="flex items-center gap-2">
-                      <LayoutGrid size={13} className="text-indigo-500" /> Tidy Members in Grid
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      fitGroupToMembers(menu.groupId)
-                      onClose()
-                    }}
-                    className={itemClass}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Shrink size={13} /> Fit Group Frame to Members
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      selectGroupMembers(menu.groupId)
-                      onClose()
-                    }}
-                    className={itemClass}
-                  >
-                    <span className="flex items-center gap-2">
-                      <MousePointerClick size={13} /> Select All Members ({memberCount})
-                    </span>
-                  </button>
-                </>
+                <div className="px-3 py-1 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 shrink-0 whitespace-nowrap">
+                    Members ({memberCount})
+                  </span>
+                  <div className="grid grid-cols-3 gap-1 flex-1 min-w-0">
+                    <button
+                      type="button"
+                      title={`Select all ${memberCount} members`}
+                      aria-label={`Select All Members (${memberCount})`}
+                      onClick={() => {
+                        selectGroupMembers(menu.groupId)
+                        onClose()
+                      }}
+                      className="px-1 py-1 min-h-6 rounded border text-[9.5px] font-semibold inline-flex items-center justify-center gap-0.5 bg-slate-50 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap cursor-pointer"
+                    >
+                      <MousePointerClick size={10} className="shrink-0" aria-hidden="true" />
+                      <span>Select</span>
+                    </button>
+                    <button
+                      type="button"
+                      title="Tidy Members in Grid"
+                      aria-label="Tidy Members in Grid"
+                      onClick={() => {
+                        tidyGroupMembers(menu.groupId)
+                        onClose()
+                      }}
+                      className="px-1 py-1 min-h-6 rounded border text-[9.5px] font-semibold inline-flex items-center justify-center gap-0.5 bg-slate-50 dark:bg-slate-800/90 text-indigo-700 dark:text-indigo-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap cursor-pointer"
+                    >
+                      <LayoutGrid size={10} className="shrink-0" aria-hidden="true" />
+                      <span>Tidy</span>
+                    </button>
+                    <button
+                      type="button"
+                      title="Fit Group Frame to Members"
+                      aria-label="Fit Group Frame to Members"
+                      onClick={() => {
+                        fitGroupToMembers(menu.groupId)
+                        onClose()
+                      }}
+                      className="px-1 py-1 min-h-6 rounded border text-[9.5px] font-semibold inline-flex items-center justify-center gap-0.5 bg-slate-50 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap cursor-pointer"
+                    >
+                      <Shrink size={10} className="shrink-0" aria-hidden="true" />
+                      <span>Fit</span>
+                    </button>
+                  </div>
+                </div>
               )}
+
               {existingGroups.length >= 2 && (
                 <>
                   <hr className="my-1 border-slate-200 dark:border-slate-700" />
@@ -2048,8 +2715,8 @@ export default function ContextMenu({
                   }}
                   className={itemClass}
                 >
-                  <span className="flex items-center gap-2">
-                    <CircleDot size={13} className="text-amber-500" /> Add Connection Point on Edge
+                  <span className="flex items-center gap-2 whitespace-nowrap">
+                    <CircleDot size={13} className="text-amber-500 shrink-0" /> Add Connection Point on Edge
                   </span>
                 </button>
               )}
@@ -2062,59 +2729,17 @@ export default function ContextMenu({
                   }}
                   className={itemClass}
                 >
-                  <span className="flex items-center gap-2">
-                    <RotateCcw size={13} className="text-amber-500" /> Restore Default Connection Points
+                  <span className="flex items-center gap-2 whitespace-nowrap">
+                    <RotateCcw size={13} className="text-amber-500 shrink-0" /> Restore Default Connection Points
                   </span>
                 </button>
               )}
-              <hr className="my-1 border-slate-200 dark:border-slate-700" />
             </>
           )}
 
-          {!isPlayerEdition && onMysterySpotlightNode && Boolean(groupNode.data.portrait) && (
-            <button
-              type="button"
-              onClick={() => {
-                onMysterySpotlightNode(menu.groupId)
-                onClose()
-              }}
-              className={itemClass}
-            >
-              <span className="flex items-center gap-2 text-purple-700 dark:text-purple-300 font-semibold">
-                <HelpCircle size={13} /> Mystery Crest Spotlight (???)
-              </span>
-            </button>
-          )}
-
-          {!isPlayerEdition && onSpotlightNode && (
-            <button
-              type="button"
-              onClick={() => {
-                onSpotlightNode(menu.groupId)
-                onClose()
-              }}
-              className={itemClass}
-            >
-              <span className="flex items-center gap-2 text-amber-700 dark:text-amber-300 font-semibold">
-                <Sparkles size={13} /> Spotlight Group on Player Screen
-              </span>
-            </button>
-          )}
-
-          {onFocusDegrees && (
-            <button
-              type="button"
-              onClick={() => {
-                onFocusDegrees(menu.groupId, 1)
-                onClose()
-              }}
-              className={itemClass}
-            >
-              <span className="flex items-center gap-2">
-                <Network size={13} className="text-blue-500" /> Focus Group Web (1 Hop)
-              </span>
-            </button>
-          )}
+          {renderNodeLorePinSection(groupNode, canModifyGroup)}
+          {renderSpotlightRow(menu.groupId, Boolean(groupNode.data.portrait), true)}
+          {renderFocusWebRow(menu.groupId)}
 
           {!isPlayerEdition && (
             <button
@@ -2125,25 +2750,26 @@ export default function ContextMenu({
               }}
               className={itemClass}
             >
-              <span className="flex items-center gap-2">
-                {isHidden ? <Eye size={13} /> : <EyeOff size={13} />}
-                {isHidden ? 'Reveal Group Frame to Players' : 'Hide Group Frame from Players'}
+              <span className="flex items-center gap-2 whitespace-nowrap">
+                {isHidden ? <Eye size={13} className="shrink-0" /> : <EyeOff size={13} className="shrink-0" />}
+                {isHidden ? 'Reveal Group to Players' : 'Hide Group from Players'}
               </span>
             </button>
           )}
 
           <button
             type="button"
+            title="Duplicate group frame and members"
             onClick={() => {
               duplicateSelection(menu.groupId)
               onClose()
             }}
             className={itemClass}
           >
-            <span className="flex items-center gap-2">
-              <Files size={13} /> Duplicate Group &amp; Members
+            <span className="flex items-center gap-2 whitespace-nowrap">
+              <Files size={13} className="shrink-0" /> Duplicate Group
             </span>
-            <span className="text-[10px] text-slate-400" aria-hidden="true">
+            <span className="text-[10px] text-slate-400 shrink-0" aria-hidden="true">
               Ctrl+D
             </span>
           </button>
@@ -2153,6 +2779,7 @@ export default function ContextMenu({
               <hr className="my-1 border-slate-200 dark:border-slate-700" />
               <button
                 type="button"
+                title="Remove group frame and keep member entities"
                 onClick={() => {
                   if (onRequestUngroup) {
                     onRequestUngroup(menu.groupId)
@@ -2163,10 +2790,10 @@ export default function ContextMenu({
                 }}
                 className={itemClass}
               >
-                <span className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100">
-                  <FolderMinus size={13} /> Ungroup (Keep Entities)
+                <span className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                  <FolderMinus size={13} className="shrink-0" /> Ungroup
                 </span>
-                <span className="text-[10px] text-slate-400" aria-hidden="true">
+                <span className="text-[10px] text-slate-400 shrink-0" aria-hidden="true">
                   Ctrl+Shift+G
                 </span>
               </button>
@@ -2177,9 +2804,9 @@ export default function ContextMenu({
                     onRequestDeleteGroupWithContents(menu.groupId)
                     onClose()
                   }}
-                  className="w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center gap-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 focus-visible:bg-red-50 dark:focus-visible:bg-red-900/30 outline-none transition-colors cursor-pointer"
+                  className="w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center gap-2 whitespace-nowrap text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 focus-visible:bg-red-50 dark:focus-visible:bg-red-900/30 outline-none transition-colors cursor-pointer"
                 >
-                  <Trash2 size={13} /> Delete Group &amp; Contents
+                  <Trash2 size={13} className="shrink-0" /> Delete Group &amp; Contents
                 </button>
               )}
             </>
@@ -2188,221 +2815,161 @@ export default function ContextMenu({
       )
     }
   } else if (menu?.mode === 'node') {
-    widthClass = 'w-60'
+    widthClass = 'w-64'
     const targetNode = nodes.find((n) => n.id === menu.nodeId)
     if (targetNode) {
-      menuLabel = `Actions for ${targetNode.data.label}`
+      const isPortalNode = targetNode.type === 'portal' || Boolean(targetNode.data?.isPortal)
       const isHidden = Boolean(targetNode.data?.isHidden)
       const isLocked = Boolean(targetNode.data?.isLocked)
-      const activeEntityBg = normalizeHexColor(targetNode.data?.bgColor)
-      const parentGroup = targetNode.data?.groupId
-        ? nodes.find((g) => g.id === targetNode.data.groupId)
-        : undefined
       const canDeleteNode = !isPlayerEdition || Boolean(targetNode.data?.isPlayerCreated)
-      bodyContent = (
-        <>
-          <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate border-b border-slate-100 dark:border-slate-700/70 mb-1">
-            {targetNode.data.label}
-          </div>
-          {renderNestedMapMenuItems(targetNode, canDeleteNode)}
-          {canDeleteNode && (
-            <div className="px-3 py-1.5 flex items-center justify-between gap-1 border-b border-slate-100 dark:border-slate-700/70 mb-0.5">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                Card Fill
-              </span>
-              <div className="flex items-center gap-1">
-                {QUICK_CARD_BG_SWATCHES.map((swatch) => {
-                  const isActive = activeEntityBg === swatch.hex.toLowerCase()
-                  const darkSwatch = isHexColorDark(swatch.hex)
-                  return (
-                    <button
-                      key={swatch.key}
-                      type="button"
-                      title={`Set ${swatch.label} card background`}
-                      aria-label={`Set ${swatch.label} card background`}
-                      aria-pressed={isActive}
-                      onClick={() => {
-                        updateNodeData(menu.nodeId, { bgColor: swatch.hex }, true)
-                        onClose()
-                      }}
-                      style={{ backgroundColor: swatch.hex }}
-                      className={`dcc-color-swatch w-4 h-4 rounded-full border shadow-sm inline-flex items-center justify-center transition-transform cursor-pointer outline-none ${
-                        isActive
-                          ? 'ring-2 ring-blue-500 border-blue-600 scale-110'
-                          : 'border-slate-400/80 dark:border-slate-500 hover:scale-110'
-                      }`}
-                    >
-                      {isActive && (
-                        <Check
-                          size={9}
-                          strokeWidth={3}
-                          className={darkSwatch ? 'text-white' : 'text-slate-900'}
-                        />
-                      )}
-                    </button>
-                  )
-                })}
-                <input
-                  type="color"
-                  title="Custom card background color"
-                  aria-label="Custom card background color"
-                  value={activeEntityBg || '#fef3c7'}
-                  onClick={(e) => e.stopPropagation()}
-                  onPointerDown={() => pushHistory(true)}
-                  onChange={(e) =>
-                    updateNodeData(menu.nodeId, { bgColor: e.target.value }, false)
-                  }
-                  className="dcc-color-swatch w-4.5 h-4.5 rounded border border-slate-300 dark:border-slate-600 cursor-pointer bg-transparent p-0"
-                />
-                {activeEntityBg && (
-                  <button
-                    type="button"
-                    title="Reset card background to default"
-                    aria-label="Reset card background to default"
-                    onClick={() => {
-                      updateNodeData(menu.nodeId, { bgColor: undefined }, true)
-                      onClose()
-                    }}
-                    className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-                  >
-                    <RotateCcw size={12} />
-                  </button>
-                )}
+
+      if (isPortalNode) {
+        menuLabel = `Portal Actions for ${targetNode.data.label}`
+        const targetSubMapId = (targetNode.data.portalTargetSubMapId || '').trim()
+        const isOvermapTarget = targetSubMapId === '__overmap__'
+        const targetSubMap =
+          !isOvermapTarget && targetSubMapId ? subMaps[targetSubMapId] : undefined
+        const isBrokenTarget = !targetSubMapId || (!isOvermapTarget && !targetSubMap)
+        const isPrivateTarget = !isOvermapTarget && Boolean(targetSubMap && !targetSubMap.playerVisible)
+        const isDmOnlyPortal = Boolean(targetNode.data.portalDmOnly)
+        const targetStatusLabel = isBrokenTarget
+          ? 'Broken Target'
+          : isOvermapTarget
+            ? 'Overmap'
+            : isPrivateTarget
+              ? 'Private'
+              : 'Public'
+        const targetStatusCls = isBrokenTarget
+          ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300'
+          : isPrivateTarget
+            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+            : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+        const destTitle = isOvermapTarget
+          ? campaignTitle || 'Overmap'
+          : targetSubMap?.title?.trim() || 'Missing Map'
+
+        bodyContent = (
+          <>
+            <div className="px-3 py-1.5 border-b border-slate-100 dark:border-slate-700/70 mb-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                  Cross-Map Portal
+                </span>
+                <span
+                  className={`px-1.5 py-0 rounded-full text-[9px] font-bold shrink-0 ${targetStatusCls}`}
+                >
+                  {targetStatusLabel}
+                </span>
+              </div>
+              <div className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate mt-0.5">
+                {targetNode.data.label}
               </div>
             </div>
-          )}
-          {!isPlayerEdition && onSpotlightNode && (
-            <button
-              type="button"
-              onClick={() => {
-                onSpotlightNode(menu.nodeId)
-                onClose()
-              }}
-              className={itemClass}
-            >
-              <span className="flex items-center gap-2 text-amber-700 dark:text-amber-300 font-semibold">
-                <Sparkles size={13} /> Spotlight on Player Screen
-              </span>
-            </button>
-          )}
-          {!isPlayerEdition && onMysterySpotlightNode && Boolean(targetNode.data?.portrait) && (
-            <button
-              type="button"
-              onClick={() => {
-                onMysterySpotlightNode(menu.nodeId)
-                onClose()
-              }}
-              className={itemClass}
-            >
-              <span className="flex items-center gap-2 text-purple-700 dark:text-purple-300 font-semibold">
-                <HelpCircle size={13} /> Mystery Spotlight (??? Art Only)
-              </span>
-            </button>
-          )}
-          {onFocusDegrees && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  onFocusDegrees(menu.nodeId, 1)
-                  onClose()
-                }}
-                className={itemClass}
-              >
-                <span className="flex items-center gap-2">
-                  <Network size={13} className="text-blue-500" /> Focus Web (1 Hop)
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onFocusDegrees(menu.nodeId, 2)
-                  onClose()
-                }}
-                className={itemClass}
-              >
-                <span className="flex items-center gap-2">
-                  <Network size={13} className="text-indigo-500" /> Focus Web (2 Hops)
-                </span>
-              </button>
-              {activeFocusDegrees !== '' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onFocusDegrees(menu.nodeId, '')
-                    onClose()
-                  }}
-                  className={itemClass}
-                >
-                  <span className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
-                    <RotateCcw size={13} /> Clear Focus Web
-                  </span>
-                </button>
-              )}
-            </>
-          )}
 
-          {canDeleteNode && (
-            <>
-              <hr className="my-1 border-slate-200 dark:border-slate-700" />
-              {renderStackingMenuItems([menu.nodeId], 'entity')}
-              <hr className="my-1 border-slate-200 dark:border-slate-700" />
-              {!isLocked && !parentGroup?.data?.isLocked && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const geom = buildNodeBorderGeometry(targetNode, edges)
-                    const created =
-                      menu.flowX !== undefined && menu.flowY !== undefined
-                        ? (() => {
-                            const proj = projectPointToNodePerimeter(
-                              menu.flowX,
-                              menu.flowY,
-                              geom,
-                              {
-                                magneticSnap: false
-                              }
-                            )
-                            return addCustomPort(menu.nodeId, {
-                              side: proj.side,
-                              offset: proj.offset
-                            })
-                          })()
-                        : addCustomPort(menu.nodeId)
-                    if (created) {
-                      window.dispatchEvent(
-                        new CustomEvent('dcc:announce', {
-                          detail: {
-                            message: `Added connection point on ${formatPerimeterAnchorDescription(created)}`
-                          }
-                        })
-                      )
+            <button
+              type="button"
+              disabled={isBrokenTarget}
+              title={isBrokenTarget ? 'Destination map is missing' : `Warp to ${destTitle}`}
+              onClick={() => {
+                window.dispatchEvent(
+                  new CustomEvent('dcc:warp-portal', {
+                    detail: {
+                      targetSubMapId,
+                      targetNodeId: targetNode.data.portalTargetNodeId
                     }
-                    onClose()
-                  }}
-                  className={itemClass}
-                >
-                  <span className="flex items-center gap-2">
-                    <CircleDot size={13} className="text-amber-500" /> Add Connection Point on Edge
-                  </span>
-                </button>
-              )}
-              {!isLocked &&
-                !parentGroup?.data?.isLocked &&
-                hasModifiedBuiltinPorts(targetNode.data, false) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      resetBuiltinPorts(menu.nodeId)
-                      onClose()
-                    }}
-                    className={itemClass}
+                  })
+                )
+                onClose()
+              }}
+              className={itemClass}
+            >
+              <span className="flex items-center gap-2 font-semibold text-indigo-600 dark:text-indigo-300 whitespace-nowrap">
+                <ArrowRight size={13} className="shrink-0" aria-hidden="true" />
+                <span>Warp to Destination Map</span>
+              </span>
+            </button>
+
+            {!isPlayerEdition && (
+              <button
+                type="button"
+                disabled={isBrokenTarget}
+                title={
+                  isBrokenTarget
+                    ? 'Cannot create return portal for missing target map'
+                    : 'Create a matching return portal on the destination map'
+                }
+                onClick={() => {
+                  createReturnPortal(targetNode.id)
+                  onClose()
+                }}
+                className={itemClass}
+              >
+                <span className="flex items-center gap-2 whitespace-nowrap">
+                  <Compass size={13} className="text-indigo-500 shrink-0" aria-hidden="true" />
+                  <span>Create Return Portal</span>
+                </span>
+              </button>
+            )}
+
+            {canDeleteNode && onRequestEditPortalNode && (
+              <button
+                type="button"
+                onClick={() => {
+                  onRequestEditPortalNode(targetNode.id)
+                  onClose()
+                }}
+                className={itemClass}
+              >
+                <span className="flex items-center gap-2 whitespace-nowrap">
+                  <Edit3 size={13} className="text-sky-500 shrink-0" aria-hidden="true" />
+                  <span>Change Destination Map…</span>
+                </span>
+              </button>
+            )}
+
+            {!isPlayerEdition && (
+              <button
+                type="button"
+                aria-pressed={isDmOnlyPortal}
+                title="Hidden from players & silences public-to-private audit warning"
+                onClick={() => {
+                  updateNodeData(
+                    targetNode.id,
+                    {
+                      portalDmOnly: !isDmOnlyPortal || undefined,
+                      ...(isDmOnlyPortal && targetNode.data.isHidden ? { isHidden: false } : {})
+                    },
+                    true
+                  )
+                  onClose()
+                }}
+                className={itemClass}
+              >
+                <span className="flex items-center gap-2 whitespace-nowrap">
+                  <EyeOff
+                    size={13}
+                    className={
+                      isDmOnlyPortal ? 'text-amber-500 shrink-0' : 'text-slate-400 shrink-0'
+                    }
+                    aria-hidden="true"
+                  />
+                  <span
+                    className={
+                      isDmOnlyPortal ? 'font-semibold text-amber-700 dark:text-amber-300' : ''
+                    }
                   >
-                    <span className="flex items-center gap-2">
-                      <RotateCcw size={13} className="text-amber-500" /> Restore Default Connection Points
-                    </span>
-                  </button>
+                    {isDmOnlyPortal ? 'DM-Only Shortcut: On' : 'Mark as DM-Only Shortcut'}
+                  </span>
+                </span>
+                {isDmOnlyPortal && (
+                  <Check size={12} className="text-amber-500 shrink-0" aria-hidden="true" />
                 )}
+              </button>
+            )}
+
+            <hr className="my-1 border-slate-200 dark:border-slate-700" />
+
+            {canDeleteNode && (
               <button
                 type="button"
                 onClick={() => {
@@ -2411,169 +2978,903 @@ export default function ContextMenu({
                 }}
                 className={itemClass}
               >
-                <span className="flex items-center gap-2">
-                  {isLocked ? <Unlock size={13} /> : <Lock size={13} />}
+                <span className="flex items-center gap-2 whitespace-nowrap">
+                  {isLocked ? <Unlock size={13} className="shrink-0" /> : <Lock size={13} className="shrink-0" />}
                   {isLocked ? 'Unlock Position' : 'Lock Position'}
                 </span>
               </button>
-              {!isLocked &&
-                !parentGroup?.data?.isLocked &&
-                (targetNode.data?.entityWidth !== undefined ||
-                  targetNode.data?.entityHeight !== undefined) && (
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                duplicateSelection(menu.nodeId)
+                onClose()
+              }}
+              className={itemClass}
+            >
+              <span className="flex items-center gap-2 whitespace-nowrap">
+                <Files size={13} className="shrink-0" /> Duplicate Portal
+              </span>
+              <span className="text-[10px] text-slate-400 shrink-0" aria-hidden="true">
+                Ctrl+D
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                copySelection(menu.nodeId)
+                onClose()
+              }}
+              className={itemClass}
+            >
+              <span className="flex items-center gap-2 whitespace-nowrap">
+                <Copy size={13} className="shrink-0" /> Copy
+              </span>
+              <span className="text-[10px] text-slate-400 shrink-0" aria-hidden="true">
+                Ctrl+C
+              </span>
+            </button>
+
+            {canDeleteNode && (
+              <button
+                type="button"
+                onClick={() => {
+                  cutSelection(menu.nodeId)
+                  onClose()
+                }}
+                className={itemClass}
+              >
+                <span className="flex items-center gap-2 whitespace-nowrap">
+                  <Scissors size={13} className="shrink-0" /> Cut
+                </span>
+                <span className="text-[10px] text-slate-400 shrink-0" aria-hidden="true">
+                  Ctrl+X
+                </span>
+              </button>
+            )}
+
+            {canDeleteNode && (
+              <>
+                <hr className="my-1 border-slate-200 dark:border-slate-700" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRequestDeleteNode(menu.nodeId)
+                    onClose()
+                  }}
+                  className="w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center gap-2 whitespace-nowrap text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 focus-visible:bg-red-50 dark:focus-visible:bg-red-900/30 outline-none transition-colors cursor-pointer"
+                >
+                  <Trash2 size={13} className="shrink-0" /> Delete Portal
+                </button>
+              </>
+            )}
+          </>
+        )
+      } else {
+        menuLabel = `Actions for ${targetNode.data.label}`
+        const activeEntityBg = normalizeHexColor(targetNode.data?.bgColor)
+        const parentGroup = targetNode.data?.groupId
+          ? nodes.find((g) => g.id === targetNode.data.groupId)
+          : undefined
+        bodyContent = (
+          <>
+            <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate border-b border-slate-100 dark:border-slate-700/70 mb-1">
+              {targetNode.data.label}
+            </div>
+            {renderNestedMapMenuItems(targetNode, canDeleteNode)}
+            {canDeleteNode && (
+              <div className="px-3 py-1 flex items-center justify-between gap-1">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 shrink-0">
+                  Card Fill
+                </span>
+                <div className="flex items-center gap-1">
+                  {QUICK_CARD_BG_SWATCHES.map((swatch) => {
+                    const isActive = activeEntityBg === swatch.hex.toLowerCase()
+                    const darkSwatch = isHexColorDark(swatch.hex)
+                    return (
+                      <button
+                        key={swatch.key}
+                        type="button"
+                        title={`Set ${swatch.label} card background`}
+                        aria-label={`Set ${swatch.label} card background`}
+                        aria-pressed={isActive}
+                        onClick={() => {
+                          updateNodeData(menu.nodeId, { bgColor: swatch.hex }, true)
+                          onClose()
+                        }}
+                        style={{ backgroundColor: swatch.hex }}
+                        className={`dcc-color-swatch w-4 h-4 rounded-full border shadow-sm inline-flex items-center justify-center transition-transform cursor-pointer outline-none ${
+                          isActive
+                            ? 'ring-2 ring-blue-500 border-blue-600 scale-110'
+                            : 'border-slate-400/80 dark:border-slate-500 hover:scale-110'
+                        }`}
+                      >
+                        {isActive && (
+                          <Check
+                            size={9}
+                            strokeWidth={3}
+                            className={darkSwatch ? 'text-white' : 'text-slate-900'}
+                          />
+                        )}
+                      </button>
+                    )
+                  })}
+                  <input
+                    type="color"
+                    title="Custom card background color"
+                    aria-label="Custom card background color"
+                    value={activeEntityBg || '#fef3c7'}
+                    onClick={(e) => e.stopPropagation()}
+                    onPointerDown={() => pushHistory(true)}
+                    onChange={(e) =>
+                      updateNodeData(menu.nodeId, { bgColor: e.target.value }, false)
+                    }
+                    className="dcc-color-swatch w-4.5 h-4.5 rounded border border-slate-300 dark:border-slate-600 cursor-pointer bg-transparent p-0"
+                  />
+                  {activeEntityBg && (
+                    <button
+                      type="button"
+                      title="Reset card background to default"
+                      aria-label="Reset card background to default"
+                      onClick={() => {
+                        updateNodeData(menu.nodeId, { bgColor: undefined }, true)
+                        onClose()
+                      }}
+                      className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                    >
+                      <RotateCcw size={12} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            {renderNodeLorePinSection(targetNode, canDeleteNode)}
+            {renderSpotlightRow(menu.nodeId, Boolean(targetNode.data?.portrait), false)}
+            {renderFocusWebRow(menu.nodeId)}
+
+            {canDeleteNode && (
+              <>
+                <hr className="my-1 border-slate-200 dark:border-slate-700" />
+                {renderStackingMenuItems([menu.nodeId], 'entity')}
+                <hr className="my-1 border-slate-200 dark:border-slate-700" />
+                {!isLocked && !parentGroup?.data?.isLocked && (
                   <button
                     type="button"
                     onClick={() => {
-                      resetEntitySize([menu.nodeId])
+                      const geom = buildNodeBorderGeometry(targetNode, edges)
+                      const created =
+                        menu.flowX !== undefined && menu.flowY !== undefined
+                          ? (() => {
+                              const proj = projectPointToNodePerimeter(
+                                menu.flowX,
+                                menu.flowY,
+                                geom,
+                                {
+                                  magneticSnap: false
+                                }
+                              )
+                              return addCustomPort(menu.nodeId, {
+                                side: proj.side,
+                                offset: proj.offset
+                              })
+                            })()
+                          : addCustomPort(menu.nodeId)
+                      if (created) {
+                        window.dispatchEvent(
+                          new CustomEvent('dcc:announce', {
+                            detail: {
+                              message: `Added connection point on ${formatPerimeterAnchorDescription(created)}`
+                            }
+                          })
+                        )
+                      }
                       onClose()
                     }}
                     className={itemClass}
                   >
-                    <span className="flex items-center gap-2">
-                      <RotateCcw size={13} /> Reset Card Size (Auto)
+                    <span className="flex items-center gap-2 whitespace-nowrap">
+                      <CircleDot size={13} className="text-amber-500 shrink-0" /> Add Connection Point on Edge
                     </span>
                   </button>
                 )}
-            </>
-          )}
+                {!isLocked &&
+                  !parentGroup?.data?.isLocked &&
+                  hasModifiedBuiltinPorts(targetNode.data, false) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetBuiltinPorts(menu.nodeId)
+                        onClose()
+                      }}
+                      className={itemClass}
+                    >
+                      <span className="flex items-center gap-2 whitespace-nowrap">
+                        <RotateCcw size={13} className="text-amber-500 shrink-0" /> Restore Default Connection Points
+                      </span>
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleNodeLock([menu.nodeId], !isLocked)
+                    onClose()
+                  }}
+                  className={itemClass}
+                >
+                  <span className="flex items-center gap-2 whitespace-nowrap">
+                    {isLocked ? <Unlock size={13} className="shrink-0" /> : <Lock size={13} className="shrink-0" />}
+                    {isLocked ? 'Unlock Position' : 'Lock Position'}
+                  </span>
+                </button>
+                {!isLocked &&
+                  !parentGroup?.data?.isLocked &&
+                  (targetNode.data?.entityWidth !== undefined ||
+                    targetNode.data?.entityHeight !== undefined) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetEntitySize([menu.nodeId])
+                        onClose()
+                      }}
+                      className={itemClass}
+                    >
+                      <span className="flex items-center gap-2 whitespace-nowrap">
+                        <RotateCcw size={13} className="shrink-0" /> Reset Card Size (Auto)
+                      </span>
+                    </button>
+                  )}
+              </>
+            )}
 
-          {parentGroup ? (
-            <>
-              {onSelectNode && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSelectNode(parentGroup.id)
-                    onClose()
-                  }}
-                  className={itemClass}
-                >
-                  <span className="flex items-center gap-2 truncate">
-                    <FolderKanban size={13} className="text-amber-600 shrink-0" />
-                    <span className="truncate">Select Group &ldquo;{parentGroup.data.label}&rdquo;</span>
-                  </span>
-                </button>
-              )}
-              {canDeleteNode && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    assignNodesToGroup([menu.nodeId], undefined)
-                    onClose()
-                  }}
-                  className={itemClass}
-                >
-                  <span className="flex items-center gap-2">
-                    <FolderMinus size={13} /> Remove from Group
-                  </span>
-                </button>
-              )}
-            </>
-          ) : (
-            canDeleteNode &&
-            existingGroups.length > 0 && (
+            {parentGroup ? (
               <>
-                {existingGroups.slice(0, 3).map((g) => (
+                {onSelectNode && (
                   <button
-                    key={g.id}
                     type="button"
                     onClick={() => {
-                      assignNodesToGroup([menu.nodeId], g.id)
+                      onSelectNode(parentGroup.id)
                       onClose()
                     }}
                     className={itemClass}
                   >
                     <span className="flex items-center gap-2 truncate">
                       <FolderKanban size={13} className="text-amber-600 shrink-0" />
-                      <span className="truncate">Add to &ldquo;{g.data.label}&rdquo;</span>
+                      <span className="truncate">Select Group &ldquo;{parentGroup.data.label}&rdquo;</span>
                     </span>
                   </button>
-                ))}
+                )}
+                {canDeleteNode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      assignNodesToGroup([menu.nodeId], undefined)
+                      onClose()
+                    }}
+                    className={itemClass}
+                  >
+                    <span className="flex items-center gap-2 whitespace-nowrap">
+                      <FolderMinus size={13} className="shrink-0" /> Remove from Group
+                    </span>
+                  </button>
+                )}
               </>
-            )
-          )}
+            ) : (
+              canDeleteNode &&
+              existingGroups.length > 0 && (
+                <>
+                  {existingGroups.slice(0, 3).map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => {
+                        assignNodesToGroup([menu.nodeId], g.id)
+                        onClose()
+                      }}
+                      className={itemClass}
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        <FolderKanban size={13} className="text-amber-600 shrink-0" />
+                        <span className="truncate">Add to &ldquo;{g.data.label}&rdquo;</span>
+                      </span>
+                    </button>
+                  ))}
+                </>
+              )
+            )}
 
-          <button
-            type="button"
-            onClick={() => {
-              duplicateSelection(menu.nodeId)
-              onClose()
-            }}
-            className={itemClass}
-          >
-            <span className="flex items-center gap-2">
-              <Files size={13} /> {isPlayerEdition ? 'Duplicate as Theory Pin' : 'Duplicate'}
-            </span>
-            <span className="text-[10px] text-slate-400" aria-hidden="true">
-              Ctrl+D
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              copySelection(menu.nodeId)
-              onClose()
-            }}
-            className={itemClass}
-          >
-            <span className="flex items-center gap-2">
-              <Copy size={13} /> Copy
-            </span>
-            <span className="text-[10px] text-slate-400" aria-hidden="true">
-              Ctrl+C
-            </span>
-          </button>
-          {!isPlayerEdition && (
             <button
               type="button"
               onClick={() => {
-                updateNodeData(menu.nodeId, { isHidden: !isHidden }, true)
+                duplicateSelection(menu.nodeId)
                 onClose()
               }}
               className={itemClass}
             >
-              <span className="flex items-center gap-2">
-                {isHidden ? <Eye size={13} /> : <EyeOff size={13} />}
-                {isHidden ? 'Reveal to Players' : 'Hide from Players'}
+              <span className="flex items-center gap-2 whitespace-nowrap">
+                <Files size={13} className="shrink-0" /> {isPlayerEdition ? 'Duplicate as Theory Pin' : 'Duplicate'}
+              </span>
+              <span className="text-[10px] text-slate-400 shrink-0" aria-hidden="true">
+                Ctrl+D
               </span>
             </button>
-          )}
-          {canDeleteNode && (
-            <>
-              <hr className="my-1 border-slate-200 dark:border-slate-700" />
+            <button
+              type="button"
+              onClick={() => {
+                copySelection(menu.nodeId)
+                onClose()
+              }}
+              className={itemClass}
+            >
+              <span className="flex items-center gap-2 whitespace-nowrap">
+                <Copy size={13} className="shrink-0" /> Copy
+              </span>
+              <span className="text-[10px] text-slate-400 shrink-0" aria-hidden="true">
+                Ctrl+C
+              </span>
+            </button>
+            {canDeleteNode && (
               <button
                 type="button"
                 onClick={() => {
-                  onRequestDeleteNode(menu.nodeId)
+                  cutSelection(menu.nodeId)
                   onClose()
                 }}
-                className="w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center gap-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 focus-visible:bg-red-50 dark:focus-visible:bg-red-900/30 outline-none transition-colors cursor-pointer"
+                className={itemClass}
               >
-                <Trash2 size={13} /> {isPlayerEdition ? 'Delete Theory Pin' : 'Delete Entity'}
+                <span className="flex items-center gap-2 whitespace-nowrap">
+                  <Scissors size={13} className="shrink-0" /> Cut
+                </span>
+                <span className="text-[10px] text-slate-400 shrink-0" aria-hidden="true">
+                  Ctrl+X
+                </span>
               </button>
-            </>
-          )}
-        </>
-      )
+            )}
+            {!isPlayerEdition && (
+              <button
+                type="button"
+                onClick={() => {
+                  updateNodeData(menu.nodeId, { isHidden: !isHidden }, true)
+                  onClose()
+                }}
+                className={itemClass}
+              >
+                <span className="flex items-center gap-2 whitespace-nowrap">
+                  {isHidden ? <Eye size={13} className="shrink-0" /> : <EyeOff size={13} className="shrink-0" />}
+                  {isHidden ? 'Reveal to Players' : 'Hide from Players'}
+                </span>
+              </button>
+            )}
+            {canDeleteNode && (
+              <>
+                <hr className="my-1 border-slate-200 dark:border-slate-700" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRequestDeleteNode(menu.nodeId)
+                    onClose()
+                  }}
+                  className="w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center gap-2 whitespace-nowrap text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 focus-visible:bg-red-50 dark:focus-visible:bg-red-900/30 outline-none transition-colors cursor-pointer"
+                >
+                  <Trash2 size={13} className="shrink-0" /> {isPlayerEdition ? 'Delete Theory Pin' : 'Delete Entity'}
+                </button>
+              </>
+            )}
+          </>
+        )
+      }
     }
   } else if (menu?.mode === 'edge') {
     const targetEdge = edges.find((e) => e.id === menu.edgeId)
     if (targetEdge) {
-      widthClass = 'w-56'
-      menuLabel = `Actions for ${targetEdge.data?.label || 'Connection'}`
-      const isHidden = Boolean(targetEdge.data?.isHidden)
-      const hasWaypoints = Boolean(targetEdge.data?.waypoints?.length)
+      widthClass = 'w-[284px]'
+      const edgeData = targetEdge.data || {}
+      menuLabel = `Actions for ${edgeData.label || 'Connection'}`
+      const isHidden = Boolean(edgeData.isHidden)
+      const hasWaypoints = Boolean(edgeData.waypoints?.length)
+      const hasManualLabelPos =
+        (edgeData.labelPos?.x || 0) !== 0 || (edgeData.labelPos?.y || 0) !== 0
       const hasCustomEndpoints = Boolean(
-        targetEdge.data?.sourceAnchor ||
-          targetEdge.data?.targetAnchor ||
+        edgeData.sourceAnchor ||
+          edgeData.targetAnchor ||
+          edgeData.sourceLoreSection ||
+          edgeData.targetLoreSection ||
           targetEdge.sourceHandle?.startsWith('cp-') ||
           targetEdge.targetHandle?.startsWith('cp-')
       )
-      const canModifyEdge = !isPlayerEdition || Boolean(targetEdge.data?.isPlayerCreated)
+      const hasLabelOrVerb = Boolean(edgeData.label?.trim() || edgeData.metaVerb)
+      const canModifyEdge = !isPlayerEdition || Boolean(edgeData.isPlayerCreated)
+      const edgeProxyParentId = makeEdgeProxyParentId(menu.edgeId)
+      const curDirection: EdgeDirection = edgeData.direction || 'none'
+      const curLineStyle = edgeData.lineStyle || 'solid'
+      const curPathStyle = edgeData.pathStyle || 'smooth'
+      const curColor = edgeData.color || '#94a3b8'
+      const resolveEndpointLabel = (endpointId: string, loreSection?: LoreSectionKey) => {
+        let baseLabel = 'Entity'
+        if (endpointId.startsWith('proxy-')) {
+          const parentEdge = edges.find((e) => e.id === endpointId.slice(6))
+          baseLabel =
+            parentEdge?.data?.label?.trim() ||
+            getMetaLinkVerbSpec(parentEdge?.data?.metaVerb, customMetaVerbs)?.label ||
+            'Label Anchor'
+        } else {
+          baseLabel = nodes.find((n) => n.id === endpointId)?.data?.label || 'Entity'
+        }
+        return loreSection
+          ? `${baseLabel} · ${LORE_SECTION_META[loreSection].shortLabel}`
+          : baseLabel
+      }
+      const sourceDisplayLabel = resolveEndpointLabel(
+        targetEdge.source,
+        edgeData.sourceLoreSection
+      )
+      const targetDisplayLabel = resolveEndpointLabel(
+        targetEdge.target,
+        edgeData.targetLoreSection
+      )
+      const lorePinSections: LoreSectionKey[] = !isPlayerEdition
+        ? ['public', 'rumors', 'party', 'dm']
+        : canModifyEdge
+          ? ['public', 'rumors', 'party']
+          : ['party']
+      const visiblePortalLinks = (edgeData.portalLinks || []).filter(
+        (pl) =>
+          !(isPlayerEdition && pl.dmOnly) &&
+          (!isPlayerEdition ||
+            pl.targetSubMapId === '__overmap__' ||
+            subMaps[pl.targetSubMapId]?.playerVisible !== false)
+      )
+      const allMetaVerbs = getAllMetaLinkVerbs(customMetaVerbs)
+      const hasAnyReset =
+        hasManualLabelPos ||
+        (hasLabelOrVerb && hasModifiedLabelBuiltinPorts(edgeData)) ||
+        hasWaypoints ||
+        hasCustomEndpoints
+
       bodyContent = (
         <>
-          <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate border-b border-slate-100 dark:border-slate-700/70 mb-1">
-            {targetEdge.data?.label || 'Connection'}
+          {/* Header: Inline Label Input + DM Secret Pill + Source -> Target + Flip */}
+          <div className="border-b border-slate-100 dark:border-slate-700/70 mb-0.5">
+            <div className="px-2.5 pt-1.5 pb-1 flex items-center justify-between gap-1.5">
+              {canModifyEdge ? (
+                <input
+                  ref={edgeLabelInputRef}
+                  type="text"
+                  aria-label="Connection label"
+                  placeholder="Label connection…"
+                  value={edgeLabelDraft}
+                  onFocus={() => {
+                    edgeLabelHistoryPushedRef.current = false
+                  }}
+                  onBlur={() => {
+                    edgeLabelHistoryPushedRef.current = false
+                  }}
+                  onChange={(e) => {
+                    const nextVal = e.target.value
+                    setEdgeLabelDraft(nextVal)
+                    if (!edgeLabelHistoryPushedRef.current) {
+                      pushHistory(true)
+                      edgeLabelHistoryPushedRef.current = true
+                    }
+                    updateEdgeData(menu.edgeId, { label: nextVal }, false)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      e.nativeEvent.stopImmediatePropagation()
+                      edgeLabelHistoryPushedRef.current = false
+                      requestAnimationFrame(() => onClose())
+                    }
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  title="Type to rename connection (Enter to close)"
+                  className="flex-1 min-w-0 bg-transparent hover:bg-slate-100/80 dark:hover:bg-slate-800/80 focus:bg-white dark:focus:bg-slate-900 border border-transparent hover:border-slate-200 dark:hover:border-slate-700 focus:border-blue-500 rounded px-1.5 py-0.5 text-xs font-bold text-slate-800 dark:text-slate-100 placeholder-slate-400 outline-none transition-colors"
+                />
+              ) : (
+                <span className="flex-1 min-w-0 px-1 py-0.5 text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                  {edgeData.label || 'Connection'}
+                </span>
+              )}
+              {!isPlayerEdition && (
+                <button
+                  type="button"
+                  aria-pressed={isHidden}
+                  title={isHidden ? 'Reveal connection to Players' : 'Hide connection from Players (DM Secret)'}
+                  onClick={() => updateEdgeData(menu.edgeId, { isHidden: !isHidden }, true)}
+                  className={`px-1.5 py-0.5 rounded border text-[9.5px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
+                    isHidden
+                      ? 'bg-amber-500 text-slate-950 border-amber-400'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:text-slate-800 dark:hover:text-white'
+                  }`}
+                >
+                  <EyeOff size={10} aria-hidden="true" />
+                  <span>{isHidden ? 'DM Hidden' : 'Secret'}</span>
+                </button>
+              )}
+            </div>
+            <div className="px-2.5 pb-1.5 flex items-center justify-between gap-1.5">
+              <div
+                title={`${sourceDisplayLabel} → ${targetDisplayLabel}`}
+                className="flex items-center gap-1 min-w-0 flex-1 text-[10px] text-slate-500 dark:text-slate-400"
+              >
+                <span className="truncate max-w-[100px]">{sourceDisplayLabel}</span>
+                <ArrowRight size={10} className="shrink-0 opacity-70" aria-hidden="true" />
+                <span className="truncate max-w-[100px]">{targetDisplayLabel}</span>
+              </div>
+              {canModifyEdge && (
+                <button
+                  type="button"
+                  title="Swap Source & Target"
+                  onClick={() => reverseEdgeDirection(menu.edgeId)}
+                  className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/90 hover:bg-sky-50 dark:hover:bg-slate-700 text-[9.5px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
+                >
+                  <ArrowLeftRight size={10} aria-hidden="true" />
+                  <span>Flip</span>
+                </button>
+              )}
+            </div>
           </div>
+
+          {/* Quick Style: Color, Direction, Line Style, Curve Style */}
+          {canModifyEdge && (
+            <div className="px-2.5 py-1.5 border-b border-slate-100 dark:border-slate-700/70 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+                  Style
+                </span>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <span className="text-[9.5px] font-mono text-slate-400 uppercase">
+                    {curColor}
+                  </span>
+                  <input
+                    type="color"
+                    aria-label="Connection line color"
+                    title="Change connection line color"
+                    value={normalizeHexColor(curColor) || '#94a3b8'}
+                    onClick={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => {
+                      e.stopPropagation()
+                      pushHistory(true)
+                    }}
+                    onChange={(e) =>
+                      updateEdgeData(
+                        menu.edgeId,
+                        { color: e.target.value, preset: undefined },
+                        false
+                      )
+                    }
+                    className="dcc-color-swatch w-5 h-4 rounded border border-slate-300 dark:border-slate-600 cursor-pointer bg-transparent p-0"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-4 gap-1" role="group" aria-label="Arrow direction">
+                {(
+                  [
+                    { val: 'none', text: '—', label: 'No arrowhead' },
+                    { val: 'forward', text: 'A → B', label: 'Arrow A to B' },
+                    { val: 'reverse', text: 'A ← B', label: 'Arrow B to A' },
+                    { val: 'bidirectional', text: 'A ↔ B', label: 'Bidirectional arrows' }
+                  ] as Array<{ val: EdgeDirection; text: string; label: string }>
+                ).map((opt) => {
+                  const active = curDirection === opt.val
+                  return (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      aria-label={opt.label}
+                      aria-pressed={active}
+                      onClick={() => updateEdgeData(menu.edgeId, { direction: opt.val }, true)}
+                      className={`py-0.5 min-h-6 rounded border text-[10px] font-semibold cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-blue-600 text-white border-blue-500'
+                          : 'bg-slate-50 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      {opt.text}
+                    </button>
+                  )
+                })}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <div className="grid grid-cols-3 gap-0.5 flex-1" role="group" aria-label="Line style">
+                  {(['solid', 'dashed', 'dotted'] as const).map((lineKey) => {
+                    const active = curLineStyle === lineKey
+                    return (
+                      <button
+                        key={lineKey}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() =>
+                          updateEdgeData(
+                            menu.edgeId,
+                            { lineStyle: lineKey, preset: undefined },
+                            true
+                          )
+                        }
+                        className={`px-1 py-0.5 min-h-6 rounded border text-[9.5px] font-semibold capitalize cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-blue-600 text-white border-blue-500'
+                            : 'bg-slate-50 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {lineKey}
+                      </button>
+                    )
+                  })}
+                </div>
+                <div className="grid grid-cols-2 gap-0.5 w-[104px] shrink-0" role="group" aria-label="Curve style">
+                  {(['smooth', 'straight'] as const).map((pathKey) => {
+                    const active = curPathStyle === pathKey
+                    return (
+                      <button
+                        key={pathKey}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => updateEdgeData(menu.edgeId, { pathStyle: pathKey }, true)}
+                        className={`px-1 py-0.5 min-h-6 rounded border text-[9.5px] font-semibold capitalize cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-blue-600 text-white border-blue-500'
+                            : 'bg-slate-50 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {pathKey}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Untruncated Wire Style Preset Chips */}
+          {canModifyEdge && connectionPresets.length > 0 && (
+            <div className="px-2.5 py-1.5 border-b border-slate-100 dark:border-slate-700/70 flex flex-col gap-1">
+              <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+                Wire Style (Presets)
+              </span>
+              <div className="flex flex-wrap gap-1">
+                {connectionPresets.map((preset) => {
+                  const active = edgeData.preset === preset.label
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      aria-pressed={active}
+                      title={`Apply preset "${preset.label}"`}
+                      onClick={() => {
+                        const currentTrimmed = (edgeData.label || '').trim()
+                        const shouldReplaceLabel =
+                          !currentTrimmed ||
+                          connectionPresets.some(
+                            (p) => p.label.toLowerCase() === currentTrimmed.toLowerCase()
+                          )
+                        const nextLabel = shouldReplaceLabel ? preset.label : edgeData.label
+                        const nextDirection: EdgeDirection = edgeData.metaVerb
+                          ? preset.direction && preset.direction !== 'none'
+                            ? preset.direction
+                            : 'forward'
+                          : preset.direction || 'none'
+                        updateEdgeData(
+                          menu.edgeId,
+                          {
+                            label: nextLabel,
+                            preset: preset.label,
+                            color: preset.color,
+                            lineStyle: preset.lineStyle,
+                            thickness: preset.thickness,
+                            direction: nextDirection
+                          },
+                          true
+                        )
+                        if (shouldReplaceLabel) {
+                          setEdgeLabelDraft(preset.label)
+                        }
+                      }}
+                      className={`px-1.5 py-0.5 rounded border text-[9.5px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-blue-600 text-white border-blue-500'
+                          : 'bg-slate-50 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: active ? '#ffffff' : preset.color }}
+                      />
+                      <span className="truncate max-w-24">{preset.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Semantic Verb Chips (DM-only, Sync Style Toggle, Click Active to Clear) */}
+          {canModifyEdge && !isPlayerEdition && (
+            <div className="px-2.5 py-1.5 border-b border-slate-100 dark:border-slate-700/70 flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-300">
+                  Semantic Verb
+                </span>
+                <div className="flex items-center gap-2">
+                  <label
+                    className="inline-flex items-center gap-1 text-[9.5px] font-medium text-slate-500 dark:text-slate-300 cursor-pointer select-none"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={edgeSyncVerbStyle}
+                      onChange={(e) => setEdgeSyncVerbStyle(e.target.checked)}
+                      onClick={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className="rounded border-purple-300 dark:border-purple-700 accent-purple-600 w-3 h-3"
+                    />
+                    <span>Sync style</span>
+                  </label>
+                  {edgeData.metaVerb && (
+                    <button
+                      type="button"
+                      onClick={() => updateEdgeData(menu.edgeId, { metaVerb: undefined }, true)}
+                      className="text-[9.5px] font-semibold text-purple-600 dark:text-purple-300 hover:underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {allMetaVerbs.map((spec) => {
+                  const active = edgeData.metaVerb === spec.verb
+                  return (
+                    <button
+                      key={spec.verb}
+                      type="button"
+                      aria-pressed={active}
+                      title={active ? `Remove "${spec.label}" verb` : spec.description}
+                      onClick={() => {
+                        if (active) {
+                          updateEdgeData(menu.edgeId, { metaVerb: undefined }, true)
+                          return
+                        }
+                        updateEdgeData(
+                          menu.edgeId,
+                          {
+                            metaVerb: spec.verb,
+                            ...(edgeSyncVerbStyle
+                              ? {
+                                  color: spec.color,
+                                  lineStyle: spec.lineStyle,
+                                  direction: 'forward'
+                                }
+                              : curDirection === 'none'
+                                ? { direction: 'forward' }
+                                : {})
+                          },
+                          true
+                        )
+                      }}
+                      className={`px-1.5 py-0.5 rounded border text-[9.5px] font-bold inline-flex items-center gap-0.5 cursor-pointer transition-colors ${
+                        active
+                          ? 'text-white'
+                          : 'bg-slate-50 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                      }`}
+                      style={
+                        active
+                          ? { backgroundColor: spec.color, borderColor: spec.color }
+                          : { borderLeftWidth: 2.5, borderLeftColor: spec.color }
+                      }
+                    >
+                      <span aria-hidden="true">{spec.shortSymbol}</span>
+                      <span>{spec.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Pin Lore Box Pills */}
+          <div className="px-2.5 py-1.5 border-b border-slate-100 dark:border-slate-700/70 flex flex-col gap-1">
+            <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+              Pin Lore Box
+            </span>
+            <div
+              className={`grid gap-1 ${
+                lorePinSections.length >= 4
+                  ? 'grid-cols-2'
+                  : lorePinSections.length === 3
+                    ? 'grid-cols-3'
+                    : lorePinSections.length === 2
+                      ? 'grid-cols-2'
+                      : 'grid-cols-1'
+              }`}
+            >
+              {lorePinSections.map((sec) => {
+                const pinned = isEdgeLoreCalloutVisible(targetEdge, sec, isPlayerEdition)
+                const hasNote = Boolean(
+                  sec === 'public'
+                    ? edgeData.publicNotes?.trim()
+                    : sec === 'rumors'
+                      ? edgeData.rumorsNotes?.trim()
+                      : sec === 'party'
+                        ? edgeData.partyNotes?.trim()
+                        : edgeData.dmNotes?.trim()
+                )
+                const SecIcon =
+                  sec === 'public'
+                    ? Globe
+                    : sec === 'rumors'
+                      ? MessageCircleQuestion
+                      : sec === 'party'
+                        ? MessageSquareText
+                        : VenetianMask
+                const secLabel =
+                  sec === 'public'
+                    ? 'Public'
+                    : sec === 'rumors'
+                      ? 'Rumors'
+                      : sec === 'party'
+                        ? 'Party'
+                        : 'DM Secret'
+                const activeCls =
+                  sec === 'public'
+                    ? 'bg-sky-600 text-white border-sky-500'
+                    : sec === 'rumors'
+                      ? 'bg-teal-600 text-white border-teal-500'
+                      : sec === 'party'
+                        ? 'bg-indigo-600 text-white border-indigo-500'
+                        : 'bg-amber-500 text-slate-950 border-amber-400'
+                const dotCls =
+                  sec === 'public'
+                    ? pinned
+                      ? 'bg-white'
+                      : 'bg-sky-500'
+                    : sec === 'rumors'
+                      ? pinned
+                        ? 'bg-white'
+                        : 'bg-teal-500'
+                      : sec === 'party'
+                        ? pinned
+                          ? 'bg-white'
+                          : 'bg-indigo-500'
+                        : pinned
+                          ? 'bg-slate-900'
+                          : 'bg-amber-500'
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    aria-pressed={pinned}
+                    title={
+                      pinned
+                        ? `Unpin ${secLabel} Lore Box from map`
+                        : `Pin ${secLabel} Lore Box onto map`
+                    }
+                    onClick={() => toggleLoreCallout(edgeProxyParentId, sec)}
+                    className={`px-1.5 py-1 min-h-6 rounded border text-[9.5px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                      pinned
+                        ? activeCls
+                        : 'bg-slate-50 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <SecIcon size={11} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">{secLabel}</span>
+                    {hasNote && (
+                      <span
+                        aria-hidden="true"
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotCls}`}
+                      />
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* One-Shot Canvas Actions */}
           {!isPlayerEdition && onSpotlightEdge && (
             <button
               type="button"
@@ -2593,18 +3894,6 @@ export default function ContextMenu({
               <button
                 type="button"
                 onClick={() => {
-                  reverseEdgeDirection(menu.edgeId)
-                  onClose()
-                }}
-                className={itemClass}
-              >
-                <span className="flex items-center gap-2">
-                  <ArrowLeftRight size={13} /> Reverse Direction
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
                   addWaypoint(menu.edgeId, menu.flowX, menu.flowY)
                   onClose()
                 }}
@@ -2614,7 +3903,21 @@ export default function ContextMenu({
                   <GitCommitHorizontal size={13} /> Add Anchor Point Here
                 </span>
               </button>
-              {targetEdge.data?.label && (
+              {hasLabelOrVerb && onStartAttachMetaLink && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onStartAttachMetaLink(menu.edgeId)
+                    onClose()
+                  }}
+                  className={itemClass}
+                >
+                  <span className="flex items-center gap-2">
+                    <Link2 size={13} className="text-sky-500" /> Attach Meta-Link / Influence Here…
+                  </span>
+                </button>
+              )}
+              {hasLabelOrVerb && (
                 <button
                   type="button"
                   onClick={() => {
@@ -2628,7 +3931,79 @@ export default function ContextMenu({
                   </span>
                 </button>
               )}
-              {targetEdge.data?.label && hasModifiedLabelBuiltinPorts(targetEdge.data) && (
+            </>
+          )}
+
+          {/* Existing Portal Quick-Jump Chips + Add Portal */}
+          {visiblePortalLinks.length > 0 && (
+            <div className="px-2.5 py-1 flex flex-wrap gap-1 border-t border-slate-100 dark:border-slate-700/70 mt-0.5">
+              {visiblePortalLinks.map((pl) => {
+                const sm =
+                  pl.targetSubMapId !== '__overmap__' ? subMaps[pl.targetSubMapId] : undefined
+                const titleText =
+                  pl.label ||
+                  (pl.targetSubMapId === '__overmap__'
+                    ? 'Overmap'
+                    : sm?.title || pl.targetSubMapId)
+                return (
+                  <button
+                    key={pl.id}
+                    type="button"
+                    title={`Jump to ${titleText}`}
+                    onClick={() => {
+                      window.dispatchEvent(
+                        new CustomEvent('dcc:warp-portal', {
+                          detail: {
+                            targetSubMapId: pl.targetSubMapId,
+                            targetNodeId: pl.targetNodeId
+                          }
+                        })
+                      )
+                      onClose()
+                    }}
+                    className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200 dark:border-indigo-700/70 text-[10px] font-semibold text-indigo-700 dark:text-indigo-200 inline-flex items-center gap-1 cursor-pointer max-w-full"
+                  >
+                    <ArrowUpRight size={10} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">{titleText}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          {canModifyEdge && !isPlayerEdition && onRequestAddPortalChip && (
+            <button
+              type="button"
+              onClick={() => {
+                onRequestAddPortalChip({ kind: 'edge', id: menu.edgeId })
+                onClose()
+              }}
+              className={itemClass}
+            >
+              <span className="flex items-center gap-2">
+                <Compass size={13} className="text-indigo-500" /> Add Portal Chip to Sub-Map…
+              </span>
+            </button>
+          )}
+
+          {/* Conditional Resets */}
+          {canModifyEdge && hasAnyReset && (
+            <>
+              <hr className="my-1 border-slate-200 dark:border-slate-700" />
+              {hasManualLabelPos && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateEdgeData(menu.edgeId, { labelPos: undefined }, true)
+                    onClose()
+                  }}
+                  className={itemClass}
+                >
+                  <span className="flex items-center gap-2">
+                    <RotateCcw size={13} className="text-amber-500" /> Reset Label Position
+                  </span>
+                </button>
+              )}
+              {hasLabelOrVerb && hasModifiedLabelBuiltinPorts(edgeData) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -2672,86 +4047,33 @@ export default function ContextMenu({
               )}
             </>
           )}
-          {!isPlayerEdition && (
+
+          {/* Footer */}
+          <hr className="my-1 border-slate-200 dark:border-slate-700" />
+          {canModifyEdge ? (
             <button
               type="button"
               onClick={() => {
-                updateEdgeData(menu.edgeId, { isHidden: !isHidden }, true)
+                onRequestDeleteEdge(menu.edgeId)
+                onClose()
+              }}
+              className="w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center gap-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 focus-visible:bg-red-50 dark:focus-visible:bg-red-900/30 outline-none transition-colors cursor-pointer"
+            >
+              <Trash2 size={13} /> {isPlayerEdition ? 'Delete Theory Link' : 'Delete Connection'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                onSelectEdge?.(menu.edgeId)
                 onClose()
               }}
               className={itemClass}
             >
-              <span className="flex items-center gap-2">
-                {isHidden ? <Eye size={13} /> : <EyeOff size={13} />}
-                {isHidden ? 'Reveal to Players' : 'Hide from Players'}
+              <span className="flex items-center gap-2 text-indigo-700 dark:text-indigo-300 font-semibold">
+                <MessageSquareText size={13} /> Open Party Notes in Inspector
               </span>
             </button>
-          )}
-
-          {canModifyEdge && connectionPresets.length > 0 && (
-            <>
-              <hr className="my-1 border-slate-200 dark:border-slate-700" />
-              <div className="px-3 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Apply Preset
-              </div>
-              {connectionPresets.slice(0, 6).map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() => {
-                    const currentTrimmed = (targetEdge.data?.label || '').trim()
-                    const shouldReplaceLabel =
-                      !currentTrimmed ||
-                      connectionPresets.some(
-                        (p) => p.label.toLowerCase() === currentTrimmed.toLowerCase()
-                      )
-                    updateEdgeData(
-                      menu.edgeId,
-                      {
-                        label: shouldReplaceLabel ? preset.label : targetEdge.data?.label,
-                        preset: preset.label,
-                        color: preset.color,
-                        lineStyle: preset.lineStyle,
-                        thickness: preset.thickness,
-                        direction: preset.direction || 'none'
-                      },
-                      true
-                    )
-                    onClose()
-                  }}
-                  className={itemClass}
-                >
-                  <span className="flex items-center gap-2 truncate">
-                    <span
-                      className="w-3 h-3 rounded-full shrink-0"
-                      style={{ backgroundColor: preset.color }}
-                    />
-                    <span className="truncate">{preset.label}</span>
-                  </span>
-                </button>
-              ))}
-            </>
-          )}
-
-          {canModifyEdge && (
-            <>
-              <hr className="my-1 border-slate-200 dark:border-slate-700" />
-              <button
-                type="button"
-                onClick={() => {
-                  onRequestDeleteEdge(menu.edgeId)
-                  onClose()
-                }}
-                className="w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center gap-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 focus-visible:bg-red-50 dark:focus-visible:bg-red-900/30 outline-none transition-colors cursor-pointer"
-              >
-                <Trash2 size={13} /> {isPlayerEdition ? 'Delete Theory Link' : 'Delete Connection'}
-              </button>
-            </>
-          )}
-          {!canModifyEdge && (
-            <div className="px-3 py-2 text-[11px] text-slate-500 dark:text-slate-400">
-              Select connection to add Party Notes in the right panel.
-            </div>
           )}
         </>
       )
@@ -3169,37 +4491,92 @@ export default function ContextMenu({
     }
   } else if (menu?.mode === 'pane') {
     menuLabel = 'Canvas Actions'
+    widthClass = 'w-[276px]'
     const paneTypes = [
-      ...QUICK_ENTITY_TYPES.slice(0, 4),
+      ...QUICK_ENTITY_TYPES,
       ...customEntityTypes.map((c) => ({ type: c.label, label: c.label }))
     ]
+    const resolveTypeColor = (type: string) =>
+      BUILTIN_TYPE_COLORS[type] ||
+      customEntityTypes.find((c) => c.label === type)?.color ||
+      '#6366f1'
     bodyContent = (
       <>
         <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-700/70 mb-1">
           Canvas Actions
         </div>
-        {paneTypes.map((t) => (
+        <div className="px-2 pb-1 grid grid-cols-2 gap-1">
+          {paneTypes.map((t) => {
+            const dotColor = resolveTypeColor(t.type)
+            return (
+              <button
+                key={t.type}
+                type="button"
+                title={`Add ${t.label} here`}
+                onClick={() => {
+                  addNode({
+                    id: crypto.randomUUID(),
+                    type: 'entity',
+                    position: { x: menu.flowX - 95, y: menu.flowY - 24 },
+                    data: { label: `New ${t.type}`, entityType: t.type }
+                  })
+                  onClose()
+                }}
+                className="px-2 py-1.5 rounded-md text-left text-[11px] font-semibold flex items-center gap-1.5 text-slate-700 dark:text-slate-200 bg-slate-50/70 dark:bg-slate-800/55 hover:bg-blue-50 dark:hover:bg-blue-950/50 border border-slate-200/70 dark:border-slate-700/70 cursor-pointer transition-colors min-w-0"
+              >
+                <span
+                  aria-hidden="true"
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: dotColor }}
+                />
+                <span className="truncate">{t.label}</span>
+              </button>
+            )
+          })}
+        </div>
+        <hr className="my-1 border-slate-200 dark:border-slate-700" />
+        <button
+          type="button"
+          onClick={() => {
+            addNode({
+              id: crypto.randomUUID(),
+              type: 'groupRegion',
+              position: { x: menu.flowX - 180, y: menu.flowY - 120 },
+              data: {
+                label: 'New Group',
+                entityType: 'Group',
+                isGroup: true,
+                groupWidth: 360,
+                groupHeight: 240,
+                hasBackground: true,
+                groupColor: 'blue',
+                groupOpacity: 0.14,
+                groupBorderStyle: 'solid',
+                groupShape: 'rounded'
+              }
+            })
+            onClose()
+          }}
+          className={itemClass}
+        >
+          <span className="flex items-center gap-2 font-medium">
+            <FolderKanban size={13} className="text-sky-500" /> Add Group Frame Here
+          </span>
+        </button>
+        {!isPlayerEdition && onRequestAddPortalNode && (
           <button
-            key={t.type}
             type="button"
             onClick={() => {
-              addNode({
-                id: crypto.randomUUID(),
-                type: 'entity',
-                position: { x: menu.flowX - 95, y: menu.flowY - 24 },
-                data: { label: `New ${t.type}`, entityType: t.type }
-              })
+              onRequestAddPortalNode({ x: menu.flowX, y: menu.flowY })
               onClose()
             }}
             className={itemClass}
           >
-            <span className="flex items-center gap-2 truncate">
-              <Plus size={13} className="text-blue-500 shrink-0" />
-              <span className="truncate">Add {t.label} Here</span>
+            <span className="flex items-center gap-2 text-indigo-700 dark:text-indigo-300 font-semibold">
+              <Compass size={13} className="text-indigo-500" /> Add Cross-Map Portal Node…
             </span>
           </button>
-        ))}
-        <hr className="my-1 border-slate-200 dark:border-slate-700" />
+        )}
         <button
           type="button"
           disabled={!clipboard || clipboard.nodes.length === 0}
@@ -3314,11 +4691,63 @@ export default function ContextMenu({
             }}
             className={itemClass}
           >
-            <span className="flex items-center gap-2">
-              <MousePointerClick size={13} className="text-sky-500" />
+            <span className="flex items-center gap-2 whitespace-nowrap">
+              <MousePointerClick size={13} className="text-sky-500 shrink-0" />
               <span>{parentEdge ? 'Select Parent Connection' : 'Select Parent Card'}</span>
             </span>
           </button>
+          {canModify && !isPlayerView && activeSnapshotId === null && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  window.dispatchEvent(
+                    new CustomEvent('dcc:edit-lore-box', {
+                      detail: {
+                        parentId: menu.parentId,
+                        section: menu.section,
+                        focusField: 'body'
+                      }
+                    })
+                  )
+                  closeWithoutFocusRestore()
+                }}
+                className={itemClass}
+              >
+                <span className="flex items-center gap-2 whitespace-nowrap">
+                  <Edit3 size={13} className="text-sky-500 shrink-0" />
+                  <span>Edit Lore Text Inline</span>
+                </span>
+                <span className="text-[10px] text-slate-400 shrink-0" aria-hidden="true">
+                  Dbl-Click
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  window.dispatchEvent(
+                    new CustomEvent('dcc:edit-lore-box', {
+                      detail: {
+                        parentId: menu.parentId,
+                        section: menu.section,
+                        focusField: 'attribution'
+                      }
+                    })
+                  )
+                  closeWithoutFocusRestore()
+                }}
+                className={itemClass}
+              >
+                <span className="flex items-center gap-2 whitespace-nowrap">
+                  <Quote size={13} className="text-teal-500 shrink-0" />
+                  <span>
+                    {callout?.attribution?.trim() ? 'Edit Attribution…' : 'Add Attribution…'}
+                  </span>
+                </span>
+              </button>
+              <hr className="my-1 border-slate-200 dark:border-slate-700" />
+            </>
+          )}
           {canModify && (
             <>
               <button

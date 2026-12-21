@@ -388,9 +388,80 @@ dialog::backdrop {
 /* Top-layer popup context & toolbar menus: CSS Anchor Positioning + compositor entry/exit */
 .context-menu-popover[popover],
 .dcc-menu-popover[popover] {
-  max-height: calc(100dvh - 16px);
+  max-height: min(78dvh, calc(100dvh - 20px));
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+}
+
+.context-menu-popover[popover] {
+  container-type: scroll-state;
+}
+
+.context-menu-popover[popover]::before,
+.context-menu-popover[popover]::after {
+  content: '';
+  display: block;
+  position: sticky;
+  block-size: 0.65rem;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+
+.context-menu-popover[popover]::before {
+  inset-block-start: 0;
+  margin-block-end: -0.65rem;
+  background: radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / 0.16), transparent);
+}
+
+.context-menu-popover[popover]::after {
+  inset-block-end: 0;
+  margin-block-start: -0.65rem;
+  background: radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / 0.16), transparent);
+}
+
+html.dark .context-menu-popover[popover]::before {
+  background: radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / 0.34), transparent);
+}
+
+html.dark .context-menu-popover[popover]::after {
+  background: radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / 0.34), transparent);
+}
+
+@container scroll-state(scrollable: block-start) {
+  .context-menu-popover[popover]::before {
+    opacity: 1;
+  }
+}
+
+@container scroll-state(scrollable: block-end) {
+  .context-menu-popover[popover]::after {
+    opacity: 1;
+  }
+}
+
+@supports not (container-type: scroll-state) {
+  .context-menu-popover[popover]::before,
+  .context-menu-popover[popover]::after {
+    animation: dcc-menu-scroll-shadow linear both;
+    animation-timeline: scroll();
+  }
+  .context-menu-popover[popover]::before {
+    animation-range: 0 2rem;
+  }
+  .context-menu-popover[popover]::after {
+    animation-direction: reverse;
+    animation-range: calc(100% - 2rem) 100%;
+  }
+}
+
+@keyframes dcc-menu-scroll-shadow {
+  to {
+    opacity: 1;
+  }
 }
 
 @supports (position-area: block-end) {

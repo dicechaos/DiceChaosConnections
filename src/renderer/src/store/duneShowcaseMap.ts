@@ -4,6 +4,7 @@ import {
   CanvasTheme,
   ConnectionPreset,
   CustomEntityType,
+  CustomMetaLinkVerb,
   DndEdge,
   DndNode,
   SubMapDocument
@@ -57,6 +58,55 @@ export const DUNE_CUSTOM_ENTITY_TYPES: CustomEntityType[] = [
     borderStyle: 'dashed',
     archetype: 'location'
   }
+]
+
+export const DUNE_CUSTOM_META_VERBS: CustomMetaLinkVerb[] = [
+  {
+    verb: 'foresees',
+    label: 'Foresees',
+    shortSymbol: '👁',
+    color: '#0ea5e9',
+    lineStyle: 'dotted',
+    markerVariant: 'reveals',
+    description: 'Prescient vision pierces or traps a future branch along the Golden Path'
+  },
+  {
+    verb: 'kanly',
+    label: 'Kanly',
+    shortSymbol: '⚔',
+    color: '#dc2626',
+    lineStyle: 'dashed',
+    markerVariant: 'severs',
+    description: 'Formal Great House blood-feud or sanctioned vendetta law'
+  },
+  {
+    verb: 'conditions',
+    label: 'Conditions',
+    shortSymbol: '⛓',
+    color: '#a855f7',
+    lineStyle: 'dashed',
+    markerVariant: 'corrupts',
+    description: 'Bene Gesserit Voice, Missionaria myth, or Tleilaxu axolotl conditioning imprints a will'
+  },
+  {
+    verb: 'water-bonds',
+    label: 'Water-Bonds',
+    shortSymbol: '💧',
+    color: '#14b8a6',
+    lineStyle: 'solid',
+    markerVariant: 'amplifies',
+    description: 'Sacred Fremen sietch oath, water-debt, or desert ecological covenant'
+  }
+]
+
+export const DUNE_SPOILER_WATCHLIST: string[] = [
+  'Contraceptive',
+  'Blind Walk',
+  'Harkonnen Bloodline',
+  'Bijaz',
+  'Face Dancer',
+  'Abomination',
+  'Wallach IX'
 ]
 
 export const DUNE_CONNECTION_PRESETS: ConnectionPreset[] = [
@@ -192,6 +242,19 @@ export const DUNE_NODES: DndNode[] = [
       groupBannerFit: 'cover',
       groupBannerPosition: 'center',
       subMapId: 'sub-dune-grp-atreides',
+      portalLinks: [
+        {
+          id: 'pl-grp-atr-caladan',
+          targetSubMapId: 'sub-dune-paul-caladan',
+          label: 'I. Paul of Caladan'
+        },
+        {
+          id: 'pl-grp-atr-conspiracy-dm',
+          targetSubMapId: 'sub-dune-grp-conspiracy',
+          label: 'Four-Power Cabal',
+          dmOnly: true
+        }
+      ],
       groupSubtitle: 'Book I Roots · Caladan Sanctuary & Fallen Companions',
       statusIcons: ['Shield', 'Flag'],
       publicNotes:
@@ -216,7 +279,7 @@ export const DUNE_NODES: DndNode[] = [
         {
           id: 'cp-atr-fief',
           side: 'right',
-          offset: 0.5,
+          offset: 0.64,
           label: 'Imperial Mantle',
           shape: 'circle',
           color: '#10b981',
@@ -254,6 +317,16 @@ export const DUNE_NODES: DndNode[] = [
       groupBannerCoverage: 100,
       groupBannerFit: 'cover',
       groupBannerPosition: 'center',
+      subMapId: 'sub-dune-grp-harkonnen-shadow',
+      subMapIds: ['sub-dune-grp-harkonnen-shadow'],
+      portalLinks: [
+        {
+          id: 'pl-grp-hk-baron-dm',
+          targetSubMapId: 'sub-dune-baron',
+          label: 'Kanly Board',
+          dmOnly: true
+        }
+      ],
       groupSubtitle: 'Giedi Prime (Renamed Gammu) · Shattered Vendetta Dynasty',
       customPorts: [
         {
@@ -307,6 +380,14 @@ export const DUNE_NODES: DndNode[] = [
       groupBannerFit: 'cover',
       groupBannerPosition: 'center',
       subMapId: 'sub-dune-grp-arrakeen',
+      subMapIds: ['sub-dune-grp-arrakeen', 'sub-dune-grp-arrakeen-killchain'],
+      portalLinks: [
+        {
+          id: 'pl-grp-imp-paul',
+          targetSubMapId: 'sub-dune-paul',
+          label: "II. Muad'Dib Prescience"
+        }
+      ],
       groupSubtitle: 'Year 12 of the Jihad · Capital of the Known Universe',
       statusIcons: ['Crown', 'Sparkles'],
       publicNotes:
@@ -375,11 +456,21 @@ export const DUNE_NODES: DndNode[] = [
       groupShape: 'circle',
       groupIcon: 'Compass',
       groupHeaderAlign: 'center',
+      groupHeaderPosition: 'bottom',
       portrait: FREMEN_DESERT_BANNER_ART,
       groupPortraitMode: 'banner',
       groupBannerCoverage: 100,
       groupBannerFit: 'cover',
       groupBannerPosition: 'center',
+      subMapId: 'sub-dune-grp-fremen-ecology',
+      subMapIds: ['sub-dune-grp-fremen-ecology', 'sub-dune-grp-fremen-schism'],
+      portalLinks: [
+        {
+          id: 'pl-grp-fr-tabr',
+          targetSubMapId: 'sub-dune-stilgar',
+          label: 'Sietch Tabr Ecology'
+        }
+      ],
       groupSubtitle: 'Sietch Tabr · Fedaykin Veterans · Dying Sand & Shrinking Erg',
       statusIcons: ['Compass', 'Flame'],
       publicNotes:
@@ -432,6 +523,8 @@ export const DUNE_NODES: DndNode[] = [
       groupBannerCoverage: 100,
       groupBannerFit: 'cover',
       groupBannerPosition: 'center',
+      subMapId: 'sub-dune-grp-bg-public',
+      subMapIds: ['sub-dune-grp-bg-public', 'sub-dune-grp-bg-breeding'],
       groupSubtitle: 'Ninety-Generation Breeding Program · Defied by Love',
       statusIcons: ['Eye', 'Book'],
       publicNotes:
@@ -472,6 +565,18 @@ export const DUNE_NODES: DndNode[] = [
       groupBannerPosition: 'center',
       isHidden: true,
       subMapId: 'sub-dune-grp-conspiracy',
+      portalLinks: [
+        {
+          id: 'pl-grp-consp-kill',
+          targetSubMapId: 'sub-dune-grp-arrakeen-killchain',
+          label: 'Assassination Kill-Chain'
+        },
+        {
+          id: 'pl-grp-consp-baron',
+          targetSubMapId: 'sub-dune-baron',
+          label: "Baron's Kanly Board"
+        }
+      ],
       groupSubtitle: 'Bene Gesserit · Spacing Guild · Bene Tleilax · Corrino Sleeper',
       statusIcons: ['VenetianMask', 'EyeOff'],
       dmNotes:
@@ -479,9 +584,9 @@ export const DUNE_NODES: DndNode[] = [
       loreCallouts: {
         dm: {
           visible: true,
-          offsetX: 1175,
+          offsetX: 1235,
           offsetY: 215,
-          width: 345,
+          width: 445,
           height: 165,
           tetherParentAnchor: { side: 'right', offset: 0.42 },
           tetherBoxAnchor: { side: 'left', offset: 0.5 },
@@ -543,6 +648,7 @@ export const DUNE_NODES: DndNode[] = [
       groupShape: 'hexagon',
       groupIcon: 'Compass',
       groupHeaderAlign: 'center',
+      groupHeaderPosition: 'bottom',
       portrait: TLEILAX_GUILD_BANNER_ART,
       groupPortraitMode: 'banner',
       groupBannerCoverage: 100,
@@ -833,6 +939,13 @@ export const DUNE_NODES: DndNode[] = [
       shape: 'pill',
       bgColor: '#7f1d1d',
       statusIcons: ['Flame', 'Sword', 'Skull'],
+      portalLinks: [
+        {
+          id: 'pl-jihad-chronicle',
+          targetSubMapId: 'sub-dune-irulan-chronicle',
+          label: 'Imperial Chronicle'
+        }
+      ],
       publicNotes:
         'Sixty-one billion dead, ninety planets sterilized, five hundred worlds broken to the Atreides hawk — yet the Emperor himself watches his own myth with horror.\n— Princess Irulan, Analysis: The Arrakeen Crisis',
       partyNotes:
@@ -840,9 +953,9 @@ export const DUNE_NODES: DndNode[] = [
       loreCallouts: {
         public: {
           visible: true,
-          offsetX: -345,
+          offsetX: -385,
           offsetY: -505,
-          width: 345,
+          width: 425,
           height: 155,
           tetherParentAnchor: { side: 'top', offset: 0.45 },
           tetherBoxAnchor: { side: 'bottom', offset: 0.5 },
@@ -885,7 +998,8 @@ export const DUNE_NODES: DndNode[] = [
       shape: 'oval',
       portrait: IRULAN_TOKEN_ART,
       portraitMode: 'token',
-      subMapId: 'sub-dune-irulan',
+      subMapId: 'sub-dune-irulan-chronicle',
+      subMapIds: ['sub-dune-irulan-chronicle', 'sub-dune-irulan'],
       statusIcons: ['Crown', 'Book', 'EyeOff'],
       publicNotes:
         'Consecrated consort in name alone, historian of the Golden Lion Throne, and author of the sacred commentaries bearing Muad’Dib’s seal.\n— Princess Irulan, In My Father’s House',
@@ -911,7 +1025,8 @@ export const DUNE_NODES: DndNode[] = [
       shape: 'default',
       portrait: HAYT_TOKEN_ART,
       portraitMode: 'token',
-      subMapId: 'sub-dune-hayt',
+      subMapId: 'sub-dune-hayt-court',
+      subMapIds: ['sub-dune-hayt-court', 'sub-dune-hayt', 'sub-dune-hayt-awakened'],
       statusIcons: ['Sword', 'Eye', 'Book'],
       publicNotes:
         'Tleilaxu Mentat-Zensufi gift laid before the Golden Lion Throne, wearing silver metallic eyes upon the reconstructed flesh of [[Duncan Idaho (Book I)|Duncan Idaho]].\n— Princess Irulan, Analysis: The Arrakeen Crisis',
@@ -922,10 +1037,10 @@ export const DUNE_NODES: DndNode[] = [
       loreCallouts: {
         dm: {
           visible: true,
-          offsetX: 300,
+          offsetX: 210,
           offsetY: 595,
-          width: 345,
-          height: 155,
+          width: 390,
+          height: 165,
           tetherParentAnchor: { side: 'bottom', offset: 0.35 },
           tetherBoxAnchor: { side: 'top', offset: 0.5 },
           tetherPathStyle: 'straight',
@@ -949,10 +1064,18 @@ export const DUNE_NODES: DndNode[] = [
       portraitMode: 'token',
       baseScale: 1.15,
       bgColor: '#0f172a',
-      subMapId: 'sub-dune-paul',
+      subMapId: 'sub-dune-paul-caladan',
+      subMapIds: [
+        'sub-dune-paul-caladan',
+        'sub-dune-paul',
+        'sub-dune-paul-golden-trap',
+        'sub-dune-paul-preacher'
+      ],
       statusIcons: ['Crown', 'Eye', 'Flame'],
       publicNotes:
         'Twelve years upon the Golden Lion Throne taught Muad’Dib the cruelest truth of power: to possess total foresight is to become its prisoner.\n— Princess Irulan, Manual of Muad’Dib',
+      rumorsNotes:
+        'Pilgrims landing at Arrakeen whisper that the Emperor never sleeps without a stillsuit blade under his pillow — and that his vision cuts straight through stone walls.\n— Arrakeen Pilgrim Gossip',
       partyNotes:
         'Even his closest Fedaykin sense how deeply the Emperor loathes the Qizarate worshipers chanting his name.',
       dmNotes:
@@ -1081,7 +1204,8 @@ export const DUNE_NODES: DndNode[] = [
       shape: 'oval',
       portrait: ALIA_TOKEN_ART,
       portraitMode: 'token',
-      subMapId: 'sub-dune-alia',
+      subMapId: 'sub-dune-alia-temple',
+      subMapIds: ['sub-dune-alia-temple', 'sub-dune-alia'],
       statusIcons: ['Crown', 'Sparkles', 'VenetianMask'],
       publicNotes:
         'Worshiped across a thousand worlds as St. Alia of the Knife; trusted to govern the Regency of Arrakeen when Muad’Dib’s vigil closed.\n— Princess Irulan, The Arrakeen Regency',
@@ -1123,10 +1247,26 @@ export const DUNE_NODES: DndNode[] = [
       statusIcons: ['Heart', 'Shield'],
       publicNotes:
         'My beloved enemy and the only woman who held Muad’Dib’s heart unchained from statecraft; history owes her gentle remembrance.\n— Princess Irulan, Private Reflections on Muad’Dib',
+      rumorsNotes:
+        'Bazaar water-sellers claim Chani refuses every spice delicacy from the Imperial kitchens and eats only flatbread baked in Sietch Tabr.',
       partyNotes:
         'In Fremen hearts she never surrendered to the Messiah cult — keeping faith with the desert rather than the priests.',
       dmNotes:
         'Poisoned invisibly by [[Princess Irulan Corrino|Irulan]], yet she conquers sterility to birth [[Leto II & Ghanima]] at the cost of her life.',
+      loreCallouts: {
+        rumors: {
+          visible: true,
+          offsetX: -195,
+          offsetY: 475,
+          width: 350,
+          height: 150,
+          attribution: 'Arrakeen Bazaar Whispers',
+          tetherParentAnchor: { side: 'bottom', offset: 0.25 },
+          tetherBoxAnchor: { side: 'top', offset: 0.5 },
+          tetherPathStyle: 'curved',
+          tetherLineStyle: 'dashed'
+        }
+      },
       dndFields: { ancestry: 'Human (Fremen)', classOrRole: 'Sayyadina & Imperial Concubine', disposition: 'Allied' }
     }
   },
@@ -1163,6 +1303,23 @@ export const DUNE_NODES: DndNode[] = [
       portraitMode: 'card',
       isHidden: true,
       statusIcons: ['Flame', 'EyeOff'],
+      portalLinks: [
+        {
+          id: 'pl-stone-kill',
+          targetSubMapId: 'sub-dune-grp-arrakeen-killchain',
+          label: 'Kill-Chain Blueprint'
+        },
+        {
+          id: 'pl-stone-vision',
+          targetSubMapId: 'sub-dune-jihad-vision',
+          label: 'Terrible Purpose (L2)'
+        },
+        {
+          id: 'pl-stone-blind',
+          targetSubMapId: 'sub-dune-blind-walk',
+          label: 'Desert Reckoning (L3)'
+        }
+      ],
       dmNotes:
         'Hidden in Player View: Forbidden Tleilaxu J-ray atomic device detonated in Otheym’s clay warren, burning away [[Emperor Paul Muad\'Dib|Paul]]’s eyes in white-gold fire.',
       dndFields: { rarity: 'Artifact', holder: 'Four-Power Conspiracy' }
@@ -1171,7 +1328,7 @@ export const DUNE_NODES: DndNode[] = [
   {
     id: 'dune-blind-walk',
     type: 'entity',
-    position: { x: 2600, y: 985 },
+    position: { x: 2645, y: 985 },
     data: {
       label: 'The Blind Walk into the Erg',
       aliases: ['The Blind Walk & Birth of the Twins'],
@@ -1189,9 +1346,9 @@ export const DUNE_NODES: DndNode[] = [
       loreCallouts: {
         dm: {
           visible: true,
-          offsetX: -35,
+          offsetX: -55,
           offsetY: 315,
-          width: 355,
+          width: 400,
           height: 155,
           tetherParentAnchor: { side: 'bottom', offset: 0.5 },
           tetherBoxAnchor: { side: 'top', offset: 0.5 },
@@ -1222,6 +1379,8 @@ export const DUNE_NODES: DndNode[] = [
       statusIcons: ['Shield', 'Crown'],
       publicNotes:
         'Devoted Marshal of the Imperial Council and Naib of [[Sietch Tabr]] — torn silently between Fremen simplicity and court marble.\n— Princess Irulan, Chronicles of the Desert',
+      rumorsNotes:
+        'Young Fedaykin joke in the sietch tunnels that Stilgar still weighs every Imperial envoy’s water debt before shaking their hand.\n— Sietch Tabr Oral Tradition',
       dndFields: { ancestry: 'Human (Fremen)', classOrRole: 'Naib & First Minister', disposition: 'Allied' }
     }
   },
@@ -1243,9 +1402,9 @@ export const DUNE_NODES: DndNode[] = [
       loreCallouts: {
         party: {
           visible: true,
-          offsetX: -120,
+          offsetX: -150,
           offsetY: 805,
-          width: 345,
+          width: 410,
           height: 155,
           tetherParentAnchor: { side: 'bottom', offset: 0.5 },
           tetherBoxAnchor: { side: 'top', offset: 0.5 },
@@ -1360,6 +1519,13 @@ export const DUNE_NODES: DndNode[] = [
       shape: 'leaf',
       bgColor: '#1e3a8a',
       statusIcons: ['Droplet', 'Sparkles'],
+      portalLinks: [
+        {
+          id: 'pl-water-eco',
+          targetSubMapId: 'sub-dune-grp-fremen-ecology',
+          label: 'Green Arrakis Cycle'
+        }
+      ],
       publicNotes: 'Deadly worm-bile transmuted to unlock Other Memory; also emblem of water reshaping the desert.',
       dndFields: { questStatus: 'Completed' }
     }
@@ -1398,6 +1564,13 @@ export const DUNE_NODES: DndNode[] = [
       shape: 'oval',
       bgColor: '#f3e8ff',
       statusIcons: ['Eye', 'AlertTriangle'],
+      portalLinks: [
+        {
+          id: 'pl-mohiam-public',
+          targetSubMapId: 'sub-dune-grp-bg-public',
+          label: 'I. Truthsayers & Advisors'
+        }
+      ],
       publicNotes:
         'Imperial Truthsayer who survived Arrakeen’s fall only to spend her final decade seeking to bring Muad’Dib’s wild bloodline back beneath the Sisterhood’s control.\n— Princess Irulan, The Motherhood of Fear',
       dmNotes: 'Leads the Sisterhood faction inside [[The Four-Power Conspiracy (Wallach IX)]]; executed quietly by [[Stilgar (Naib)|Stilgar]] at Alia’s word.',
@@ -1537,6 +1710,8 @@ export const DUNE_NODES: DndNode[] = [
       statusIcons: ['Compass', 'Coins'],
       publicNotes:
         'Humbled lords of Foldspace navigation, paying spice tribute to Arrakeen while praying for an alternative to Muad’Dib.\n— Princess Irulan, Economic Registers',
+      rumorsNotes:
+        'Landsraad dockmasters claim Guild Navigators never set foot outside sealed spice-gas chambers — and vanish whenever Muad’Dib’s green hawks enter orbit.\n— Junction Wharf Gossip',
       dndFields: { disposition: 'Suspicious', influence: 'Foldspace Monopoly', headquarters: 'Junction' }
     }
   },
@@ -1672,6 +1847,14 @@ export const DUNE_EDGES: DndEdge[] = [
     data: {
       label: 'Kanly (Ancient Blood Feud)',
       preset: 'Kanly / War',
+      metaVerb: 'kanly',
+      portalLinks: [
+        {
+          id: 'pl-ed-atr-legacy',
+          targetSubMapId: 'sub-dune-grp-atreides',
+          label: 'House Atreides Legacy'
+        }
+      ],
       color: '#dc2626',
       lineStyle: 'dashed',
       pathStyle: 'straight',
@@ -1707,6 +1890,14 @@ export const DUNE_EDGES: DndEdge[] = [
     data: {
       label: 'Desert Spine & Fedaykin Guard',
       preset: 'Allied / Bound',
+      metaVerb: 'water-bonds',
+      portalLinks: [
+        {
+          id: 'pl-ed-fremen-eco',
+          targetSubMapId: 'sub-dune-grp-fremen-ecology',
+          label: 'Green Arrakis Cycle'
+        }
+      ],
       color: '#d97706',
       lineStyle: 'solid',
       pathStyle: 'straight',
@@ -1742,6 +1933,14 @@ export const DUNE_EDGES: DndEdge[] = [
     data: {
       label: 'Four-Power Strike Against Throne',
       preset: 'Secret Plot',
+      metaVerb: 'weaponizes',
+      portalLinks: [
+        {
+          id: 'pl-ed-consp-kill',
+          targetSubMapId: 'sub-dune-grp-arrakeen-killchain',
+          label: 'Kill-Chain Blueprint'
+        }
+      ],
       color: '#8b5cf6',
       lineStyle: 'dashed',
       thickness: 2.5,
@@ -1762,6 +1961,7 @@ export const DUNE_EDGES: DndEdge[] = [
     data: {
       label: 'Cloaked Nuclear Trap',
       preset: 'Betrayal / Trap',
+      metaVerb: 'cloaks',
       color: '#a855f7',
       lineStyle: 'dashed',
       thickness: 2.5,
@@ -1770,7 +1970,11 @@ export const DUNE_EDGES: DndEdge[] = [
       sourceLoreSection: 'dm',
       dmNotes:
         'Routed directly off the Wallach IX Sealed Confession box via `Prescience Veil`: Edric’s presence hid [[The Stone Burner]] until its blinding flash!',
-      waypoints: [{ id: 'wp-consp-stone', x: 3090, y: 1225 }]
+      labelPos: { x: 245, y: 0 },
+      waypoints: [
+        { id: 'wp-consp-stone-1', x: 3090, y: 1225 },
+        { id: 'wp-consp-stone-2', x: 2450, y: 1225 }
+      ]
     }
   },
 
@@ -1782,7 +1986,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-caladan',
     sourceHandle: 'l',
     targetHandle: 'r',
-    data: { label: 'Ruled in Justice', color: '#10b981', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+    data: { label: 'Ruled in Justice', labelPos: { x: 0, y: -62 }, color: '#10b981', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'For twenty-six generations House Atreides ruled emerald [[Caladan (Ancestral World)|Caladan]] by sea and honor until Emperor [[Emperor Shaddam IV (Exiled)|Shaddam IV]]’s poisoned gift tore them from their ancestral home.\n— Princess Irulan, In My Father’s House' }
   },
   {
     id: 'ed-leto-ring',
@@ -1791,7 +1995,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-signet-ring',
     sourceHandle: 'bl',
     targetHandle: 't',
-    data: { label: 'Bequeathed Crest', color: '#eab308', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+    data: { label: 'Bequeathed Crest', color: '#eab308', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'When the bull’s head hawk signet passed from [[Duke Leto Atreides]]’s finger to [[Emperor Paul Muad\'Dib|Paul]], the survival of House Atreides became an unbreakable sacred oath.\n— Princess Irulan, Songs of Muad’Dib' }
   },
   {
     id: 'ed-leto-jessica',
@@ -1800,7 +2004,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-jessica',
     sourceHandle: 'r',
     targetHandle: 'l',
-    data: { label: 'Bound Concubine', color: '#eab308', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'bidirectional' }
+    data: { label: 'Bound Concubine', labelPos: { x: 0, y: -54 }, color: '#eab308', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'bidirectional', publicNotes: 'Never crowned Duchess by state ink, yet bound to [[Duke Leto Atreides]] in deeper fidelity than any Landsraad treaty could counterfeit.\n— Princess Irulan, In My Father’s House' }
   },
   {
     id: 'ed-jessica-gurney',
@@ -1815,7 +2019,8 @@ export const DUNE_EDGES: DndEdge[] = [
       lineStyle: 'solid',
       thickness: 2,
       direction: 'bidirectional',
-      waypoints: [{ id: 'wp-jes-gur', x: 678, y: 565 }]
+      waypoints: [{ id: 'wp-jes-gur', x: 678, y: 565 }],
+      publicNotes: 'Together [[Lady Jessica]] and warmaster [[Gurney Halleck]] governed sea-swept [[Caladan (Ancestral World)|Caladan]] in exile while their young sovereign wrestled the storm on Arrakis.'
     }
   },
   {
@@ -1825,7 +2030,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-leto',
     sourceHandle: 't',
     targetHandle: 'b',
-    data: { label: 'Mentat Counsel', color: '#38bdf8', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+    data: { label: 'Mentat Counsel', labelPos: { x: -34, y: 14 }, color: '#38bdf8', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'Half a century of Mentat vigilance bound [[Thufir Hawat]] to three Atreides dukes — torn only when Harkonnen guile forged false suspicion against [[Lady Jessica]].' }
   },
   {
     id: 'ed-yueh-leto',
@@ -1834,7 +2039,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-leto',
     sourceHandle: 'tl',
     targetHandle: 'br',
-    data: { label: 'Betrayed Yet Armed Tooth', color: '#f43f5e', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+    data: { label: 'Betrayed Yet Armed Tooth', labelPos: { x: 36, y: -14 }, metaVerb: 'kanly', color: '#f43f5e', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'History remembers [[Dr. Wellington Yueh]] as the black traitor whose Suk seal snapped; few dared ask what final desperate gift he tucked into his Duke’s jaw.', dmNotes: 'Breaking Suk conditioning to save his dead wife’s memory, Yueh dropped Arrakeen’s shields — yet armed [[Duke Leto Atreides]] with the poison gas molar aimed at [[Baron Vladimir Harkonnen]].' }
   },
   {
     id: 'ed-duncan-hayt-rebirth',
@@ -1862,7 +2067,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-giedi',
     sourceHandle: 'l',
     targetHandle: 'r',
-    data: { label: 'Former Barony', color: '#dc2626', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+    data: { label: 'Former Barony', labelPos: { x: 0, y: -54 }, color: '#dc2626', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'Black smoke stacks and gladiatorial arenas fed House Harkonnen’s coffers until imperial conquest stripped their blackened industrial barony away.\n— Princess Irulan, Arrakis Awakening' }
   },
   {
     id: 'ed-baron-feyd',
@@ -1871,7 +2076,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-feyd',
     sourceHandle: 'r',
     targetHandle: 'l',
-    data: { label: 'Groomed Heir', color: '#dc2626', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+    data: { label: 'Groomed Heir', labelPos: { x: 0, y: -54 }, color: '#dc2626', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'Coldly groomed in obsidian slave-rings, [[Feyd-Rautha Harkonnen]] was sculpted to replace Rabban as false savior — until [[Emperor Paul Muad\'Dib|Paul]]’s crysknife ended the illusion.' }
   },
   {
     id: 'ed-baron-rabban',
@@ -1880,7 +2085,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-rabban',
     sourceHandle: 'bl',
     targetHandle: 't',
-    data: { label: 'Squeezed Arrakis', color: '#dc2626', lineStyle: 'dashed', thickness: 2, direction: 'forward' }
+    data: { label: 'Squeezed Arrakis', color: '#dc2626', lineStyle: 'dashed', thickness: 2, direction: 'forward', publicNotes: 'Sent forth to bleed Arrakis dry of melange and mercy, [[Glossu "Beast" Rabban]] unknowingly played the cruel scapegoat in his uncle’s long game.' }
   },
   {
     id: 'ed-lineage-jessica',
@@ -1889,7 +2094,28 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-secret-lineage',
     sourceHandle: 'br',
     targetHandle: 't',
-    data: { label: 'Hidden Siring', color: '#a855f7', lineStyle: 'dashed', thickness: 2, direction: 'forward', isHidden: true }
+    data: {
+      label: 'Hidden Siring',
+      metaVerb: 'reveals',
+      portalLinks: [
+        {
+          id: 'pl-ed-lineage-breed',
+          targetSubMapId: 'sub-dune-grp-bg-breeding',
+          label: '90-Gen Breeding Program'
+        },
+        {
+          id: 'pl-ed-lineage-hk',
+          targetSubMapId: 'sub-dune-grp-harkonnen-shadow',
+          label: 'Shadow of Giedi Prime'
+        }
+      ],
+      color: '#a855f7',
+      lineStyle: 'dashed',
+      thickness: 2,
+      direction: 'forward',
+      isHidden: true,
+      dmNotes: 'Buried inside Bene Gesserit genetic ledgers: [[Lady Jessica]] was sired by [[Baron Vladimir Harkonnen]], binding the golden blood of Atreides to the very monster they hated.'
+    }
   },
   {
     id: 'ed-lineage-alia',
@@ -1900,6 +2126,14 @@ export const DUNE_EDGES: DndEdge[] = [
     targetHandle: 'bl',
     data: {
       label: 'Grandfather’s Ego Awakes',
+      metaVerb: 'corrupts',
+      portalLinks: [
+        {
+          id: 'pl-ed-alia-storm',
+          targetSubMapId: 'sub-dune-alia',
+          label: 'II. Ancestral Storm'
+        }
+      ],
       color: '#ef4444',
       lineStyle: 'dotted',
       thickness: 2,
@@ -1918,7 +2152,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-arrakeen',
     sourceHandle: 'cp-paul-citadel',
     targetHandle: 'r',
-    data: { label: 'Reigns From Citadel', color: '#d97706', lineStyle: 'solid', thickness: 2.5, direction: 'forward' }
+    data: { label: 'Reigns From Citadel', labelPos: { x: -24, y: 18 }, color: '#d97706', lineStyle: 'solid', thickness: 2.5, direction: 'forward', publicNotes: 'Inside a citadel vast enough to dwarf mountain peaks, [[Emperor Paul Muad\'Dib]] ruled a hundred suns while trapped behind palace stone.\n— Princess Irulan, Analysis: The Arrakeen Crisis' }
   },
   {
     id: 'ed-paul-jihad',
@@ -1927,7 +2161,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-jihad',
     sourceHandle: 't',
     targetHandle: 'b',
-    data: { label: 'Trapped by Own Myth', color: '#dc2626', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2.5, direction: 'bidirectional' }
+    data: { label: 'Trapped by Own Myth', labelPos: { x: 28, y: 16 }, metaVerb: 'foresees', color: '#dc2626', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2.5, direction: 'bidirectional', publicNotes: 'To sixty billion pilgrims [[Emperor Paul Muad\'Dib]] was the living storm; to the Emperor himself, [[The Jihad ("Peace of the Prophet")|the Jihad]] was a wildfire outrunning every rein.\n— Princess Irulan, Manual of Muad’Dib' }
   },
   {
     id: 'ed-korba-jihad',
@@ -1936,7 +2170,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-jihad',
     sourceHandle: 'l',
     targetHandle: 'r',
-    data: { label: 'Fanatic Missionary Machine', color: '#eab308', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+    data: { label: 'Fanatic Missionary Machine', labelPos: { x: 0, y: -28 }, color: '#eab308', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'Former desert fighters became salaried clerks as [[Korba & The Qizarate]] spun conquest fervor into temples, relics, and interstellar tithes.', partyNotes: 'Veteran patrols whisper that Korba’s priests prize gold-trimmed liturgies above the ancient water-discipline of the dunes.' }
   },
   {
     id: 'ed-korba-alia',
@@ -1945,7 +2179,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-alia',
     sourceHandle: 'b',
     targetHandle: 't',
-    data: { label: 'Venerates & Plots Against', color: '#f43f5e', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+    data: { label: 'Venerates & Plots Against', metaVerb: 'corrupts', color: '#f43f5e', lineStyle: 'dashed', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'In public liturgy Panegyrist Korba bows low before [[Alia Atreides (Imperial Regent)|St. Alia of the Knife]], trading upon her awe to command the Qizarate.' }
   },
   {
     id: 'ed-paul-alia',
@@ -1960,7 +2194,8 @@ export const DUNE_EDGES: DndEdge[] = [
       lineStyle: 'solid',
       pathStyle: 'straight',
       thickness: 2.5,
-      direction: 'bidirectional'
+      direction: 'bidirectional',
+      publicNotes: 'Born with ancestral memory before seeing daylight, [[Alia Atreides (Imperial Regent)|Alia]] stood beside [[Emperor Paul Muad\'Dib]] as sole confidante and appointed Imperial Regent.\n— Princess Irulan, The Arrakeen Regency'
     }
   },
   {
@@ -1976,7 +2211,8 @@ export const DUNE_EDGES: DndEdge[] = [
       lineStyle: 'solid',
       thickness: 2.5,
       direction: 'forward',
-      waypoints: [{ id: 'wp-bat-paul', x: 2295, y: 810 }]
+      waypoints: [{ id: 'wp-bat-paul', x: 2295, y: 810 }],
+      publicNotes: 'From the dust of [[Battle of Arrakeen (Ascension)|Arrakeen]] where Emperor Shaddam’s legions broke, Muad’Dib rose to demand both the Imperium and the Spacing Guild’s obedience.'
     }
   },
   {
@@ -1992,7 +2228,8 @@ export const DUNE_EDGES: DndEdge[] = [
       lineStyle: 'solid',
       thickness: 2,
       direction: 'bidirectional',
-      waypoints: [{ id: 'wp-iru-paul', x: 2150, y: 515 }]
+      waypoints: [{ id: 'wp-iru-paul', x: 2150, y: 515 }],
+      publicNotes: 'Bound before Landsraad heralds in cold parchment, [[Princess Irulan Corrino]] brought the Lion Throne’s legal seal yet never once entered the royal bed.\n— Princess Irulan, In My Father’s House'
     }
   },
 
@@ -2018,9 +2255,9 @@ export const DUNE_EDGES: DndEdge[] = [
       loreCallouts: {
         public: {
           visible: true,
-          offsetX: -450,
+          offsetX: -415,
           offsetY: 465,
-          width: 345,
+          width: 390,
           height: 155,
           tetherParentAnchor: { side: 'bottom', offset: 0.4 },
           tetherBoxAnchor: { side: 'top', offset: 0.55 },
@@ -2043,6 +2280,14 @@ export const DUNE_EDGES: DndEdge[] = [
     data: {
       label: 'Secretly Laced Diet (Contraceptive)',
       preset: 'Betrayal / Trap',
+      metaVerb: 'severs',
+      portalLinks: [
+        {
+          id: 'pl-ed-irulan-plot',
+          targetSubMapId: 'sub-dune-irulan',
+          label: 'II. Secret Poison Plot'
+        }
+      ],
       color: '#e11d48',
       lineStyle: 'dotted',
       thickness: 2,
@@ -2051,16 +2296,16 @@ export const DUNE_EDGES: DndEdge[] = [
       dmNotes:
         'Irulan’s Sealed Confession: I slipped Sisterhood barren-herbs into Chani’s spice tea month after month, terrified an Atreides heir would erase House Corrino — until her desert diet overcame me.',
       waypoints: [
-        { id: 'wp-icp-1', x: 2050, y: 235 },
-        { id: 'wp-icp-2', x: 1135, y: 270 },
-        { id: 'wp-icp-3', x: 1135, y: 970 }
+        { id: 'wp-icp-1', x: 2450, y: 48 },
+        { id: 'wp-icp-2', x: 1105, y: 48 },
+        { id: 'wp-icp-3', x: 1105, y: 1055 }
       ],
       loreCallouts: {
         dm: {
           visible: true,
-          offsetX: 255,
-          offsetY: -835,
-          width: 345,
+          offsetX: -395,
+          offsetY: -215,
+          width: 435,
           height: 155,
           tetherParentAnchor: { side: 'top', offset: 0.5 },
           tetherBoxAnchor: { side: 'bottom', offset: 0.5 },
@@ -2081,11 +2326,13 @@ export const DUNE_EDGES: DndEdge[] = [
     targetHandle: 'cp-paul-hayt',
     data: {
       label: 'Trojan Ghola → Reborn Swordmaster',
+      labelPos: { x: 0, y: -26 },
       color: '#2dd4bf',
       lineStyle: 'dashed',
       pathStyle: 'straight',
       thickness: 2.5,
-      direction: 'bidirectional'
+      direction: 'bidirectional',
+      publicNotes: 'Courtiers watched a silver-eyed Mentat-philosopher debate eternity at [[Emperor Paul Muad\'Dib]]’s side, wondering why the Emperor kept such a dangerous Tleilaxu gift close.'
     }
   },
   {
@@ -2097,11 +2344,13 @@ export const DUNE_EDGES: DndEdge[] = [
     targetHandle: 'tl',
     data: {
       label: 'Anchors Regent’s Humanity',
+      metaVerb: 'amplifies',
       color: '#a855f7',
       lineStyle: 'solid',
       thickness: 2,
       direction: 'bidirectional',
-      waypoints: [{ id: 'wp-hayt-alia', x: 1755, y: 495 }]
+      waypoints: [{ id: 'wp-hayt-alia', x: 1755, y: 495 }],
+      publicNotes: 'Between Zensufi parables and regency weight, [[Hayt (Duncan Idaho Ghola)|Hayt]] offered [[Alia Atreides (Imperial Regent)|Alia]] the one steady mirror she dared trust.'
     }
   },
   {
@@ -2113,26 +2362,28 @@ export const DUNE_EDGES: DndEdge[] = [
     targetHandle: 'cp-paul-otheym',
     data: {
       label: 'Warned of Treason at Ambush House',
+      labelPos: { x: -45, y: 65 },
       color: '#d97706',
       lineStyle: 'solid',
       thickness: 2,
       direction: 'forward',
       waypoints: [
-        { id: 'wp-oth-amb-1', x: 2025, y: 1215 },
-        { id: 'wp-oth-amb-2', x: 1975, y: 1025 }
+        { id: 'wp-oth-amb-1', x: 1945, y: 1215 },
+        { id: 'wp-oth-amb-2', x: 1945, y: 945 }
       ],
       labelPorts: [
         {
           id: 'lp-stone-detonation',
-          side: 'right',
-          offset: 0.5,
+          side: 'top',
+          offset: 0.72,
           label: 'J-Ray Flash',
           shape: 'diamond',
           color: '#f97316',
           visibility: 'dm',
           showLabel: true
         }
-      ]
+      ],
+      publicNotes: 'On the evening of reckoning, old Fedaykin [[Otheym & Blind Jihad Veterans|Otheym]] whispered to his Muad’Dib of traitors coiled within Arrakeen’s mud alleys.'
     }
   },
   {
@@ -2141,15 +2392,17 @@ export const DUNE_EDGES: DndEdge[] = [
     source: 'proxy-ed-otheym-stone-ambush',
     target: 'dune-stone-burner',
     sourceHandle: 'lp-stone-detonation',
-    targetHandle: 'l',
+    targetHandle: 'tl',
     data: {
       label: 'Blinded Muad’Dib’s Eyes',
+      metaVerb: 'severs',
       color: '#f97316',
       lineStyle: 'dashed',
-      pathStyle: 'straight',
       thickness: 2.5,
       direction: 'forward',
-      isHidden: true
+      isHidden: true,
+      waypoints: [{ id: 'wp-stone-blind', x: 2070, y: 915 }],
+      dmNotes: 'Using [[Otheym & Blind Jihad Veterans|Otheym]]’s honest summon as bait, [[Scytale (Tleilaxu Face Dancer)|Scytale]] and [[Korba & The Qizarate]] detonated [[The Stone Burner]] to sear away [[Emperor Paul Muad\'Dib]]’s eyes.'
     }
   },
   {
@@ -2161,12 +2414,14 @@ export const DUNE_EDGES: DndEdge[] = [
     targetHandle: 'l',
     data: {
       label: 'Fulfilled Blind Fremen Law',
+      labelPos: { x: 0, y: -32 },
       color: '#d97706',
       lineStyle: 'dashed',
       pathStyle: 'straight',
       thickness: 2.5,
       direction: 'forward',
-      isHidden: true
+      isHidden: true,
+      dmNotes: 'When J-ray blindness stripped away flesh-sight, Fremen tradition left only one honorable road across the sands: [[The Blind Walk into the Erg]].'
     }
   },
   {
@@ -2183,7 +2438,8 @@ export const DUNE_EDGES: DndEdge[] = [
       pathStyle: 'straight',
       thickness: 2.5,
       direction: 'forward',
-      isHidden: true
+      isHidden: true,
+      dmNotes: 'Accelerated pregnancy following years of [[Princess Irulan Corrino|Irulan]]’s contraband herbs cost [[Chani (Sayyadina)|Chani]] her life — leaving [[Leto II & Ghanima]] orphaned in their first hour.'
     }
   },
   {
@@ -2195,12 +2451,14 @@ export const DUNE_EDGES: DndEdge[] = [
     targetHandle: 'b',
     data: {
       label: 'Leto II Lent Eyes for Crysknife Throw',
+      metaVerb: 'foresees',
       color: '#38bdf8',
       lineStyle: 'dotted',
       pathStyle: 'straight',
       thickness: 2.5,
       direction: 'forward',
-      isHidden: true
+      isHidden: true,
+      dmNotes: 'When [[Scytale (Tleilaxu Face Dancer)|Scytale]] poised a blade over newborn throats, blind Muad’Dib borrowed infant [[Leto II & Ghanima|Leto II]]’s eyes across shared mind to drive one true crysknife home.'
     }
   },
   {
@@ -2217,7 +2475,8 @@ export const DUNE_EDGES: DndEdge[] = [
       thickness: 3,
       direction: 'forward',
       isHidden: true,
-      waypoints: [{ id: 'wp-paul-walk', x: 2450, y: 880 }]
+      waypoints: [{ id: 'wp-paul-walk', x: 2450, y: 880 }],
+      dmNotes: 'Free at last of prescient tyranny after the birth of [[Leto II & Ghanima]], [[Emperor Paul Muad\'Dib]] walked unguarded into [[Shai-Hulud (Great Makers)|the desert]] as an ordinary blind man.'
     }
   },
   {
@@ -2237,7 +2496,8 @@ export const DUNE_EDGES: DndEdge[] = [
       waypoints: [
         { id: 'wp-iru-tw1', x: 2115, y: 575 },
         { id: 'wp-iru-tw2', x: 2070, y: 915 }
-      ]
+      ],
+      dmNotes: 'In the grief of Arrakeen’s finale, [[Princess Irulan Corrino]] tore off Wallach IX’s allegiance and swore her remaining breath to guard [[Leto II & Ghanima]].'
     }
   },
 
@@ -2249,7 +2509,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-sietch-tabr',
     sourceHandle: 'b',
     targetHandle: 't',
-    data: { label: 'Naib of', color: '#10b981', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'forward' }
+    data: { label: 'Naib of', color: '#10b981', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'forward', publicNotes: 'Among cavern shadows and sealed moisture-locks of [[Sietch Tabr]], [[Stilgar (Naib)|Stilgar]] held the Naib’s ancient mantle before empire reshaped desert law.' }
   },
   {
     id: 'ed-stilgar-fedaykin',
@@ -2260,11 +2520,47 @@ export const DUNE_EDGES: DndEdge[] = [
     targetHandle: 'tl',
     data: {
       label: 'Fremen Warlord',
+      metaVerb: 'water-bonds',
       color: '#d97706',
       lineStyle: 'solid',
       thickness: 2,
       direction: 'forward',
-      waypoints: [{ id: 'wp-sti-fed', x: 2060, y: 1620 }]
+      waypoints: [{ id: 'wp-sti-fed', x: 2060, y: 1620 }],
+      labelPorts: [
+        {
+          id: 'target',
+          side: 'top',
+          offset: 0.5,
+          shape: 'diamond',
+          color: '#38bdf8',
+          size: 'sm',
+          visibility: 'public'
+        }
+      ],
+      publicNotes: 'From cavern raiders of [[Sietch Tabr]] into death commandos feared across a thousand worlds, [[Stilgar (Naib)|Stilgar]] led the [[Fedaykin Death Commandos|Fedaykin]] behind the green hawk.\n— Princess Irulan, Chronicles of the Desert',
+      rumorsNotes: 'Outer-world garrisons swear Fedaykin strike silently from dry dust storms and leave only a single water-ring etched into brass.'
+    }
+  },
+  {
+    id: 'ed-missionaria-meta-fedaykin',
+    type: 'dndEdge',
+    source: 'dune-missionaria',
+    target: 'proxy-ed-stilgar-fedaykin',
+    sourceHandle: 'l',
+    targetHandle: 'target',
+    data: {
+      label: 'Pre-Seeded Lisan al-Gaib Myth',
+      metaVerb: 'conditions',
+      color: '#38bdf8',
+      lineStyle: 'dotted',
+      thickness: 2,
+      direction: 'forward',
+      publicNotes:
+        'Centuries of planted [[Missionaria Protectiva]] prophecy primed [[Stilgar (Naib)|Stilgar]] and his [[Fedaykin Death Commandos|Fedaykin]] to hail an offworlder as Lisan al-Gaib.',
+      waypoints: [
+        { id: 'wp-mis-fed-1', x: 3040, y: 575 },
+        { id: 'wp-mis-fed-2', x: 3040, y: 1475 }
+      ]
     }
   },
   {
@@ -2274,7 +2570,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-spice',
     sourceHandle: 'l',
     targetHandle: 'r',
-    data: { label: 'Generates Pre-Spice Mass', color: '#eab308', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'forward' }
+    data: { label: 'Generates Pre-Spice Mass', color: '#eab308', lineStyle: 'solid', pathStyle: 'straight', thickness: 2.5, direction: 'forward', publicNotes: 'Within the deep subterranean furnace of [[Shai-Hulud (Great Makers)|Shai-Hulud]], sandtrout water-locks brew the violet pre-spice blows that dictate all galactic power.' }
   },
   {
     id: 'ed-kynes-water',
@@ -2283,7 +2579,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-water-life',
     sourceHandle: 'r',
     targetHandle: 'l',
-    data: { label: 'Seeded Green Arrakis', color: '#10b981', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+    data: { label: 'Seeded Green Arrakis', labelPos: { x: 0, y: -28 }, metaVerb: 'water-bonds', color: '#10b981', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'Imperial planetologist [[Dr. Liet-Kynes]] measured Arrakis across three centuries — trading short-term harvest for slow greening buried inside Fremen windtraps.' }
   },
   {
     id: 'ed-kynes-chani',
@@ -2298,7 +2594,11 @@ export const DUNE_EDGES: DndEdge[] = [
       lineStyle: 'solid',
       thickness: 2,
       direction: 'forward',
-      waypoints: [{ id: 'wp-kynes-chani', x: 1125, y: 1585 }]
+      waypoints: [
+        { id: 'wp-kc-1', x: 1190, y: 2180 },
+        { id: 'wp-kc-2', x: 995, y: 1585 }
+      ],
+      publicNotes: 'The daughter of [[Dr. Liet-Kynes]] carried her father’s desert realism into the heart of Muad’Dib’s sietch court.\n— Princess Irulan, Arrakis Awakening'
     }
   },
   {
@@ -2310,12 +2610,15 @@ export const DUNE_EDGES: DndEdge[] = [
     targetHandle: 'r',
     data: {
       label: 'Murdered & Stole Face',
+      labelPos: { x: -24, y: -24 },
+      metaVerb: 'cloaks',
       color: '#dc2626',
       lineStyle: 'dashed',
       thickness: 2,
       direction: 'forward',
       isHidden: true,
-      waypoints: [{ id: 'wp-scytale-lichna', x: 3060, y: 1845 }]
+      waypoints: [{ id: 'wp-scytale-lichna', x: 3060, y: 1845 }],
+      dmNotes: 'In an obscure clay corridor, Face Dancer [[Scytale (Tleilaxu Face Dancer)|Scytale]] slew [[Lichna (Otheym\'s Daughter)|Lichna]] and poured his own flesh into her voice to disarm Fremen guards.'
     }
   },
 
@@ -2327,7 +2630,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-kwisatz',
     sourceHandle: 'r',
     targetHandle: 'l',
-    data: { label: 'Proctor of Breeding Line', color: '#7c3aed', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+    data: { label: 'Proctor of Breeding Line', color: '#7c3aed', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'Truthsayer [[Rev. Mother Gaius Helen Mohiam|Mohiam]] guarded ninety generations of chromosome ledgers for the Sisterhood — horrified when Atreides pride unleashed its prize early.\n— Princess Irulan, Manual of Muad’Dib' }
   },
   {
     id: 'ed-mohiam-gom',
@@ -2336,7 +2639,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-gom-jabbar',
     sourceHandle: 'br',
     targetHandle: 'tl',
-    data: { label: 'Tested Muad’Dib With', color: '#a855f7', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+    data: { label: 'Tested Muad’Dib With', color: '#a855f7', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'With poison needle hovering beside his throat, [[Rev. Mother Gaius Helen Mohiam|Mohiam]] administered the Agony test that revealed [[Emperor Paul Muad\'Dib|Paul]]’s terrifying endurance.' }
   },
   {
     id: 'ed-missionaria-jihad',
@@ -2347,11 +2650,13 @@ export const DUNE_EDGES: DndEdge[] = [
     targetHandle: 'tr',
     data: {
       label: 'Planted Lisan al-Gaib Myth',
+      metaVerb: 'conditions',
       color: '#38bdf8',
       lineStyle: 'dotted',
       thickness: 2,
       direction: 'forward',
-      waypoints: [{ id: 'wp-mis-jih', x: 2450, y: 205 }]
+      waypoints: [{ id: 'wp-mis-jih', x: 2450, y: 205 }],
+      publicNotes: 'Long before House Atreides landed on Arrakis, [[Missionaria Protectiva]] cantors wove prophecies of an offworld Voice from the Outer World into tribal memory.'
     }
   },
   {
@@ -2361,7 +2666,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-irulan',
     sourceHandle: 'l',
     targetHandle: 'tr',
-    data: { label: 'Bene Gesserit Proctor', color: '#7c3aed', lineStyle: 'dashed', thickness: 2, direction: 'forward' }
+    data: { label: 'Bene Gesserit Proctor', color: '#7c3aed', lineStyle: 'dashed', thickness: 2, direction: 'forward', publicNotes: 'Before the Lion Throne fell, Reverend Mother Mohiam shaped [[Princess Irulan Corrino]] in the Mother School’s severest histories and statecraft.', dmNotes: 'In sealed dispatches Mohiam ordered [[Princess Irulan Corrino|Irulan]] to drug Chani’s womb — a command Irulan later wept over and abandoned.' }
   },
   {
     id: 'ed-edric-cloak',
@@ -2372,6 +2677,8 @@ export const DUNE_EDGES: DndEdge[] = [
     targetHandle: 'bl',
     data: {
       label: 'Projects Blind-Spot Static',
+      labelPos: { x: 24, y: 18 },
+      metaVerb: 'cloaks',
       color: '#38bdf8',
       lineStyle: 'dotted',
       thickness: 2.5,
@@ -2380,7 +2687,8 @@ export const DUNE_EDGES: DndEdge[] = [
       waypoints: [
         { id: 'wp-edr-clk-1', x: 3300, y: 2060 },
         { id: 'wp-edr-clk-2', x: 3300, y: 1620 }
-      ]
+      ],
+      dmNotes: 'Floating in orange spice vapor, [[Guild Navigator Edric]] bends causal time into static haze so Muad’Dib’s oracle cannot spy upon Wallach IX conspirators.'
     }
   },
   {
@@ -2392,6 +2700,14 @@ export const DUNE_EDGES: DndEdge[] = [
     targetHandle: 'bl',
     data: {
       label: 'Humming Kill Trigger (Failed)',
+      metaVerb: 'conditions',
+      portalLinks: [
+        {
+          id: 'pl-ed-hayt-trigger',
+          targetSubMapId: 'sub-dune-hayt',
+          label: 'II. Tleilaxu Trigger'
+        }
+      ],
       color: '#dc2626',
       lineStyle: 'dashed',
       thickness: 2,
@@ -2400,8 +2716,8 @@ export const DUNE_EDGES: DndEdge[] = [
       dmNotes: 'Designed to force Hayt to kill Paul — instead snapped Duncan Idaho’s true memory awake!',
       waypoints: [
         { id: 'wp-bijaz-1', x: 4115, y: 2735 },
-        { id: 'wp-bijaz-2', x: 1035, y: 2735 },
-        { id: 'wp-bijaz-3', x: 1035, y: 840 }
+        { id: 'wp-bijaz-2', x: 1010, y: 2735 },
+        { id: 'wp-bijaz-3', x: 1010, y: 840 }
       ]
     }
   },
@@ -2420,10 +2736,11 @@ export const DUNE_EDGES: DndEdge[] = [
       direction: 'forward',
       waypoints: [
         { id: 'wp-tlx-h1', x: 3805, y: 1645 },
-        { id: 'wp-tlx-h2', x: 3075, y: 1615 },
-        { id: 'wp-tlx-h3', x: 1085, y: 1615 },
-        { id: 'wp-tlx-h4', x: 1085, y: 765 }
-      ]
+        { id: 'wp-tlx-h2', x: 3040, y: 1475 },
+        { id: 'wp-tlx-h3', x: 1045, y: 1475 },
+        { id: 'wp-tlx-h4', x: 1045, y: 765 }
+      ],
+      publicNotes: 'Born inside forbidden Axolotl vats from recovered battlefield cells, [[Hayt (Duncan Idaho Ghola)|Hayt]] arrived wrapped in Zensufi courtesy and diplomatic Guild seals.'
     }
   },
   {
@@ -2433,7 +2750,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-choam',
     sourceHandle: 'r',
     targetHandle: 'l',
-    data: { label: 'Logistics Monopoly', color: '#eab308', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'bidirectional' }
+    data: { label: 'Logistics Monopoly', color: '#eab308', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'bidirectional', publicNotes: 'Even Great Houses count cargo in [[The Spacing Guild]] tonnage rates while [[CHOAM Directorate|CHOAM]] seals bind imperial commerce onto one foldspace spine.' }
   },
   {
     id: 'ed-spice-guild-flow',
@@ -2451,7 +2768,8 @@ export const DUNE_EDGES: DndEdge[] = [
       waypoints: [
         { id: 'wp-spi-gld-1', x: 2240, y: 1850 },
         { id: 'wp-spi-gld-2', x: 2720, y: 1860 }
-      ]
+      ],
+      publicNotes: 'Without concentrated [[Spice Melange]] to widen prescient navigation, every Guild Heighliner hangs blind and useless in deep interstellar dark.\n— Princess Irulan, Economic Registers'
     }
   },
 
@@ -2463,7 +2781,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-salusa',
     sourceHandle: 'r',
     targetHandle: 'l',
-    data: { label: 'Confined in Exile on', color: '#d97706', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+    data: { label: 'Confined in Exile on', labelPos: { x: 0, y: -26 }, color: '#d97706', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'Behind gilt banisters upon [[Salusa Secundus]], eighty-first Padishah Emperor [[Emperor Shaddam IV (Exiled)|Shaddam IV]] watched his grandchildren inherit the ruins of his throne.' }
   },
   {
     id: 'ed-shaddam-sardaukar',
@@ -2472,7 +2790,7 @@ export const DUNE_EDGES: DndEdge[] = [
     target: 'dune-sardaukar',
     sourceHandle: 'b',
     targetHandle: 't',
-    data: { label: 'Reduced Honor Guard', color: '#64748b', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward' }
+    data: { label: 'Reduced Honor Guard', color: '#64748b', lineStyle: 'solid', pathStyle: 'straight', thickness: 2, direction: 'forward', publicNotes: 'Broken once at [[Battle of Arrakeen (Ascension)|Arrakeen]], the remnant [[Imperial Sardaukar Legions|Sardaukar]] were curtailed to ceremonial palace guard beside their fallen sovereign.' }
   },
   {
     id: 'ed-shaddam-irulan-father',
@@ -2489,9 +2807,10 @@ export const DUNE_EDGES: DndEdge[] = [
       direction: 'forward',
       waypoints: [
         { id: 'wp-shi-1', x: -25, y: 1897 },
-        { id: 'wp-shi-2', x: -25, y: -115 },
-        { id: 'wp-shi-3', x: 2710, y: -115 }
-      ]
+        { id: 'wp-shi-2', x: -25, y: -215 },
+        { id: 'wp-shi-3', x: 2710, y: -215 }
+      ],
+      publicNotes: 'Though [[Emperor Shaddam IV (Exiled)|Shaddam IV]] mourned his lost crown, his eldest daughter [[Princess Irulan Corrino]] stepped forward to become both his peace-hostage and family chronicler.'
     }
   }
 ]
@@ -2556,6 +2875,8 @@ function buildDuneSnapshot(
   while (added) {
     added = false
     for (const edge of DUNE_EDGES) {
+      if (sessionNumber <= 2 && edge.id === 'ed-chani-paul') continue
+      if (sessionNumber <= 4 && edge.id === 'ed-irulan-chani-poison') continue
       if (validIds.has(`proxy-${edge.id}`)) continue
       if (validIds.has(edge.source) && validIds.has(edge.target)) {
         snapEdges.push(cloneEdges([edge])[0])
@@ -2563,6 +2884,76 @@ function buildDuneSnapshot(
         added = true
       }
     }
+  }
+
+  const snapSubMaps: Record<string, SubMapDocument> = {}
+  const messiahOnlyIds = new Set([
+    'sub-dune-hayt',
+    'sub-dune-hayt-court',
+    'sub-dune-hayt-awakened',
+    'sub-dune-scytale',
+    'sub-dune-grp-conspiracy',
+    'sub-dune-paul-golden-trap',
+    'sub-dune-paul-preacher',
+    'sub-dune-blind-walk',
+    'sub-dune-irulan',
+    'sub-dune-irulan-chronicle',
+    'sub-dune-alia',
+    'sub-dune-alia-temple'
+  ])
+  for (const [smId, smDoc] of Object.entries(DUNE_SUB_MAPS)) {
+    if (sessionNumber <= 4 && messiahOnlyIds.has(smId)) continue
+    if (
+      sessionNumber === 5 &&
+      (smId === 'sub-dune-hayt' ||
+        smId === 'sub-dune-scytale' ||
+        smId === 'sub-dune-grp-conspiracy' ||
+        smId === 'sub-dune-blind-walk')
+    ) {
+      continue
+    }
+    if (sessionNumber === 6 && smId === 'sub-dune-blind-walk') continue
+    if (smId === 'sub-dune-paul' && sessionNumber <= 3) {
+      const earlyNodes = smDoc.nodes.slice(0, Math.min(smDoc.nodes.length, 6 + sessionNumber))
+      const earlyIds = new Set(earlyNodes.map((n) => n.id))
+      snapSubMaps[smId] = {
+        ...smDoc,
+        title: `II. Muad'Dib — Early Command (Ch. ${sessionNumber})`,
+        nodes: earlyNodes.map((n) =>
+          n.id === 'sp-paul-core'
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  label: sessionNumber <= 2 ? 'Paul Atreides (Exiled)' : "Muad'Dib of the Fremen"
+                }
+              }
+            : n
+        ),
+        edges: smDoc.edges.filter((e) => earlyIds.has(e.source) && earlyIds.has(e.target))
+      }
+      continue
+    }
+    if (smId === 'sub-dune-hayt' && sessionNumber === 6) {
+      snapSubMaps[smId] = {
+        ...smDoc,
+        title: "II. Tleilaxu Conditioning — Arrakeen Arrival",
+        nodes: smDoc.nodes.map((n) =>
+          n.id === 'shy-core'
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  label: 'Hayt (Newly Arrived Ghola)',
+                  statusIcons: ['Book', 'AlertTriangle']
+                }
+              }
+            : n
+        )
+      }
+      continue
+    }
+    snapSubMaps[smId] = smDoc
   }
 
   return {
@@ -2574,7 +2965,7 @@ function buildDuneSnapshot(
     playerVisible,
     nodes: snapNodes,
     edges: snapEdges,
-    subMaps: DUNE_SUB_MAPS
+    subMaps: snapSubMaps
   }
 }
 
@@ -2782,7 +3173,7 @@ export const DUNE_SNAPSHOTS: CampaignSnapshot[] = [
 ]
 
 export interface ShowcaseCampaignBundle {
-  id: 'hobbit' | 'dune'
+  id: 'hobbit' | 'dune' | 'lotr'
   campaignTitle: string
   canvasTheme: CanvasTheme
   nodes: DndNode[]
@@ -2790,6 +3181,8 @@ export interface ShowcaseCampaignBundle {
   subMaps: Record<string, SubMapDocument>
   connectionPresets: ConnectionPreset[]
   customEntityTypes: CustomEntityType[]
+  customMetaVerbs?: CustomMetaLinkVerb[]
+  spoilerWatchlist?: string[]
   cameraBookmarks: CameraBookmark[]
   snapshots: CampaignSnapshot[]
 }
@@ -2803,6 +3196,8 @@ export const DUNE_SHOWCASE_BUNDLE: ShowcaseCampaignBundle = {
   subMaps: DUNE_SUB_MAPS,
   connectionPresets: DUNE_CONNECTION_PRESETS,
   customEntityTypes: DUNE_CUSTOM_ENTITY_TYPES,
+  customMetaVerbs: DUNE_CUSTOM_META_VERBS,
+  spoilerWatchlist: DUNE_SPOILER_WATCHLIST,
   cameraBookmarks: DUNE_CAMERA_BOOKMARKS,
   snapshots: DUNE_SNAPSHOTS
 }

@@ -16,7 +16,9 @@ import {
   CampaignSnapshot,
   CanvasTheme,
   ConnectionPreset,
+  CrossMapPortalLink,
   CustomEntityType,
+  CustomMetaLinkVerb,
   CustomPerimeterPort,
   DndEdge,
   DndEdgeData,
@@ -33,8 +35,11 @@ import {
   MapStackFrame,
   PerimeterAnchor,
   PerimeterSide,
-  SubMapDocument
+  SubMapDocument,
+  SubMapLensColor
 } from '../types'
+import { sanitizeLensColor, sanitizeLensTag } from '../utils/subMapLens'
+import { sanitizeCustomMetaLinkVerbs, slugifyMetaVerb, BUILT_IN_VERB_SET } from '../utils/metaLinkVerbs'
 import {
   clampPerimeterOffset,
   collectDescendantProxyEdgeIds,
@@ -59,6 +64,7 @@ import {
   isLoreBoxBuiltinPortId,
   isNodeEffectivelyLocked,
   LayerReorderDirection,
+  pickClosestPerimeterHandle,
   reorderNodesByTier,
   resolveActiveEdgeLabelPorts,
   resolveActiveLoreBoxPorts,
@@ -68,9 +74,11 @@ import {
   resolveEdgeLabelPerimeterPorts,
   resolveEntityExplicitSize,
   resolveLoreBoxPerimeterPorts,
+  resolveOriginHandleWorldPoint,
   resolveLoreTetherGeometry,
   resolveNodePerimeterPorts,
   resolveNodeSize,
+  sanitizeCustomPortLabelPlacement,
   sanitizeCustomPortShape,
   sanitizeCustomPortSize,
   sanitizeCustomPortVisibility,
@@ -82,14 +90,22 @@ import {
   WaypointAlignMode
 } from '../utils/graphPipeline'
 import {
+  computeSmartInitialLoreBoxWidth,
+  findBestLoreCalloutSpawnOffset,
   getDefaultEdgeLoreCalloutOffset,
   getDefaultLoreCalloutOffset,
   getEdgeIdFromProxyParentId,
+  isEdgeLoreCalloutVisible,
   isEdgeProxyParentId,
+  isLoreCalloutVisible,
+  LORE_BOX_DEFAULT_HEIGHT,
+  LORE_EDGE_SECTIONS,
+  LoreObstacleRect,
   makeLoreNodeId,
   makeLoreTetherId,
   parseLoreNodeId,
   parseLoreTetherId,
+  resolveLoreCalloutDimensions,
   sanitizeLoreCallouts
 } from '../utils/loreCalloutUtils'
 import {
@@ -97,13 +113,17 @@ import {
   cleanNodeForPersistence,
   migrateLoadedCampaign,
   sanitizeCustomPorts,
-  sanitizeLabelPorts
+  sanitizeLabelPorts,
+  sanitizePortalLinks,
+  sanitizeSpoilerWatchlist
 } from '../utils/campaignSerializer'
 import {
   buildCanonicalEntityIndex,
   buildGroupSubMapFromMembers,
   buildImportedSubMap,
   extractCanonicalPatch,
+  findMapPathBySubMapId,
+  findSubMapOwnerLocation,
   getNodeSubMapIds,
   GroupPackExternalEdgeBehavior,
   GroupSubMapPackMode,
@@ -138,6 +158,7 @@ import {
   STARTER_SUB_MAPS
 } from './starterMap'
 import { DUNE_SHOWCASE_BUNDLE } from './duneShowcaseMap'
+import { LOTR_SHOWCASE_BUNDLE } from './lotrShowcaseMap'
 
 const INITIAL_HOBBIT_SUB_MAPS = hydrateAllSubMapsWithCanonical({
   rootNodes: STARTER_NODES,
@@ -150,6 +171,28 @@ export type { ConnectionPreset }
 let lastHistoryPushAt = 0
 const activeEntityResizeIds = new Set<string>()
 const activeLoreResizeIds = new Set<string>()
+let marqueeSelectionActive = false
+let marqueeCapturedWaypointKeys = new Set<string>()
+
+export function setMarqueeSelectionActive(active: boolean): void {
+  marqueeSelectionActive = active
+}
+
+export function isMarqueeSelectionActive(): boolean {
+  return marqueeSelectionActive
+}
+
+export function setMarqueeCapturedWaypoints(keys: Iterable<string>): void {
+  marqueeCapturedWaypointKeys = new Set(keys)
+}
+
+export function clearMarqueeCapturedWaypoints(): void {
+  if (marqueeCapturedWaypointKeys.size > 0) marqueeCapturedWaypointKeys = new Set()
+}
+
+export function getMarqueeCapturedWaypoints(): ReadonlySet<string> {
+  return marqueeCapturedWaypointKeys
+}
 
 export function setEntityResizing(nodeId: string, active: boolean): void {
   if (active) activeEntityResizeIds.add(nodeId)
@@ -234,6 +277,24 @@ function hydrateBufferFromGraphs(
     subMaps: graphs.subMaps,
     activeMapStack: refreshedStack
   }
+}
+
+export interface DuplicateSubMapOptions {
+  title?: string
+  lensTag?: string
+  lensColor?: SubMapLensColor
+  playerVisible?: boolean
+  canvasTheme?: CanvasTheme
+  keepEdges?: boolean
+  clearPovNotes?: boolean
+  openImmediately?: boolean
+}
+
+export interface ConnectFromSpec {
+  source: string
+  sourceHandle?: string | null
+  isFromTargetHandle?: boolean
+  edgeOverrides?: Partial<DndEdgeData>
 }
 
 interface AppState {
@@ -326,6 +387,41 @@ interface AppState {
   removeLoreTetherWaypoint: (parentId: string, section: LoreSectionKey, waypointId: string) => void
   resetLoreTetherRouting: (parentId: string, section: LoreSectionKey) => void
 
+  // DM-Only Campaign Health Spoiler Watchlist (stripped from Player edition)
+  spoilerWatchlist: string[]
+  setSpoilerWatchlist: (terms: string[]) => void
+  addSpoilerWatchlistTerm: (term: string) => void
+  removeSpoilerWatchlistTerm: (term: string) => void
+
+  // Transient Cross-Map Portal jump-back stack (never saved to disk)
+  portalReturnStack: Array<{ mapPath: MapStackFrame[]; label: string }>
+  warpToPortalTarget: (
+    targetSubMapId: string,
+    targetNodeId?: string
+  ) => { ok: boolean; focusNodeId?: string }
+  returnFromPortal: () => boolean
+  clearPortalReturnStack: () => void
+
+  // Cross-Map Portal Nodes & Chips
+  addPortalNode: (
+    position: { x: number; y: number },
+    targetSubMapId: string,
+    label?: string,
+    targetNodeId?: string,
+    connectFrom?: ConnectFromSpec,
+    portalDmOnly?: boolean
+  ) => string
+  addPortalLinkToNode: (nodeId: string, link: Omit<CrossMapPortalLink, 'id'>) => void
+  removePortalLinkFromNode: (nodeId: string, portalId: string) => void
+  addPortalLinkToEdge: (edgeId: string, link: Omit<CrossMapPortalLink, 'id'>) => void
+  removePortalLinkFromEdge: (edgeId: string, portalId: string) => void
+  createReturnPortal: (sourcePortalNodeId: string) => {
+    created: boolean
+    alreadyExists?: boolean
+    targetMapTitle: string
+    nodeId?: string
+  }
+
   // Stacked / Nested ("Inception") Sub-Maps State
   rootNodes: DndNode[]
   rootEdges: DndEdge[]
@@ -334,6 +430,13 @@ interface AppState {
   enterSubMap: (ownerNodeId: string, subMapId?: string) => boolean
   switchSiblingSubMap: (targetSubMapId: string) => boolean
   createSiblingSubMap: (options?: { title?: string; playerVisible?: boolean }) => string | null
+  duplicateSubMap: (
+    ownerNodeId: string,
+    sourceSubMapId: string,
+    options?: DuplicateSubMapOptions
+  ) => string | null
+  duplicateActiveSubMap: () => string | null
+  detachActiveSubMap: () => boolean
   navigateMapStackTo: (depth: number) => void
   navigateToMapPath: (path: MapStackFrame[], selectNodeId?: string) => void
   createBlankSubMap: (
@@ -370,9 +473,17 @@ interface AppState {
   ) => { subMapId: string; importedNodes: number; linkedCount: number } | null
   detachSubMap: (ownerNodeId: string, subMapId?: string) => void
   reorderSubMaps: (ownerNodeId: string, orderedSubMapIds: string[]) => void
+  batchSetSubMapsVisibility: (subMapIds: string[], playerVisible: boolean) => void
   updateSubMapMeta: (
     subMapId: string,
-    patch: { title?: string; playerVisible?: boolean; canvasTheme?: CanvasTheme },
+    patch: {
+      title?: string
+      playerVisible?: boolean
+      canvasTheme?: CanvasTheme
+      lensTag?: string
+      lensColor?: SubMapLensColor
+      narratorSubtitle?: string
+    },
     recordHistory?: boolean
   ) => void
   linkNodeToCanonical: (nodeId: string, canonicalNodeId: string) => void
@@ -383,10 +494,7 @@ interface AppState {
   onConnect: (connection: Connection) => void
   onReconnect: (oldEdge: Edge, newConnection: Connection) => void
   addNode: (node: DndNode) => void
-  addConnectedNode: (
-    node: DndNode,
-    connection: { source: string; sourceHandle?: string | null; isFromTargetHandle?: boolean }
-  ) => void
+  addConnectedNode: (node: DndNode, connection: ConnectFromSpec) => void
   deleteNode: (id: string, options?: { deleteAcrossAllMaps?: boolean }) => void
   updateNodeData: (nodeId: string, data: Partial<EntityNodeData>, recordHistory?: boolean) => void
   renameEntityLabel: (
@@ -482,8 +590,9 @@ interface AppState {
   clearWaypoints: (edgeId: string) => void
 
   // Clipboard & Duplication
-  clipboard: { nodes: DndNode[]; edges: DndEdge[] } | null
+  clipboard: { nodes: DndNode[]; edges: DndEdge[]; isCut?: boolean } | null
   copySelection: (overrideNodeId?: string) => void
+  cutSelection: (overrideNodeId?: string) => void
   pasteClipboard: (targetPosition?: { x: number; y: number }) => void
   duplicateSelection: (overrideNodeId?: string) => void
 
@@ -509,10 +618,19 @@ interface AppState {
   deleteConnectionPreset: (label: string) => void
   visibleEdgeTypes: Record<string, boolean>
   toggleEdgeTypeVisibility: (label: string) => void
+  visibleMetaVerbs: Record<string, boolean>
+  soloMetaVerb: string | null
+  toggleMetaVerbVisibility: (verb: string) => void
+  soloMetaVerbFilter: (verb: string | null) => void
+  setAllMetaVerbsVisibility: (visible: boolean) => void
   customEntityTypes: CustomEntityType[]
   addCustomEntityType: (type: CustomEntityType) => void
   updateCustomEntityType: (oldLabel: string, updated: CustomEntityType) => void
   removeCustomEntityType: (label: string) => void
+  customMetaVerbs: CustomMetaLinkVerb[]
+  addCustomMetaVerb: (verb: Omit<CustomMetaLinkVerb, 'verb'> & { verb?: string }) => CustomMetaLinkVerb | null
+  updateCustomMetaVerb: (verbId: string, updates: Partial<Omit<CustomMetaLinkVerb, 'verb'>>) => void
+  removeCustomMetaVerb: (verbId: string) => void
 
   // Camera Bookmarks
   cameraBookmarks: CameraBookmark[]
@@ -543,7 +661,7 @@ interface AppState {
 
   // File Lifecycle
   resetBlankMap: () => void
-  loadStarterDemo: (demoId?: 'hobbit' | 'dune') => void
+  loadStarterDemo: (demoId?: 'hobbit' | 'dune' | 'lotr') => void
   loadCampaignState: (raw: any) => void
   importPartyNotes: (raw: any) => PartyNotesMergeResult['stats']
   applyImportedGraph: (
@@ -593,6 +711,127 @@ const getInitialDragSnapSize = (): DragSnapSize => {
     // Ignore storage error
   }
   return DEFAULT_DRAG_SNAP_SIZE
+}
+
+const ALL_NODE_LORE_SECTIONS: readonly LoreSectionKey[] = ['public', 'party', 'dm', 'pov']
+
+function hasGroupSubBadges(data?: Partial<EntityNodeData>, hideSecrets = false): boolean {
+  if (!data) return false
+  const f = data.dndFields || {}
+  return Boolean(
+    getNodeSubMapIds(data).length > 0 ||
+      f.disposition ||
+      f.questStatus ||
+      (f.influence || f.region || '').trim() ||
+      (!hideSecrets && (data.stats || '').trim())
+  )
+}
+
+function computeSmartLorePlacement(params: {
+  parentId: string
+  isEdgeParent: boolean
+  targetNode?: DndNode
+  targetEdge?: DndEdge
+  section: LoreSectionKey
+  nodes: DndNode[]
+  edges: DndEdge[]
+  hideSecrets: boolean
+  isSubMap: boolean
+}): { offsetX: number; offsetY: number; width: number } {
+  const {
+    parentId,
+    isEdgeParent,
+    targetNode,
+    targetEdge,
+    section,
+    nodes,
+    edges,
+    hideSecrets,
+    isSubMap
+  } = params
+  const parentLabel = isEdgeParent
+    ? targetEdge?.data?.label || 'Connection'
+    : targetNode?.data?.label || 'Entity'
+  const boxWidth = computeSmartInitialLoreBoxWidth(parentLabel)
+  const boxHeight = LORE_BOX_DEFAULT_HEIGHT
+
+  let parentOriginX = 0
+  let parentOriginY = 0
+  let parentWidth = 220
+  let parentHeight = 88
+
+  if (isEdgeParent && targetEdge) {
+    const labelBox = resolveEdgeLabelBox(targetEdge, nodes, edges, { hideSecrets })
+    parentOriginX = labelBox.x
+    parentOriginY = labelBox.y
+    parentWidth = labelBox.width
+    parentHeight = labelBox.height
+  } else if (targetNode) {
+    const sz = resolveNodeSize(targetNode)
+    parentOriginX = targetNode.position.x
+    parentOriginY = targetNode.position.y
+    parentWidth = sz.w
+    parentHeight = sz.h
+  }
+
+  const obstacleRects: LoreObstacleRect[] = []
+  for (const n of nodes) {
+    if (hideSecrets && n.data?.isHidden) continue
+    const isGroup = n.type === 'groupRegion' || Boolean(n.data?.isGroup)
+    const sz = resolveNodeSize(n)
+    if (isGroup) {
+      // Reserve only the group header strip (top or bottom) so boxes inside a group body dodge headers cleanly
+      const headerH = hasGroupSubBadges(n.data, hideSecrets) ? 72 : 48
+      const headerY =
+        n.data?.groupHeaderPosition === 'bottom' ? n.position.y + sz.h - headerH : n.position.y
+      obstacleRects.push({ x: n.position.x, y: headerY, w: sz.w, h: headerH })
+    } else if (isEdgeParent || n.id !== parentId) {
+      obstacleRects.push({ x: n.position.x, y: n.position.y, w: sz.w, h: sz.h })
+    }
+    for (const sec of ALL_NODE_LORE_SECTIONS) {
+      if (!isEdgeParent && n.id === parentId && sec === section) continue
+      if (!isLoreCalloutVisible(n, sec, hideSecrets, isSubMap)) continue
+      const cfg = n.data?.loreCallouts?.[sec]
+      if (!cfg) continue
+      const dims = resolveLoreCalloutDimensions(cfg)
+      obstacleRects.push({
+        x: n.position.x + cfg.offsetX,
+        y: n.position.y + cfg.offsetY,
+        w: dims.width,
+        h: dims.height
+      })
+    }
+  }
+  for (const e of edges) {
+    if (hideSecrets && e.data?.isHidden) continue
+    const edgeParentId = `proxy-${e.id}`
+    for (const sec of LORE_EDGE_SECTIONS) {
+      if (isEdgeParent && edgeParentId === parentId && sec === section) continue
+      if (!isEdgeLoreCalloutVisible(e, sec, hideSecrets)) continue
+      const cfg = e.data?.loreCallouts?.[sec]
+      if (!cfg) continue
+      const labelBox = resolveEdgeLabelBox(e, nodes, edges, { hideSecrets })
+      const dims = resolveLoreCalloutDimensions(cfg)
+      obstacleRects.push({
+        x: labelBox.x + cfg.offsetX,
+        y: labelBox.y + cfg.offsetY,
+        w: dims.width,
+        h: dims.height
+      })
+    }
+  }
+
+  const offset = findBestLoreCalloutSpawnOffset({
+    parentOriginX,
+    parentOriginY,
+    parentWidth,
+    parentHeight,
+    boxWidth,
+    boxHeight,
+    section,
+    obstacleRects
+  })
+  return { offsetX: offset.offsetX, offsetY: offset.offsetY, width: boxWidth }
 }
 
 export const useStore = create<AppState>((set, get) => ({
@@ -730,22 +969,26 @@ export const useStore = create<AppState>((set, get) => ({
     if (Boolean(existing?.visible) === nextVisible) return
 
     get().pushHistory(true)
-    const defaults = existing
+    const placement = existing
       ? null
-      : isEdgeParent
-        ? (() => {
-            const labelBox = resolveEdgeLabelBox(targetEdge!, st.nodes, st.edges, {
-              hideSecrets: isPlayerEdition || st.isPlayerView
-            })
-            return getDefaultEdgeLoreCalloutOffset(labelBox.width, labelBox.height, section)
-          })()
-        : getDefaultLoreCalloutOffset(targetNode!, section)
+      : computeSmartLorePlacement({
+          parentId,
+          isEdgeParent,
+          targetNode,
+          targetEdge,
+          section,
+          nodes: st.nodes,
+          edges: st.edges,
+          hideSecrets: isPlayerEdition || st.isPlayerView,
+          isSubMap: st.activeMapStack.length > 0
+        })
     const nextCfg: LoreCalloutConfig = existing
       ? { ...existing, visible: nextVisible }
       : {
           visible: nextVisible,
-          offsetX: defaults!.offsetX,
-          offsetY: defaults!.offsetY
+          offsetX: placement!.offsetX,
+          offsetY: placement!.offsetY,
+          width: placement!.width
         }
     const loreId = makeLoreNodeId(parentId, section)
     const tetherId = makeLoreTetherId(parentId, section)
@@ -837,6 +1080,7 @@ export const useStore = create<AppState>((set, get) => ({
       ...(existing?.tetherPathStyle ? { tetherPathStyle: existing.tetherPathStyle } : {}),
       ...(existing?.tetherLineStyle ? { tetherLineStyle: existing.tetherLineStyle } : {}),
       ...(existing?.tetherWaypoints ? { tetherWaypoints: existing.tetherWaypoints } : {}),
+      ...(existing?.attribution ? { attribution: existing.attribution } : {}),
       ...patch
     }
     const sanitizedMap = sanitizeLoreCallouts({ [section]: rawMerged }, false)
@@ -909,24 +1153,27 @@ export const useStore = create<AppState>((set, get) => ({
     if (isPlayerEdition && section !== 'party' && !isPlayerCreated) return
 
     get().pushHistory(true)
-    const defaults = isEdgeParent
-      ? (() => {
-          const labelBox = resolveEdgeLabelBox(targetEdge!, st.nodes, st.edges, {
-            hideSecrets: isPlayerEdition || st.isPlayerView
-          })
-          return getDefaultEdgeLoreCalloutOffset(labelBox.width, labelBox.height, section)
-        })()
-      : getDefaultLoreCalloutOffset(targetNode!, section)
+    const placement = computeSmartLorePlacement({
+      parentId,
+      isEdgeParent,
+      targetNode,
+      targetEdge,
+      section,
+      nodes: st.nodes,
+      edges: st.edges,
+      hideSecrets: isPlayerEdition || st.isPlayerView,
+      isSubMap: st.activeMapStack.length > 0
+    })
     const existing = isEdgeParent
       ? targetEdge?.data?.loreCallouts?.[section]
       : targetNode?.data?.loreCallouts?.[section]
     const nextCfg: LoreCalloutConfig = {
       ...(existing || {}),
       visible: existing?.visible ?? true,
-      offsetX: defaults.offsetX,
-      offsetY: defaults.offsetY
+      offsetX: placement.offsetX,
+      offsetY: placement.offsetY,
+      width: placement.width
     }
-    delete nextCfg.width
     delete nextCfg.height
 
     set((prev) => ({
@@ -1024,6 +1271,7 @@ export const useStore = create<AppState>((set, get) => ({
     const size = anchor?.size ? sanitizeCustomPortSize(anchor.size) : 'md'
     const visibility = anchor?.visibility ? sanitizeCustomPortVisibility(anchor.visibility) : 'dm'
     const showLabel = Boolean(anchor?.showLabel)
+    const labelPlacement = sanitizeCustomPortLabelPlacement(anchor?.labelPlacement)
 
     const newPort: CustomPerimeterPort = {
       id: `cp-${crypto.randomUUID().slice(0, 8)}`,
@@ -1034,7 +1282,8 @@ export const useStore = create<AppState>((set, get) => ({
       ...(color ? { color } : {}),
       ...(size !== 'md' ? { size } : {}),
       ...(visibility !== 'dm' ? { visibility } : {}),
-      ...(showLabel ? { showLabel: true } : {})
+      ...(showLabel ? { showLabel: true } : {}),
+      ...(labelPlacement ? { labelPlacement } : {})
     }
 
     const nextPorts = sanitizeLoreBoxPorts([...(existingCfg.customPorts || []), newPort], false)
@@ -1093,6 +1342,9 @@ export const useStore = create<AppState>((set, get) => ({
         : sanitizeCustomPortVisibility(currentPort.visibility, defaults.visibility)
     const nextShowLabel =
       patch.showLabel !== undefined ? Boolean(patch.showLabel) : Boolean(currentPort.showLabel)
+    const nextLabelPlacement = Object.prototype.hasOwnProperty.call(patch, 'labelPlacement')
+      ? sanitizeCustomPortLabelPlacement(patch.labelPlacement)
+      : sanitizeCustomPortLabelPlacement(currentPort.labelPlacement)
 
     const updated: CustomPerimeterPort = {
       id: portId,
@@ -1103,7 +1355,8 @@ export const useStore = create<AppState>((set, get) => ({
       ...(nextColor ? { color: nextColor } : {}),
       size: nextSize,
       visibility: nextVisibility,
-      ...(nextShowLabel ? { showLabel: true } : {})
+      ...(nextShowLabel ? { showLabel: true } : {}),
+      ...(nextLabelPlacement ? { labelPlacement: nextLabelPlacement } : {})
     }
     const existingRaw = existingCfg.customPorts || []
     const mergedRaw = existingRaw.some((p) => p.id === portId)
@@ -1271,6 +1524,7 @@ export const useStore = create<AppState>((set, get) => ({
     const targetSize = sanitizeCustomPortSize(sourcePort.size, srcDefaults.size)
     const targetVis = sanitizeCustomPortVisibility(sourcePort.visibility, srcDefaults.visibility)
     const targetShowLabel = Boolean(sourcePort.showLabel)
+    const targetLabelPlacement = sanitizeCustomPortLabelPlacement(sourcePort.labelPlacement)
 
     const updated = resolveLoreBoxPerimeterPorts(existingCfg).map((p) =>
       p.disabled
@@ -1281,7 +1535,8 @@ export const useStore = create<AppState>((set, get) => ({
             color: targetColor,
             size: targetSize,
             visibility: targetVis,
-            showLabel: targetShowLabel
+            showLabel: targetShowLabel,
+            labelPlacement: targetLabelPlacement
           }
     )
     st.updateLoreCalloutConfig(
@@ -1492,6 +1747,351 @@ export const useStore = create<AppState>((set, get) => ({
       true
     )
   },
+  spoilerWatchlist: [],
+  setSpoilerWatchlist: (terms) =>
+    set({ spoilerWatchlist: sanitizeSpoilerWatchlist(terms) || [] }),
+  addSpoilerWatchlistTerm: (term) =>
+    set((state) => ({
+      spoilerWatchlist: sanitizeSpoilerWatchlist([...state.spoilerWatchlist, term]) || []
+    })),
+  removeSpoilerWatchlistTerm: (term) => {
+    const key = term.trim().toLowerCase()
+    set((state) => ({
+      spoilerWatchlist: state.spoilerWatchlist.filter((t) => t.trim().toLowerCase() !== key)
+    }))
+  },
+
+  portalReturnStack: [],
+  clearPortalReturnStack: () => set({ portalReturnStack: [] }),
+  warpToPortalTarget: (targetSubMapId, targetNodeId) => {
+    const state = get()
+    const cleanTarget = (targetSubMapId || '').trim()
+    if (!cleanTarget) return { ok: false }
+    const graphs = materializeCampaignGraphs(state)
+    const hideSecrets = state.isPlayerView || state.campaignEdition === 'player'
+    const targetPath = findMapPathBySubMapId(cleanTarget, graphs, hideSecrets)
+    if (targetPath === null) return { ok: false }
+
+    const originFrame =
+      state.activeMapStack.length > 0
+        ? state.activeMapStack[state.activeMapStack.length - 1]
+        : null
+    const originLabel = originFrame
+      ? graphs.subMaps[originFrame.subMapId]?.title?.trim() || originFrame.ownerLabel
+      : state.campaignTitle || 'Overmap'
+
+    const hydrated = hydrateBufferFromGraphs(graphs, targetPath)
+    const validFocusNodeId =
+      targetNodeId && hydrated.nodes.some((n) => n.id === targetNodeId && (!hideSecrets || !n.data?.isHidden))
+        ? targetNodeId
+        : undefined
+    const nextNodes = hydrated.nodes.map((n) => ({
+      ...n,
+      selected: validFocusNodeId ? n.id === validFocusNodeId : false
+    }))
+    const nextReturnStack = [
+      ...state.portalReturnStack.slice(-7),
+      { mapPath: state.activeMapStack, label: originLabel }
+    ]
+
+    set({
+      ...hydrated,
+      portalReturnStack: nextReturnStack,
+      selectedLoreBoxId: null,
+      selectedLoreTetherId: null,
+      canvasTheme: resolveStackCanvasTheme(hydrated.subMaps, targetPath, state.rootCanvasTheme),
+      nodes: nextNodes,
+      edges: hydrated.edges.map((e) => ({ ...e, selected: false }))
+    })
+    return { ok: true, focusNodeId: validFocusNodeId }
+  },
+  returnFromPortal: () => {
+    const state = get()
+    if (state.portalReturnStack.length === 0) return false
+    const previous = state.portalReturnStack[state.portalReturnStack.length - 1]
+    const nextReturnStack = state.portalReturnStack.slice(0, -1)
+    const graphs = materializeCampaignGraphs(state)
+    const hydrated = hydrateBufferFromGraphs(graphs, previous.mapPath)
+    set({
+      ...hydrated,
+      portalReturnStack: nextReturnStack,
+      selectedLoreBoxId: null,
+      selectedLoreTetherId: null,
+      canvasTheme: resolveStackCanvasTheme(hydrated.subMaps, previous.mapPath, state.rootCanvasTheme),
+      nodes: hydrated.nodes.map((n) => ({ ...n, selected: false })),
+      edges: hydrated.edges.map((e) => ({ ...e, selected: false }))
+    })
+    return true
+  },
+
+  addPortalNode: (
+    position,
+    targetSubMapId,
+    label,
+    targetNodeId,
+    connectFrom,
+    portalDmOnly
+  ) => {
+    const state = get()
+    if (state.activeSnapshotId !== null) return ''
+    get().pushHistory(true)
+    const id = `portal-node-${crypto.randomUUID()}`
+    const targetSub = targetSubMapId !== '__overmap__' ? state.subMaps[targetSubMapId] : undefined
+    const resolvedLabel =
+      label?.trim() ||
+      (targetSubMapId === '__overmap__'
+        ? state.campaignTitle || 'Overmap'
+        : targetSub?.title?.trim() || 'Nested Map')
+    const newNode: DndNode = {
+      id,
+      type: 'portal',
+      position,
+      data: {
+        label: resolvedLabel,
+        entityType: 'Portal',
+        isPortal: true,
+        portalTargetSubMapId: targetSubMapId,
+        ...(targetNodeId ? { portalTargetNodeId: targetNodeId } : {}),
+        ...(portalDmOnly ? { portalDmOnly: true } : {}),
+        publicNotes: ''
+      }
+    }
+    if (!connectFrom) {
+      set((s) => ({
+        nodes: [...s.nodes.map((n) => ({ ...n, selected: false })), { ...newNode, selected: true }],
+        edges: s.edges.map((e) => ({ ...e, selected: false }))
+      }))
+      return id
+    }
+    const originLore = parseLoreNodeId(connectFrom.source)
+    const canonicalOriginId = originLore ? originLore.parentId : connectFrom.source
+    const touchesDmLore = originLore?.section === 'dm'
+    set((s) => {
+      const isPlayerEdition = s.campaignEdition === 'player'
+      const hideSecrets = s.isPlayerView || isPlayerEdition
+      const originPt = resolveOriginHandleWorldPoint(
+        connectFrom.source,
+        connectFrom.sourceHandle,
+        s.nodes,
+        s.edges,
+        { hideSecrets }
+      )
+      const autoHandle = pickClosestPerimeterHandle(newNode, originPt, s.edges)
+      const edgeId = `edge-${crypto.randomUUID()}`
+      const edgeBaseData: DndEdgeData = {
+        color: touchesDmLore ? '#8b5cf6' : '#6366f1',
+        lineStyle: isPlayerEdition || touchesDmLore ? 'dashed' : 'solid',
+        thickness: 2,
+        direction: 'forward',
+        ...(touchesDmLore ? { isHidden: true, preset: 'Secret' } : {}),
+        ...(originLore
+          ? connectFrom.isFromTargetHandle
+            ? { targetLoreSection: originLore.section }
+            : { sourceLoreSection: originLore.section }
+          : {}),
+        ...(connectFrom.edgeOverrides || {}),
+        ...(isPlayerEdition ? { isPlayerCreated: true, isHidden: false } : {})
+      }
+      const newEdge: DndEdge = connectFrom.isFromTargetHandle
+        ? {
+            id: edgeId,
+            type: 'dndEdge',
+            source: id,
+            target: canonicalOriginId,
+            sourceHandle: autoHandle,
+            targetHandle: connectFrom.sourceHandle ?? null,
+            selected: false,
+            data: edgeBaseData
+          }
+        : {
+            id: edgeId,
+            type: 'dndEdge',
+            source: canonicalOriginId,
+            target: id,
+            sourceHandle: connectFrom.sourceHandle ?? null,
+            targetHandle: autoHandle,
+            selected: false,
+            data: edgeBaseData
+          }
+      return {
+        nodes: [...s.nodes.map((n) => ({ ...n, selected: false })), { ...newNode, selected: true }],
+        edges: [...s.edges.map((e) => ({ ...e, selected: false })), newEdge],
+        selectedLoreBoxId: null,
+        selectedLoreTetherId: null
+      }
+    })
+    return id
+  },
+  addPortalLinkToNode: (nodeId, link) => {
+    const state = get()
+    if (state.activeSnapshotId !== null) return
+    const target = state.nodes.find((n) => n.id === nodeId)
+    if (!target) return
+    get().pushHistory(true)
+    const nextLink: CrossMapPortalLink = {
+      id: `plink-${crypto.randomUUID()}`,
+      targetSubMapId: link.targetSubMapId.trim(),
+      ...(link.targetNodeId?.trim() ? { targetNodeId: link.targetNodeId.trim() } : {}),
+      ...(link.label?.trim() ? { label: link.label.trim().slice(0, 48) } : {}),
+      ...(link.dmOnly ? { dmOnly: true } : {})
+    }
+    const existing = sanitizePortalLinks(target.data?.portalLinks) || []
+    set((s) => ({
+      nodes: s.nodes.map((n) =>
+        n.id === nodeId
+          ? { ...n, data: { ...n.data, portalLinks: [...existing, nextLink] } }
+          : n
+      )
+    }))
+  },
+  removePortalLinkFromNode: (nodeId, portalId) => {
+    const state = get()
+    if (state.activeSnapshotId !== null) return
+    get().pushHistory(true)
+    set((s) => ({
+      nodes: s.nodes.map((n) => {
+        if (n.id !== nodeId) return n
+        const filtered = (n.data?.portalLinks || []).filter((p) => p.id !== portalId)
+        const { portalLinks: _drop, ...rest } = n.data
+        return { ...n, data: filtered.length > 0 ? { ...rest, portalLinks: filtered } : rest }
+      })
+    }))
+  },
+  addPortalLinkToEdge: (edgeId, link) => {
+    const state = get()
+    if (state.activeSnapshotId !== null) return
+    const target = state.edges.find((e) => e.id === edgeId)
+    if (!target) return
+    get().pushHistory(true)
+    const nextLink: CrossMapPortalLink = {
+      id: `plink-${crypto.randomUUID()}`,
+      targetSubMapId: link.targetSubMapId.trim(),
+      ...(link.targetNodeId?.trim() ? { targetNodeId: link.targetNodeId.trim() } : {}),
+      ...(link.label?.trim() ? { label: link.label.trim().slice(0, 48) } : {}),
+      ...(link.dmOnly ? { dmOnly: true } : {})
+    }
+    const existing = sanitizePortalLinks(target.data?.portalLinks) || []
+    set((s) => ({
+      edges: s.edges.map((e) =>
+        e.id === edgeId
+          ? { ...e, data: { ...(e.data || {}), portalLinks: [...existing, nextLink] } }
+          : e
+      )
+    }))
+  },
+  removePortalLinkFromEdge: (edgeId, portalId) => {
+    const state = get()
+    if (state.activeSnapshotId !== null) return
+    get().pushHistory(true)
+    set((s) => ({
+      edges: s.edges.map((e) => {
+        if (e.id !== edgeId) return e
+        const filtered = (e.data?.portalLinks || []).filter((p) => p.id !== portalId)
+        const { portalLinks: _drop, ...rest } = e.data || {}
+        return { ...e, data: filtered.length > 0 ? { ...rest, portalLinks: filtered } : rest }
+      })
+    }))
+  },
+  createReturnPortal: (sourcePortalNodeId) => {
+    const state = get()
+    if (state.activeSnapshotId !== null) {
+      return { created: false, targetMapTitle: '' }
+    }
+    const sourceNode = state.nodes.find((n) => n.id === sourcePortalNodeId)
+    if (!sourceNode || (sourceNode.type !== 'portal' && !sourceNode.data?.isPortal)) {
+      return { created: false, targetMapTitle: '' }
+    }
+    const targetSubMapId = (sourceNode.data?.portalTargetSubMapId || '').trim()
+    if (!targetSubMapId) return { created: false, targetMapTitle: '' }
+
+    const graphs = materializeCampaignGraphs(state)
+    const originMapId =
+      state.activeMapStack.length > 0
+        ? state.activeMapStack[state.activeMapStack.length - 1].subMapId
+        : '__overmap__'
+    if (originMapId === targetSubMapId) {
+      return { created: false, targetMapTitle: '' }
+    }
+
+    const isDestOvermap = targetSubMapId === '__overmap__'
+    const destSub = !isDestOvermap ? graphs.subMaps[targetSubMapId] : undefined
+    if (!isDestOvermap && !destSub) {
+      return { created: false, targetMapTitle: targetSubMapId }
+    }
+
+    const targetMapTitle = isDestOvermap
+      ? state.campaignTitle || 'Overmap'
+      : destSub?.title?.trim() || 'Nested Map'
+    const originTitle =
+      originMapId === '__overmap__'
+        ? state.campaignTitle || 'Overmap'
+        : graphs.subMaps[originMapId]?.title?.trim() ||
+          state.activeMapStack[state.activeMapStack.length - 1]?.ownerLabel ||
+          'Previous Map'
+
+    const destNodes = isDestOvermap ? graphs.rootNodes : destSub!.nodes || []
+    const existing = destNodes.find(
+      (n) =>
+        (n.type === 'portal' || n.data?.isPortal) &&
+        (n.data?.portalTargetSubMapId || '').trim() === originMapId
+    )
+    if (existing) {
+      return {
+        created: false,
+        alreadyExists: true,
+        targetMapTitle,
+        nodeId: existing.id
+      }
+    }
+
+    let maxX = 0
+    let sumY = 0
+    let countY = 0
+    for (const dn of destNodes) {
+      const w = dn.data?.groupWidth || dn.data?.entityWidth || 240
+      const right = (dn.position?.x || 0) + w
+      if (countY === 0 || right > maxX) maxX = right
+      sumY += dn.position?.y || 0
+      countY++
+    }
+    const spawnPos =
+      countY > 0
+        ? { x: Math.round(maxX + 120), y: Math.round(sumY / countY) }
+        : { x: 120, y: 120 }
+
+    get().pushHistory(true)
+    const newId = `portal-node-${crypto.randomUUID()}`
+    const returnPortalNode: DndNode = {
+      id: newId,
+      type: 'portal',
+      position: spawnPos,
+      data: {
+        label: `Return: ${originTitle}`.slice(0, 64),
+        entityType: 'Portal',
+        isPortal: true,
+        portalTargetSubMapId: originMapId,
+        ...(sourceNode.data?.portalDmOnly ? { portalDmOnly: true } : {}),
+        publicNotes: ''
+      }
+    }
+
+    const nextGraphs = isDestOvermap
+      ? { ...graphs, rootNodes: [...graphs.rootNodes, returnPortalNode] }
+      : {
+          ...graphs,
+          subMaps: {
+            ...graphs.subMaps,
+            [targetSubMapId]: {
+              ...destSub!,
+              nodes: [...destNodes, returnPortalNode]
+            }
+          }
+        }
+
+    set(hydrateBufferFromGraphs(nextGraphs, state.activeMapStack))
+    return { created: true, targetMapTitle, nodeId: newId }
+  },
+
   rootNodes: STARTER_NODES,
   rootEdges: STARTER_EDGES,
   subMaps: INITIAL_HOBBIT_SUB_MAPS,
@@ -1661,6 +2261,231 @@ export const useStore = create<AppState>((set, get) => ({
     return subMapId
   },
 
+  duplicateSubMap: (ownerNodeId, sourceSubMapId, options = {}) => {
+    const state = get()
+    if (state.activeSnapshotId !== null) return null
+    const graphs = materializeCampaignGraphs(state)
+    const sourceSubMap = graphs.subMaps[sourceSubMapId]
+    const ownerLoc = findSubMapOwnerLocation(ownerNodeId, graphs)
+    if (!sourceSubMap || !ownerLoc) return null
+    const { owner, parentMapId, parentMapPath } = ownerLoc
+    if (state.campaignEdition === 'player' && !owner.data?.isPlayerCreated) return null
+
+    get().pushHistory(true)
+    const newSubMapId = `submap-${crypto.randomUUID()}`
+    const ownerLabel = owner.data.label || (isGroupNode(owner) ? 'Group' : 'Entity')
+    const baseTitle = (sourceSubMap.title || `${ownerLabel}'s Map`).trim()
+    const nextTitle = options.title?.trim() || `${baseTitle} (Copy)`
+    const nextLensTag =
+      options.lensTag !== undefined
+        ? sanitizeLensTag(options.lensTag)
+        : sanitizeLensTag(sourceSubMap.lensTag)
+    const nextLensColor = nextLensTag
+      ? sanitizeLensColor(options.lensColor ?? sourceSubMap.lensColor)
+      : undefined
+    const nextPlayerVisible =
+      options.playerVisible !== undefined
+        ? Boolean(options.playerVisible)
+        : Boolean(sourceSubMap.playerVisible)
+    const nextTheme = options.canvasTheme ?? sourceSubMap.canvasTheme
+    const keepEdges = options.keepEdges !== false
+    const clearPovNotes = Boolean(options.clearPovNotes)
+
+    const nodeIdMap = new Map<string, string>()
+    for (const n of sourceSubMap.nodes) {
+      nodeIdMap.set(n.id, `node-${crypto.randomUUID()}`)
+    }
+    const edgeIdMap = new Map<string, string>()
+    if (keepEdges) {
+      for (const e of sourceSubMap.edges) {
+        edgeIdMap.set(e.id, `edge-${crypto.randomUUID()}`)
+      }
+    }
+
+    const clonedNodes: DndNode[] = sourceSubMap.nodes.map((n) => {
+      const cloned: DndNode = JSON.parse(JSON.stringify(n))
+      cloned.id = nodeIdMap.get(n.id) || `node-${crypto.randomUUID()}`
+      cloned.selected = false
+      const nextData = { ...(cloned.data || ({} as EntityNodeData)) }
+      if (nextData.groupId && nodeIdMap.has(nextData.groupId)) {
+        nextData.groupId = nodeIdMap.get(nextData.groupId)
+      }
+      if (clearPovNotes) {
+        delete nextData.povNotes
+        if (nextData.loreCallouts?.pov) {
+          const { pov: _dropPov, ...restCallouts } = nextData.loreCallouts
+          if (Object.keys(restCallouts).length > 0) nextData.loreCallouts = restCallouts
+          else delete nextData.loreCallouts
+        }
+      }
+      // Strip nested sub-map pointers on cloned children so deeper Inception maps are never aliased
+      delete nextData.subMapId
+      delete nextData.subMapIds
+      cloned.data = nextData
+      return cloned
+    })
+
+    const clonedEdges: DndEdge[] = keepEdges
+      ? sourceSubMap.edges.map((e) => {
+          const cloned: DndEdge = JSON.parse(JSON.stringify(e))
+          cloned.id = edgeIdMap.get(e.id) || `edge-${crypto.randomUUID()}`
+          cloned.selected = false
+          if (cloned.source.startsWith('proxy-')) {
+            const oldRef = cloned.source.slice(6)
+            if (edgeIdMap.has(oldRef)) cloned.source = `proxy-${edgeIdMap.get(oldRef)!}`
+          } else if (nodeIdMap.has(cloned.source)) {
+            cloned.source = nodeIdMap.get(cloned.source)!
+          }
+          if (cloned.target.startsWith('proxy-')) {
+            const oldRef = cloned.target.slice(6)
+            if (edgeIdMap.has(oldRef)) cloned.target = `proxy-${edgeIdMap.get(oldRef)!}`
+          } else if (nodeIdMap.has(cloned.target)) {
+            cloned.target = nodeIdMap.get(cloned.target)!
+          }
+          return cloned
+        })
+      : []
+
+    const newSubMap: SubMapDocument = {
+      id: newSubMapId,
+      title: nextTitle,
+      playerVisible: nextPlayerVisible,
+      ...(nextTheme ? { canvasTheme: nextTheme } : {}),
+      ...(nextLensTag ? { lensTag: nextLensTag } : {}),
+      ...(nextLensColor ? { lensColor: nextLensColor } : {}),
+      nodes: clonedNodes,
+      edges: clonedEdges
+    }
+
+    const patchParentList = (list: DndNode[]) =>
+      list.map((n) => {
+        if (n.id !== owner.id) return n
+        const currentIds = getNodeSubMapIds(n.data)
+        const idx = currentIds.indexOf(sourceSubMapId)
+        const nextIds = [...currentIds]
+        if (idx >= 0) nextIds.splice(idx + 1, 0, newSubMapId)
+        else nextIds.push(newSubMapId)
+        return { ...n, data: withNodeSubMapIds(n.data, nextIds) }
+      })
+
+    const nextGraphs: MaterializedCampaignGraphs = parentMapId
+      ? {
+          rootNodes: graphs.rootNodes,
+          rootEdges: graphs.rootEdges,
+          subMaps: {
+            ...graphs.subMaps,
+            [parentMapId]: {
+              ...graphs.subMaps[parentMapId],
+              nodes: patchParentList(graphs.subMaps[parentMapId]?.nodes || [])
+            },
+            [newSubMapId]: newSubMap
+          }
+        }
+      : {
+          rootNodes: patchParentList(graphs.rootNodes),
+          rootEdges: graphs.rootEdges,
+          subMaps: {
+            ...graphs.subMaps,
+            [newSubMapId]: newSubMap
+          }
+        }
+
+    const openImmediately = options.openImmediately !== false
+    const nextStack: MapStackFrame[] = openImmediately
+      ? [
+          ...parentMapPath,
+          {
+            subMapId: newSubMapId,
+            ownerNodeId: owner.id,
+            ownerLabel,
+            ownerIsGroup: isGroupNode(owner),
+            ...(owner.data.groupIcon ? { ownerGroupIcon: owner.data.groupIcon } : {})
+          }
+        ]
+      : state.activeMapStack
+
+    const hydrated = hydrateBufferFromGraphs(nextGraphs, nextStack)
+    set({
+      ...hydrated,
+      selectedLoreBoxId: openImmediately ? null : state.selectedLoreBoxId,
+      selectedLoreTetherId: openImmediately ? null : state.selectedLoreTetherId,
+      canvasTheme: resolveStackCanvasTheme(hydrated.subMaps, nextStack, state.rootCanvasTheme),
+      nodes: openImmediately
+        ? hydrated.nodes.map((n) => ({ ...n, selected: false }))
+        : hydrated.nodes,
+      edges: openImmediately
+        ? hydrated.edges.map((e) => ({ ...e, selected: false }))
+        : hydrated.edges
+    })
+    return newSubMapId
+  },
+
+  duplicateActiveSubMap: () => {
+    const state = get()
+    if (state.activeSnapshotId !== null || state.activeMapStack.length === 0) return null
+    const topFrame = state.activeMapStack[state.activeMapStack.length - 1]
+    return get().duplicateSubMap(topFrame.ownerNodeId, topFrame.subMapId, {
+      openImmediately: true
+    })
+  },
+
+  detachActiveSubMap: () => {
+    const state = get()
+    if (state.activeSnapshotId !== null || state.activeMapStack.length === 0) return false
+    const topFrame = state.activeMapStack[state.activeMapStack.length - 1]
+    const parentFrame =
+      state.activeMapStack.length > 1
+        ? state.activeMapStack[state.activeMapStack.length - 2]
+        : null
+    const graphs = materializeCampaignGraphs(state)
+    const parentNodes = parentFrame
+      ? graphs.subMaps[parentFrame.subMapId]?.nodes || []
+      : graphs.rootNodes
+    const owner = parentNodes.find((n) => n.id === topFrame.ownerNodeId)
+    if (!owner) return false
+    if (state.campaignEdition === 'player' && !owner.data?.isPlayerCreated) return false
+
+    get().pushHistory(true)
+    const patchParentList = (list: DndNode[]) =>
+      list.map((n) =>
+        n.id === owner.id
+          ? {
+              ...n,
+              data: withNodeSubMapIds(
+                n.data,
+                getNodeSubMapIds(n.data).filter((id) => id !== topFrame.subMapId)
+              )
+            }
+          : n
+      )
+
+    const updatedRootNodes = parentFrame ? graphs.rootNodes : patchParentList(graphs.rootNodes)
+    const updatedSubMaps = parentFrame
+      ? {
+          ...graphs.subMaps,
+          [parentFrame.subMapId]: {
+            ...graphs.subMaps[parentFrame.subMapId],
+            nodes: patchParentList(graphs.subMaps[parentFrame.subMapId]?.nodes || [])
+          }
+        }
+      : graphs.subMaps
+    const prunedSubMaps = pruneOrphanedSubMaps(updatedRootNodes, updatedSubMaps)
+    const nextStack = state.activeMapStack.slice(0, -1)
+    const hydrated = hydrateBufferFromGraphs(
+      { rootNodes: updatedRootNodes, rootEdges: graphs.rootEdges, subMaps: prunedSubMaps },
+      nextStack
+    )
+    set({
+      ...hydrated,
+      selectedLoreBoxId: null,
+      selectedLoreTetherId: null,
+      canvasTheme: resolveStackCanvasTheme(hydrated.subMaps, nextStack, state.rootCanvasTheme),
+      nodes: hydrated.nodes.map((n) => ({ ...n, selected: false })),
+      edges: hydrated.edges.map((e) => ({ ...e, selected: false }))
+    })
+    return true
+  },
+
   navigateMapStackTo: (depth: number) => {
     const state = get()
     const clamped = Math.max(0, Math.min(depth, state.activeMapStack.length))
@@ -1711,9 +2536,19 @@ export const useStore = create<AppState>((set, get) => ({
   createBlankSubMap: (ownerNodeId, options) => {
     const state = get()
     if (state.activeSnapshotId !== null) return null
-    const owner = state.nodes.find((n) => n.id === ownerNodeId)
+    const currentGraphs = materializeCampaignGraphs(state)
+    const activeOwner = state.nodes.find((n) => n.id === ownerNodeId)
+    const ownerLoc = !activeOwner ? findSubMapOwnerLocation(ownerNodeId, currentGraphs) : null
+    const owner = activeOwner || ownerLoc?.owner
     if (!owner) return null
     if (state.campaignEdition === 'player' && !owner.data?.isPlayerCreated) return null
+
+    const parentMapId = activeOwner
+      ? state.activeMapStack.length > 0
+        ? state.activeMapStack[state.activeMapStack.length - 1].subMapId
+        : null
+      : ownerLoc!.parentMapId
+    const parentMapPath = activeOwner ? state.activeMapStack : ownerLoc!.parentMapPath
 
     get().pushHistory(true)
     const subMapId = `submap-${crypto.randomUUID()}`
@@ -1721,7 +2556,7 @@ export const useStore = create<AppState>((set, get) => ({
     const ownerLabel = owner.data.label || (ownerIsGroup ? 'Group' : 'Entity')
     const existingIds = getNodeSubMapIds(owner.data)
     const existingMaps = existingIds
-      .map((id) => state.subMaps[id])
+      .map((id) => currentGraphs.subMaps[id])
       .filter((sm): sm is SubMapDocument => Boolean(sm))
     const newSubMap: SubMapDocument = {
       id: subMapId,
@@ -1731,20 +2566,34 @@ export const useStore = create<AppState>((set, get) => ({
       edges: []
     }
 
-    const updatedCurrentNodes = state.nodes.map((n) =>
-      n.id === ownerNodeId
-        ? { ...n, data: withNodeSubMapIds(n.data, [...existingIds, subMapId]) }
-        : n
-    )
-    const graphs = materializeCampaignGraphs({
-      ...state,
-      nodes: updatedCurrentNodes,
-      subMaps: { ...state.subMaps, [subMapId]: newSubMap }
-    })
+    const updatedOwnerData = withNodeSubMapIds(owner.data, [...existingIds, subMapId])
+    const graphs: MaterializedCampaignGraphs =
+      parentMapId === null
+        ? {
+            rootNodes: currentGraphs.rootNodes.map((n) =>
+              n.id === ownerNodeId ? { ...n, data: updatedOwnerData } : n
+            ),
+            rootEdges: currentGraphs.rootEdges,
+            subMaps: { ...currentGraphs.subMaps, [subMapId]: newSubMap }
+          }
+        : {
+            rootNodes: currentGraphs.rootNodes,
+            rootEdges: currentGraphs.rootEdges,
+            subMaps: {
+              ...currentGraphs.subMaps,
+              [parentMapId]: {
+                ...currentGraphs.subMaps[parentMapId],
+                nodes: currentGraphs.subMaps[parentMapId].nodes.map((n) =>
+                  n.id === ownerNodeId ? { ...n, data: updatedOwnerData } : n
+                )
+              },
+              [subMapId]: newSubMap
+            }
+          }
 
     if (options?.autoEnter !== false) {
       const nextStack: MapStackFrame[] = [
-        ...state.activeMapStack,
+        ...parentMapPath,
         {
           subMapId,
           ownerNodeId,
@@ -1888,13 +2737,28 @@ export const useStore = create<AppState>((set, get) => ({
         : null
 
     let owner: DndNode | undefined
+    let resolvedParentMapId: string | null =
+      state.activeMapStack.length > 0
+        ? state.activeMapStack[state.activeMapStack.length - 1].subMapId
+        : null
+    let resolvedParentMapPath: MapStackFrame[] = state.activeMapStack
     if (isUpdatingActiveOwner && activeFrame) {
+      resolvedParentMapId = parentMapId
+      resolvedParentMapPath = state.activeMapStack.slice(0, -1)
       const parentNodes = parentMapId
         ? currentGraphs.subMaps[parentMapId]?.nodes || []
         : currentGraphs.rootNodes
       owner = parentNodes.find((n) => n.id === ownerNodeId)
     } else {
       owner = state.nodes.find((n) => n.id === ownerNodeId)
+      if (!owner) {
+        const ownerLoc = findSubMapOwnerLocation(ownerNodeId, currentGraphs)
+        if (ownerLoc) {
+          owner = ownerLoc.owner
+          resolvedParentMapId = ownerLoc.parentMapId
+          resolvedParentMapPath = ownerLoc.parentMapPath
+        }
+      }
     }
     if (!owner) return null
 
@@ -1962,14 +2826,28 @@ export const useStore = create<AppState>((set, get) => ({
           subMaps: mergedSubMaps
         }
       }
-    } else {
-      nextGraphs = materializeCampaignGraphs({
-        ...state,
-        nodes: state.nodes.map((n) =>
+    } else if (resolvedParentMapId === null) {
+      nextGraphs = {
+        rootNodes: currentGraphs.rootNodes.map((n) =>
           n.id === ownerNodeId ? { ...n, data: withNodeSubMapIds(n.data, updatedOwnerIds) } : n
         ),
+        rootEdges: currentGraphs.rootEdges,
         subMaps: mergedSubMaps
-      })
+      }
+    } else {
+      nextGraphs = {
+        rootNodes: currentGraphs.rootNodes,
+        rootEdges: currentGraphs.rootEdges,
+        subMaps: {
+          ...mergedSubMaps,
+          [resolvedParentMapId]: {
+            ...mergedSubMaps[resolvedParentMapId],
+            nodes: (mergedSubMaps[resolvedParentMapId]?.nodes || []).map((n) =>
+              n.id === ownerNodeId ? { ...n, data: withNodeSubMapIds(n.data, updatedOwnerIds) } : n
+            )
+          }
+        }
+      }
     }
 
     const nextVisibleTypes = { ...state.visibleTypes }
@@ -1989,7 +2867,7 @@ export const useStore = create<AppState>((set, get) => ({
         : state.activeMapStack
       : options.autoEnter !== false
         ? [
-            ...state.activeMapStack,
+            ...resolvedParentMapPath,
             {
               subMapId: targetSubMapId,
               ownerNodeId,
@@ -2033,28 +2911,67 @@ export const useStore = create<AppState>((set, get) => ({
   detachSubMap: (ownerNodeId: string, subMapId?: string) => {
     const state = get()
     if (state.activeSnapshotId !== null) return
-    const owner = state.nodes.find((n) => n.id === ownerNodeId)
+    const currentGraphs = materializeCampaignGraphs(state)
+    const activeOwner = state.nodes.find((n) => n.id === ownerNodeId)
+    const ownerLoc = !activeOwner ? findSubMapOwnerLocation(ownerNodeId, currentGraphs) : null
+    const owner = activeOwner || ownerLoc?.owner
     const currentIds = getNodeSubMapIds(owner?.data)
     if (!owner || currentIds.length === 0) return
 
     const nextIds = subMapId ? currentIds.filter((id) => id !== subMapId) : []
     if (subMapId && nextIds.length === currentIds.length) return
 
+    const parentMapId = activeOwner
+      ? state.activeMapStack.length > 0
+        ? state.activeMapStack[state.activeMapStack.length - 1].subMapId
+        : null
+      : ownerLoc!.parentMapId
+
     get().pushHistory(true)
-    const updatedCurrentNodes = state.nodes.map((n) =>
-      n.id === ownerNodeId ? { ...n, data: withNodeSubMapIds(n.data, nextIds) } : n
+    const updatedOwnerData = withNodeSubMapIds(owner.data, nextIds)
+    const nextGraphs: MaterializedCampaignGraphs =
+      parentMapId === null
+        ? {
+            rootNodes: currentGraphs.rootNodes.map((n) =>
+              n.id === ownerNodeId ? { ...n, data: updatedOwnerData } : n
+            ),
+            rootEdges: currentGraphs.rootEdges,
+            subMaps: currentGraphs.subMaps
+          }
+        : {
+            rootNodes: currentGraphs.rootNodes,
+            rootEdges: currentGraphs.rootEdges,
+            subMaps: {
+              ...currentGraphs.subMaps,
+              [parentMapId]: {
+                ...currentGraphs.subMaps[parentMapId],
+                nodes: currentGraphs.subMaps[parentMapId].nodes.map((n) =>
+                  n.id === ownerNodeId ? { ...n, data: updatedOwnerData } : n
+                )
+              }
+            }
+          }
+    const prunedSubMaps = pruneOrphanedSubMaps(nextGraphs.rootNodes, nextGraphs.subMaps)
+    const safeStack: MapStackFrame[] = []
+    for (const frame of state.activeMapStack) {
+      if (!prunedSubMaps[frame.subMapId]) break
+      safeStack.push(frame)
+    }
+    const hydrated = hydrateBufferFromGraphs(
+      { ...nextGraphs, subMaps: prunedSubMaps },
+      safeStack
     )
-    const materialized = materializeCampaignGraphs({
-      ...state,
-      nodes: updatedCurrentNodes
+    const truncated = safeStack.length !== state.activeMapStack.length
+    set({
+      ...hydrated,
+      canvasTheme: resolveStackCanvasTheme(hydrated.subMaps, safeStack, state.rootCanvasTheme),
+      ...(truncated
+        ? {
+            nodes: hydrated.nodes.map((n) => ({ ...n, selected: false })),
+            edges: hydrated.edges.map((e) => ({ ...e, selected: false }))
+          }
+        : {})
     })
-    const prunedSubMaps = pruneOrphanedSubMaps(materialized.rootNodes, materialized.subMaps)
-    set(
-      hydrateBufferFromGraphs(
-        { ...materialized, subMaps: prunedSubMaps },
-        state.activeMapStack
-      )
-    )
   },
 
   reorderSubMaps: (ownerNodeId: string, orderedSubMapIds: string[]) => {
@@ -2086,6 +3003,23 @@ export const useStore = create<AppState>((set, get) => ({
     set(hydrateBufferFromGraphs(materialized, state.activeMapStack))
   },
 
+  batchSetSubMapsVisibility: (subMapIds, playerVisible) => {
+    const state = get()
+    if (state.activeSnapshotId !== null || subMapIds.length === 0) return
+    const materialized = materializeCampaignGraphs(state)
+    const targetVis = Boolean(playerVisible)
+    const changedIds = Array.from(new Set(subMapIds)).filter(
+      (id) => materialized.subMaps[id] && Boolean(materialized.subMaps[id].playerVisible) !== targetVis
+    )
+    if (changedIds.length === 0) return
+    get().pushHistory(true)
+    const nextSubMaps: Record<string, SubMapDocument> = { ...materialized.subMaps }
+    for (const id of changedIds) {
+      nextSubMaps[id] = { ...nextSubMaps[id], playerVisible: targetVis }
+    }
+    set(hydrateBufferFromGraphs({ ...materialized, subMaps: nextSubMaps }, state.activeMapStack))
+  },
+
   updateSubMapMeta: (subMapId, patch, recordHistory = true) => {
     const state = get()
     const existing = state.subMaps[subMapId]
@@ -2094,14 +3028,41 @@ export const useStore = create<AppState>((set, get) => ({
     const materialized = materializeCampaignGraphs(state)
     const target = materialized.subMaps[subMapId]
     if (!target) return
+    const updatedTarget: SubMapDocument = {
+      ...target,
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.playerVisible !== undefined ? { playerVisible: patch.playerVisible } : {}),
+      ...(patch.canvasTheme !== undefined ? { canvasTheme: patch.canvasTheme } : {})
+    }
+    if (patch.lensTag !== undefined) {
+      const cleanTag = sanitizeLensTag(patch.lensTag)
+      if (cleanTag) {
+        updatedTarget.lensTag = cleanTag
+        updatedTarget.lensColor =
+          sanitizeLensColor(patch.lensColor ?? target.lensColor) || 'sky'
+      } else {
+        delete updatedTarget.lensTag
+        delete updatedTarget.lensColor
+      }
+    } else if (patch.lensColor !== undefined) {
+      const cleanColor = sanitizeLensColor(patch.lensColor)
+      if (cleanColor && updatedTarget.lensTag) {
+        updatedTarget.lensColor = cleanColor
+      } else {
+        delete updatedTarget.lensColor
+      }
+    }
+    if (patch.narratorSubtitle !== undefined) {
+      const cleanSubtitle = patch.narratorSubtitle.trim().slice(0, 140)
+      if (cleanSubtitle) {
+        updatedTarget.narratorSubtitle = cleanSubtitle
+      } else {
+        delete updatedTarget.narratorSubtitle
+      }
+    }
     const nextSubMaps: Record<string, SubMapDocument> = {
       ...materialized.subMaps,
-      [subMapId]: {
-        ...target,
-        ...(patch.title !== undefined ? { title: patch.title } : {}),
-        ...(patch.playerVisible !== undefined ? { playerVisible: patch.playerVisible } : {}),
-        ...(patch.canvasTheme !== undefined ? { canvasTheme: patch.canvasTheme } : {})
-      }
+      [subMapId]: updatedTarget
     }
     const hydrated = hydrateBufferFromGraphs({ ...materialized, subMaps: nextSubMaps }, state.activeMapStack)
     set({
@@ -2245,8 +3206,8 @@ export const useStore = create<AppState>((set, get) => ({
 
     const hasLoreRemove = loreChanges.some((item) => {
       if (item.change.type !== 'remove') return false
-      if (isPlayerEdition && item.section !== 'party') return false
       const parent = nodeById.get(item.parentId)
+      if (isPlayerEdition && item.section !== 'party' && !parent?.data?.isPlayerCreated) return false
       return Boolean(parent && parent.data?.loreCallouts?.[item.section]?.visible)
     })
 
@@ -2296,38 +3257,90 @@ export const useStore = create<AppState>((set, get) => ({
           }
         }
       })
+    }
 
-      // Translate internal curve waypoints when both endpoints belong to the moved group
-      const groupSetByGroupId = new Map<string, Set<string>>()
-      for (const gId of groupDeltas.keys()) {
-        const setIds = new Set<string>([gId])
-        for (const n of currentNodes) {
-          if (n.data?.groupId === gId) setIds.add(n.id)
+    // Translate connection curve anchors (`waypoints`) in lockstep for:
+    // 1) Rigid moves whenever BOTH endpoints moved (multi-select, Shift-click, or group move),
+    // 2) Cross-boundary anchors that were inside the active marquee selection rectangle.
+    if (safeChanges.some((c) => c.type === 'position')) {
+      const nodeDeltas = new Map<string, { dx: number; dy: number }>()
+      let sumDx = 0
+      let sumDy = 0
+      for (const n of nextNodes) {
+        const prev = nodeById.get(n.id)
+        if (!prev) continue
+        const dx = n.position.x - prev.position.x
+        const dy = n.position.y - prev.position.y
+        if (dx !== 0 || dy !== 0) {
+          nodeDeltas.set(n.id, { dx, dy })
+          sumDx += dx
+          sumDy += dy
         }
-        groupSetByGroupId.set(gId, setIds)
       }
 
-      nextEdges = nextEdges.map((e) => {
-        if (!e.data?.waypoints || e.data.waypoints.length === 0) return e
-        for (const [gId, delta] of groupDeltas.entries()) {
-          const setIds = groupSetByGroupId.get(gId)!
-          if (setIds.has(e.source) && setIds.has(e.target)) {
+      if (
+        nodeDeltas.size > 0 &&
+        nextEdges.some((e) => e.data?.waypoints && e.data.waypoints.length > 0)
+      ) {
+        const edgeById = new Map(nextEdges.map((e) => [e.id, e]))
+        const resolveEndpointDelta = (
+          endpointId: string,
+          depth = 0
+        ): { dx: number; dy: number } | null => {
+          if (depth > 4) return null
+          if (endpointId.startsWith('proxy-')) {
+            const parentEdge = edgeById.get(endpointId.slice(6))
+            if (!parentEdge) return null
+            const s = resolveEndpointDelta(parentEdge.source, depth + 1)
+            const t = resolveEndpointDelta(parentEdge.target, depth + 1)
+            if (s && t) return { dx: (s.dx + t.dx) / 2, dy: (s.dy + t.dy) / 2 }
+            return null
+          }
+          return nodeDeltas.get(endpointId) || null
+        }
+
+        const selectionDragDelta = {
+          dx: sumDx / nodeDeltas.size,
+          dy: sumDy / nodeDeltas.size
+        }
+
+        nextEdges = nextEdges.map((e) => {
+          const wps = e.data?.waypoints
+          if (!wps || wps.length === 0) return e
+          const srcDelta = resolveEndpointDelta(e.source)
+          const tgtDelta = resolveEndpointDelta(e.target)
+          if (srcDelta && tgtDelta) {
+            const dx = (srcDelta.dx + tgtDelta.dx) / 2
+            const dy = (srcDelta.dy + tgtDelta.dy) / 2
+            if (dx === 0 && dy === 0) return e
             edgesChanged = true
             return {
               ...e,
               data: {
                 ...e.data,
-                waypoints: e.data.waypoints.map((w) => ({
-                  ...w,
-                  x: w.x + delta.dx,
-                  y: w.y + delta.dy
-                }))
+                waypoints: wps.map((w) => ({ ...w, x: w.x + dx, y: w.y + dy }))
               }
             }
           }
-        }
-        return e
-      })
+          if (marqueeCapturedWaypointKeys.size > 0) {
+            let movedAny = false
+            const crossDelta = srcDelta || tgtDelta || selectionDragDelta
+            if (crossDelta.dx === 0 && crossDelta.dy === 0) return e
+            const nextWps = wps.map((w) => {
+              if (marqueeCapturedWaypointKeys.has(`${e.id}::${w.id}`)) {
+                movedAny = true
+                return { ...w, x: w.x + crossDelta.dx, y: w.y + crossDelta.dy }
+              }
+              return w
+            })
+            if (movedAny) {
+              edgesChanged = true
+              return { ...e, data: { ...e.data, waypoints: nextWps } }
+            }
+          }
+          return e
+        })
+      }
     }
 
     if (removedGroupIds.size > 0) {
@@ -2342,7 +3355,16 @@ export const useStore = create<AppState>((set, get) => ({
     // Apply Lore Box selection, hiding on Delete, and parent-relative drag offsets without double-drift
     let nextSelectedLoreBoxId = get().selectedLoreBoxId
     let nextSelectedLoreTetherId = get().selectedLoreTetherId
-    if (safeChanges.some((c) => c.type === 'select' && c.selected)) {
+    const selectsRealNode = safeChanges.some((c) => c.type === 'select' && c.selected)
+    const ignoreLoreSelect = marqueeSelectionActive || selectsRealNode
+    if (
+      !marqueeSelectionActive &&
+      (safeChanges.some((c) => c.type === 'select') ||
+        loreChanges.some((item) => item.change.type === 'select'))
+    ) {
+      clearMarqueeCapturedWaypoints()
+    }
+    if (selectsRealNode) {
       nextSelectedLoreBoxId = null
       nextSelectedLoreTetherId = null
     }
@@ -2362,6 +3384,7 @@ export const useStore = create<AppState>((set, get) => ({
       for (const item of loreChanges) {
         const c = item.change
         if (c.type === 'select') {
+          if (c.selected && ignoreLoreSelect) continue
           if (c.selected) {
             nextSelectedLoreBoxId = item.loreId
             nextSelectedLoreTetherId = null
@@ -2543,10 +3566,26 @@ export const useStore = create<AppState>((set, get) => ({
       }
     }
 
+    const currentEdges = get().edges
+    const safeChanges = isPlayerEdition
+      ? realRawChanges.filter((c) => {
+          if (c.type !== 'remove') return true
+          const target = currentEdges.find((e) => e.id === c.id)
+          return !!target?.data?.isPlayerCreated
+        })
+      : realRawChanges
+
+    const selectsRealEdge = safeChanges.some((c) => c.type === 'select' && c.selected)
+    const ignoreTetherSelect = marqueeSelectionActive || selectsRealEdge
+    if (!marqueeSelectionActive && safeChanges.some((c) => c.type === 'select')) {
+      clearMarqueeCapturedWaypoints()
+    }
+
     let nextSelectedTetherId = get().selectedLoreTetherId
     let anyTetherSelectTrue = false
     for (const tc of tetherChanges) {
       if (tc.change.type === 'select') {
+        if (tc.change.selected && ignoreTetherSelect) continue
         if (tc.change.selected) {
           nextSelectedTetherId = tc.tetherId
           anyTetherSelectTrue = true
@@ -2558,16 +3597,6 @@ export const useStore = create<AppState>((set, get) => ({
       }
     }
 
-    const currentEdges = get().edges
-    const safeChanges = isPlayerEdition
-      ? realRawChanges.filter((c) => {
-          if (c.type !== 'remove') return true
-          const target = currentEdges.find((e) => e.id === c.id)
-          return !!target?.data?.isPlayerCreated
-        })
-      : realRawChanges
-
-    const selectsRealEdge = safeChanges.some((c) => c.type === 'select' && c.selected)
     if (selectsRealEdge) {
       nextSelectedTetherId = null
     }
@@ -2725,9 +3754,18 @@ export const useStore = create<AppState>((set, get) => ({
     get().pushHistory(true)
     set((state) => {
       const isPlayerEdition = state.campaignEdition === 'player'
+      const hideSecrets = state.isPlayerView || isPlayerEdition
       const taggedNode: DndNode = isPlayerEdition
         ? { ...node, data: { ...node.data, isPlayerCreated: true, isHidden: false } }
         : node
+      const originPt = resolveOriginHandleWorldPoint(
+        conn.source,
+        conn.sourceHandle,
+        state.nodes,
+        state.edges,
+        { hideSecrets }
+      )
+      const autoHandle = pickClosestPerimeterHandle(taggedNode, originPt, state.edges)
       const edgeId = `edge-${crypto.randomUUID()}`
       const touchesDmLore = originLore?.section === 'dm'
       const edgeBaseData: DndEdgeData = {
@@ -2741,7 +3779,9 @@ export const useStore = create<AppState>((set, get) => ({
             ? { targetLoreSection: originLore.section }
             : { sourceLoreSection: originLore.section }
           : {}),
-        ...(isPlayerEdition ? { isPlayerCreated: true, label: 'Theory' } : {})
+        ...(isPlayerEdition ? { label: 'Theory' } : {}),
+        ...(conn.edgeOverrides || {}),
+        ...(isPlayerEdition ? { isPlayerCreated: true, isHidden: false } : {})
       }
       const newEdge: DndEdge = conn.isFromTargetHandle
         ? {
@@ -2749,7 +3789,7 @@ export const useStore = create<AppState>((set, get) => ({
             type: 'dndEdge',
             source: taggedNode.id,
             target: canonicalOriginId,
-            sourceHandle: null,
+            sourceHandle: autoHandle,
             targetHandle: conn.sourceHandle ?? null,
             selected: false,
             data: edgeBaseData
@@ -2760,7 +3800,7 @@ export const useStore = create<AppState>((set, get) => ({
             source: canonicalOriginId,
             target: taggedNode.id,
             sourceHandle: conn.sourceHandle ?? null,
-            targetHandle: null,
+            targetHandle: autoHandle,
             selected: false,
             data: edgeBaseData
           }
@@ -3077,8 +4117,13 @@ export const useStore = create<AppState>((set, get) => ({
   fitGroupToMembers: (groupId: string) => {
     if (get().activeSnapshotId !== null) return
     const state = get()
+    const groupNode = state.nodes.find((n) => n.id === groupId)
     const members = state.nodes.filter((n) => n.data?.groupId === groupId)
-    const bounds = computeGroupBoundsForMembers(members)
+    const hideSecrets = state.campaignEdition === 'player' || state.isPlayerView
+    const bounds = computeGroupBoundsForMembers(members, {
+      headerPosition: groupNode?.data?.groupHeaderPosition || 'top',
+      hasSubBadges: hasGroupSubBadges(groupNode?.data, hideSecrets)
+    })
     if (!bounds) return
 
     get().pushHistory(true)
@@ -3109,8 +4154,14 @@ export const useStore = create<AppState>((set, get) => ({
     if (!groupNode || members.length === 0) return
     if (state.campaignEdition === 'player' && !groupNode.data?.isPlayerCreated) return
 
+    const isBottomHeader = groupNode.data?.groupHeaderPosition === 'bottom'
+    const hideSecrets = state.campaignEdition === 'player' || state.isPlayerView
+    const groupHasSubBadges = hasGroupSubBadges(groupNode.data, hideSecrets)
     const anchorX = Math.round((groupNode.position.x + 32) / 16) * 16
-    const anchorY = Math.round((groupNode.position.y + 56) / 16) * 16
+    const anchorY =
+      Math.round(
+        (groupNode.position.y + (isBottomHeader ? 32 : groupHasSubBadges ? 72 : 56)) / 16
+      ) * 16
 
     const posUpdates = new Map<string, { x: number; y: number }>()
     if (members.length === 1) {
@@ -3137,7 +4188,10 @@ export const useStore = create<AppState>((set, get) => ({
       const nextPt = posUpdates.get(m.id)
       return nextPt ? { ...m, position: nextPt } : m
     })
-    const bounds = computeGroupBoundsForMembers(updatedMembers)
+    const bounds = computeGroupBoundsForMembers(updatedMembers, {
+      headerPosition: isBottomHeader ? 'bottom' : 'top',
+      hasSubBadges: groupHasSubBadges
+    })
 
     get().pushHistory(true)
     set((prev) => ({
@@ -3424,6 +4478,8 @@ export const useStore = create<AppState>((set, get) => ({
         const reversedWaypoints = e.data?.waypoints ? [...e.data.waypoints].reverse() : undefined
         const prevSourceAnchor = e.data?.sourceAnchor
         const prevTargetAnchor = e.data?.targetAnchor
+        const prevSourceLore = e.data?.sourceLoreSection
+        const prevTargetLore = e.data?.targetLoreSection
         const nextData: DndEdgeData = {
           ...e.data,
           waypoints: reversedWaypoints
@@ -3432,6 +4488,10 @@ export const useStore = create<AppState>((set, get) => ({
         else delete nextData.sourceAnchor
         if (prevSourceAnchor) nextData.targetAnchor = { ...prevSourceAnchor }
         else delete nextData.targetAnchor
+        if (prevTargetLore) nextData.sourceLoreSection = prevTargetLore
+        else delete nextData.sourceLoreSection
+        if (prevSourceLore) nextData.targetLoreSection = prevSourceLore
+        else delete nextData.targetLoreSection
         return {
           ...e,
           source: e.target,
@@ -3495,6 +4555,7 @@ export const useStore = create<AppState>((set, get) => ({
     const size = anchor?.size ? sanitizeCustomPortSize(anchor.size) : 'md'
     const visibility = anchor?.visibility ? sanitizeCustomPortVisibility(anchor.visibility) : 'dm'
     const showLabel = Boolean(anchor?.showLabel)
+    const labelPlacement = sanitizeCustomPortLabelPlacement(anchor?.labelPlacement)
 
     const newPort: CustomPerimeterPort = {
       id: `cp-${crypto.randomUUID().slice(0, 8)}`,
@@ -3505,7 +4566,8 @@ export const useStore = create<AppState>((set, get) => ({
       ...(color ? { color } : {}),
       ...(size !== 'md' ? { size } : {}),
       ...(visibility !== 'dm' ? { visibility } : {}),
-      ...(showLabel ? { showLabel: true } : {})
+      ...(showLabel ? { showLabel: true } : {}),
+      ...(labelPlacement ? { labelPlacement } : {})
     }
 
     get().pushHistory(true)
@@ -3579,6 +4641,9 @@ export const useStore = create<AppState>((set, get) => ({
           patch.showLabel !== undefined
             ? Boolean(patch.showLabel)
             : Boolean(basePort.showLabel)
+        const nextLabelPlacement = Object.prototype.hasOwnProperty.call(patch, 'labelPlacement')
+          ? sanitizeCustomPortLabelPlacement(patch.labelPlacement)
+          : sanitizeCustomPortLabelPlacement(basePort.labelPlacement)
         const nextDisabled =
           patch.disabled !== undefined ? Boolean(patch.disabled) : false
 
@@ -3592,6 +4657,7 @@ export const useStore = create<AppState>((set, get) => ({
           size: nextSize,
           visibility: nextVisibility,
           ...(nextShowLabel ? { showLabel: true } : {}),
+          ...(nextLabelPlacement ? { labelPlacement: nextLabelPlacement } : {}),
           ...(nextDisabled ? { disabled: true } : {})
         }
 
@@ -3749,6 +4815,7 @@ export const useStore = create<AppState>((set, get) => ({
     const targetSize = sanitizeCustomPortSize(sourcePort.size, srcDefaults.size)
     const targetVis = sanitizeCustomPortVisibility(sourcePort.visibility, srcDefaults.visibility)
     const targetShowLabel = Boolean(sourcePort.showLabel)
+    const targetLabelPlacement = sanitizeCustomPortLabelPlacement(sourcePort.labelPlacement)
 
     get().pushHistory(true)
     set((prev) => ({
@@ -3764,7 +4831,8 @@ export const useStore = create<AppState>((set, get) => ({
             color: targetColor,
             size: targetSize,
             visibility: targetVis,
-            showLabel: targetShowLabel
+            showLabel: targetShowLabel,
+            labelPlacement: targetLabelPlacement
           }
         })
         return {
@@ -3823,6 +4891,7 @@ export const useStore = create<AppState>((set, get) => ({
     const size = anchor?.size ? sanitizeCustomPortSize(anchor.size) : 'sm'
     const visibility = anchor?.visibility ? sanitizeCustomPortVisibility(anchor.visibility) : 'dm'
     const showLabel = Boolean(anchor?.showLabel)
+    const labelPlacement = sanitizeCustomPortLabelPlacement(anchor?.labelPlacement)
 
     const newPort: CustomPerimeterPort = {
       id: `cp-${crypto.randomUUID().slice(0, 8)}`,
@@ -3833,7 +4902,8 @@ export const useStore = create<AppState>((set, get) => ({
       ...(color ? { color } : {}),
       ...(size !== 'sm' ? { size } : {}),
       ...(visibility !== 'dm' ? { visibility } : {}),
-      ...(showLabel ? { showLabel: true } : {})
+      ...(showLabel ? { showLabel: true } : {}),
+      ...(labelPlacement ? { labelPlacement } : {})
     }
 
     get().pushHistory(true)
@@ -3896,6 +4966,9 @@ export const useStore = create<AppState>((set, get) => ({
             : sanitizeCustomPortVisibility(basePort.visibility, defaults.visibility)
         const nextShowLabel =
           patch.showLabel !== undefined ? Boolean(patch.showLabel) : Boolean(basePort.showLabel)
+        const nextLabelPlacement = Object.prototype.hasOwnProperty.call(patch, 'labelPlacement')
+          ? sanitizeCustomPortLabelPlacement(patch.labelPlacement)
+          : sanitizeCustomPortLabelPlacement(basePort.labelPlacement)
         const nextDisabled = patch.disabled !== undefined ? Boolean(patch.disabled) : false
 
         const updated: CustomPerimeterPort = {
@@ -3908,6 +4981,7 @@ export const useStore = create<AppState>((set, get) => ({
           size: nextSize,
           visibility: nextVisibility,
           ...(nextShowLabel ? { showLabel: true } : {}),
+          ...(nextLabelPlacement ? { labelPlacement: nextLabelPlacement } : {}),
           ...(nextDisabled ? { disabled: true } : {})
         }
 
@@ -4047,6 +5121,7 @@ export const useStore = create<AppState>((set, get) => ({
     const targetSize = sanitizeCustomPortSize(sourcePort.size, srcDefaults.size)
     const targetVis = sanitizeCustomPortVisibility(sourcePort.visibility, srcDefaults.visibility)
     const targetShowLabel = Boolean(sourcePort.showLabel)
+    const targetLabelPlacement = sanitizeCustomPortLabelPlacement(sourcePort.labelPlacement)
 
     get().pushHistory(true)
     set((prev) => ({
@@ -4061,7 +5136,8 @@ export const useStore = create<AppState>((set, get) => ({
             color: targetColor,
             size: targetSize,
             visibility: targetVis,
-            showLabel: targetShowLabel
+            showLabel: targetShowLabel,
+            labelPlacement: targetLabelPlacement
           }
         })
         const nextLabelPorts = sanitizeLabelPorts(updatedPorts, false)
@@ -4241,9 +5317,13 @@ export const useStore = create<AppState>((set, get) => ({
     if (state.campaignEdition === 'player' && !edge.data?.isPlayerCreated) return
 
     const hasSourceCustom =
-      Boolean(edge.data?.sourceAnchor) || Boolean(edge.sourceHandle?.startsWith('cp-'))
+      Boolean(edge.data?.sourceAnchor) ||
+      Boolean(edge.data?.sourceLoreSection) ||
+      Boolean(edge.sourceHandle?.startsWith('cp-'))
     const hasTargetCustom =
-      Boolean(edge.data?.targetAnchor) || Boolean(edge.targetHandle?.startsWith('cp-'))
+      Boolean(edge.data?.targetAnchor) ||
+      Boolean(edge.data?.targetLoreSection) ||
+      Boolean(edge.targetHandle?.startsWith('cp-'))
     if (!hasSourceCustom && !hasTargetCustom) return
 
     get().pushHistory(true)
@@ -4255,6 +5335,8 @@ export const useStore = create<AppState>((set, get) => ({
         const prevTA = nextData.targetAnchor
         delete nextData.sourceAnchor
         delete nextData.targetAnchor
+        delete nextData.sourceLoreSection
+        delete nextData.targetLoreSection
         const sourcePortSide = e.sourceHandle?.startsWith('cp-')
           ? prev.nodes
               .find((n) => n.id === e.source)
@@ -4494,15 +5576,61 @@ export const useStore = create<AppState>((set, get) => ({
     set({
       clipboard: {
         nodes: expandedNodes.map(cleanNodeForPersistence),
-        edges: internalEdges.map(cleanEdgeForPersistence)
+        edges: internalEdges.map(cleanEdgeForPersistence),
+        isCut: false
       }
     })
+  },
+  cutSelection: (overrideNodeId?: string) => {
+    const { nodes, edges, activeSnapshotId, campaignEdition } = get()
+    if (activeSnapshotId !== null) return
+    const isPlayerEdition = campaignEdition === 'player'
+    const baseCandidates = overrideNodeId
+      ? nodes.filter((n) => n.id === overrideNodeId)
+      : nodes.filter((n) => n.selected)
+    const baseSelected = isPlayerEdition
+      ? baseCandidates.filter((n) => Boolean(n.data?.isPlayerCreated))
+      : baseCandidates
+    if (baseSelected.length === 0) return
+
+    const selectedGroupIds = new Set(
+      baseSelected
+        .filter((n) => n.type === 'groupRegion' || n.data?.isGroup)
+        .map((n) => n.id)
+    )
+    const expandedNodes =
+      selectedGroupIds.size > 0
+        ? nodes.filter(
+            (n) =>
+              baseSelected.some((b) => b.id === n.id) ||
+              (n.data?.groupId !== undefined &&
+                selectedGroupIds.has(n.data.groupId) &&
+                (!isPlayerEdition || Boolean(n.data?.isPlayerCreated)))
+          )
+        : baseSelected
+
+    const selectedIds = new Set(expandedNodes.map((n) => n.id))
+    const internalEdges = edges.filter(
+      (e) => selectedIds.has(e.source) && selectedIds.has(e.target)
+    )
+    set({
+      clipboard: {
+        nodes: expandedNodes.map(cleanNodeForPersistence),
+        edges: internalEdges.map(cleanEdgeForPersistence),
+        isCut: true
+      }
+    })
+    get().batchDeleteNodes(
+      expandedNodes.map((n) => n.id),
+      { deleteAcrossAllMaps: false }
+    )
   },
   pasteClipboard: (targetPosition?: { x: number; y: number }) => {
     const { clipboard, activeSnapshotId } = get()
     if (!clipboard || clipboard.nodes.length === 0 || activeSnapshotId !== null) return
 
     get().pushHistory(true)
+    const omitCopySuffix = Boolean(clipboard.isCut)
     const minX = Math.min(...clipboard.nodes.map((n) => n.position.x))
     const minY = Math.min(...clipboard.nodes.map((n) => n.position.y))
     const dx = targetPosition ? targetPosition.x - minX : 48
@@ -4548,7 +5676,8 @@ export const useStore = create<AppState>((set, get) => ({
           ...safeData,
           groupId: remappedGroupId,
           ...(remappedPorts ? { customPorts: remappedPorts } : {}),
-          label: clipboard.nodes.length === 1 ? `${n.data.label} (Copy)` : n.data.label,
+          label:
+            clipboard.nodes.length === 1 && !omitCopySuffix ? `${n.data.label} (Copy)` : n.data.label,
           ...(isPlayerEdition ? { isPlayerCreated: true, isHidden: false } : {})
         }
       }
@@ -4628,7 +5757,10 @@ export const useStore = create<AppState>((set, get) => ({
 
     set((state) => ({
       nodes: [...state.nodes.map((n) => ({ ...n, selected: false })), ...newNodes],
-      edges: [...state.edges.map((e) => ({ ...e, selected: false })), ...newEdges]
+      edges: [...state.edges.map((e) => ({ ...e, selected: false })), ...newEdges],
+      ...(omitCopySuffix && state.clipboard
+        ? { clipboard: { ...state.clipboard, isCut: false } }
+        : {})
     }))
   },
   duplicateSelection: (overrideNodeId?: string) => {
@@ -4842,6 +5974,38 @@ export const useStore = create<AppState>((set, get) => ({
       }
     }))
   },
+  visibleMetaVerbs: {},
+  soloMetaVerb: null,
+  toggleMetaVerbVisibility: (verb: string) => {
+    set((state) => ({
+      soloMetaVerb: null,
+      visibleMetaVerbs: {
+        ...state.visibleMetaVerbs,
+        [verb]: state.visibleMetaVerbs[verb] === false ? true : false
+      }
+    }))
+  },
+  soloMetaVerbFilter: (verb: string | null) => {
+    set((state) => ({
+      soloMetaVerb: verb === null ? null : state.soloMetaVerb === verb ? null : verb
+    }))
+  },
+  setAllMetaVerbsVisibility: (visible: boolean) => {
+    if (visible) {
+      set({ visibleMetaVerbs: {}, soloMetaVerb: null })
+      return
+    }
+    set((state) => {
+      const next: Record<string, boolean> = {}
+      for (const e of state.edges) {
+        if (e.data?.metaVerb) next[e.data.metaVerb] = false
+      }
+      for (const cmv of state.customMetaVerbs) {
+        next[cmv.verb] = false
+      }
+      return { visibleMetaVerbs: next, soloMetaVerb: null }
+    })
+  },
   customEntityTypes: STARTER_CUSTOM_ENTITY_TYPES,
   addCustomEntityType: (type: CustomEntityType) => {
     set((state) => ({
@@ -4884,6 +6048,100 @@ export const useStore = create<AppState>((set, get) => ({
   removeCustomEntityType: (label: string) => {
     set((state) => ({
       customEntityTypes: state.customEntityTypes.filter((t) => t.label !== label)
+    }))
+  },
+  customMetaVerbs: [],
+  addCustomMetaVerb: (input) => {
+    const label = (input.label || '').trim().slice(0, 28)
+    if (!label) return null
+    const state = get()
+    const baseSlug = slugifyMetaVerb(input.verb?.trim() || label)
+    const taken = new Set<string>([
+      ...BUILT_IN_VERB_SET,
+      ...state.customMetaVerbs.map((v) => v.verb)
+    ])
+    let slug = baseSlug
+    let idx = 2
+    while (taken.has(slug)) {
+      slug = `${baseSlug.slice(0, 28)}-${idx++}`
+    }
+    const [sanitized] = sanitizeCustomMetaLinkVerbs([
+      {
+        verb: slug,
+        label,
+        description: input.description,
+        color: input.color,
+        lineStyle: input.lineStyle,
+        markerVariant: input.markerVariant,
+        shortSymbol: input.shortSymbol
+      }
+    ])
+    if (!sanitized) return null
+    set((prev) => ({
+      customMetaVerbs: [...prev.customMetaVerbs, sanitized]
+    }))
+    return sanitized
+  },
+  updateCustomMetaVerb: (verbId, updates) => {
+    set((prev) => {
+      const idx = prev.customMetaVerbs.findIndex((v) => v.verb === verbId)
+      if (idx === -1) return prev
+      const existing = prev.customMetaVerbs[idx]
+      const [sanitized] = sanitizeCustomMetaLinkVerbs([
+        {
+          verb: existing.verb,
+          label: updates.label !== undefined ? updates.label : existing.label,
+          description:
+            updates.description !== undefined ? updates.description : existing.description,
+          color: updates.color !== undefined ? updates.color : existing.color,
+          lineStyle: updates.lineStyle !== undefined ? updates.lineStyle : existing.lineStyle,
+          markerVariant:
+            updates.markerVariant !== undefined ? updates.markerVariant : existing.markerVariant,
+          shortSymbol:
+            updates.shortSymbol !== undefined ? updates.shortSymbol : existing.shortSymbol
+        }
+      ])
+      if (!sanitized) return prev
+      const next = [...prev.customMetaVerbs]
+      next[idx] = sanitized
+      return { customMetaVerbs: next }
+    })
+  },
+  removeCustomMetaVerb: (verbId) => {
+    const state = get()
+    const clearVerbOnEdges = (edgeList: DndEdge[]): { next: DndEdge[]; changed: boolean } => {
+      let changed = false
+      const next = edgeList.map((e) => {
+        if (e.data?.metaVerb === verbId) {
+          changed = true
+          const { metaVerb: _mv, ...restData } = e.data
+          return { ...e, data: restData }
+        }
+        return e
+      })
+      return { next, changed }
+    }
+    const curCheck = clearVerbOnEdges(state.edges)
+    const rootCheck = clearVerbOnEdges(state.rootEdges)
+    let anySubChanged = false
+    const nextSubMaps: Record<string, SubMapDocument> = {}
+    for (const [sid, sm] of Object.entries(state.subMaps)) {
+      const subCheck = clearVerbOnEdges(sm.edges || [])
+      if (subCheck.changed) {
+        anySubChanged = true
+        nextSubMaps[sid] = { ...sm, edges: subCheck.next }
+      } else {
+        nextSubMaps[sid] = sm
+      }
+    }
+    if (curCheck.changed || rootCheck.changed || anySubChanged) {
+      get().pushHistory(true)
+    }
+    set((prev) => ({
+      customMetaVerbs: prev.customMetaVerbs.filter((v) => v.verb !== verbId),
+      ...(curCheck.changed ? { edges: curCheck.next } : {}),
+      ...(rootCheck.changed ? { rootEdges: rootCheck.next } : {}),
+      ...(anySubChanged ? { subMaps: nextSubMaps } : {})
     }))
   },
 
@@ -4997,13 +6255,16 @@ export const useStore = create<AppState>((set, get) => ({
   },
   setActiveSnapshot: (id: string | null) => {
     const state = get()
-    // When entering Time Machine snapshot preview from inside a sub-map, flush & return to Overmap first
+    // Unified Campaign Timeline: flush live edits into rootNodes/rootEdges/subMaps while KEEPING activeMapStack intact!
     if (id !== null && state.activeMapStack.length > 0) {
       const graphs = materializeCampaignGraphs(state)
-      const hydrated = hydrateBufferFromGraphs(graphs, [])
       set({
-        ...hydrated,
+        rootNodes: graphs.rootNodes,
+        rootEdges: graphs.rootEdges,
+        subMaps: graphs.subMaps,
         activeSnapshotId: id,
+        selectedLoreBoxId: null,
+        selectedLoreTetherId: null,
         diffTargetSnapshotId: state.diffTargetSnapshotId === id ? 'live' : state.diffTargetSnapshotId
       })
       return
@@ -5061,7 +6322,10 @@ export const useStore = create<AppState>((set, get) => ({
       rootEdges: [],
       subMaps: {},
       activeMapStack: [],
+      portalReturnStack: [],
+      spoilerWatchlist: [],
       customEntityTypes: [],
+      customMetaVerbs: [],
       cameraBookmarks: [],
       snapshots: [],
       activeSnapshotId: null,
@@ -5075,39 +6339,45 @@ export const useStore = create<AppState>((set, get) => ({
         Organization: true,
         Event: true
       },
-      visibleEdgeTypes: {}
+      visibleEdgeTypes: {},
+      visibleMetaVerbs: {},
+      soloMetaVerb: null
     })
   },
-  loadStarterDemo: (demoId: 'hobbit' | 'dune' = 'hobbit') => {
+  loadStarterDemo: (demoId: 'hobbit' | 'dune' | 'lotr' = 'hobbit') => {
     lastHistoryPushAt = 0
-    if (demoId === 'dune') {
-      const duneCustomVis = DUNE_SHOWCASE_BUNDLE.customEntityTypes.reduce(
+    if (demoId === 'dune' || demoId === 'lotr') {
+      const bundle = demoId === 'lotr' ? LOTR_SHOWCASE_BUNDLE : DUNE_SHOWCASE_BUNDLE
+      const customVis = bundle.customEntityTypes.reduce(
         (acc, t) => ({ ...acc, [t.label]: true }),
         {} as Record<string, boolean>
       )
-      const hydratedDuneSubMaps = hydrateAllSubMapsWithCanonical({
-        rootNodes: DUNE_SHOWCASE_BUNDLE.nodes,
-        rootEdges: DUNE_SHOWCASE_BUNDLE.edges,
-        subMaps: DUNE_SHOWCASE_BUNDLE.subMaps
+      const hydratedSubMaps = hydrateAllSubMapsWithCanonical({
+        rootNodes: bundle.nodes,
+        rootEdges: bundle.edges,
+        subMaps: bundle.subMaps
       })
       set({
         past: [],
         future: [],
         campaignEdition: 'dm',
         isPlayerView: false,
-        campaignTitle: DUNE_SHOWCASE_BUNDLE.campaignTitle,
-        canvasTheme: DUNE_SHOWCASE_BUNDLE.canvasTheme,
-        rootCanvasTheme: DUNE_SHOWCASE_BUNDLE.canvasTheme,
-        nodes: DUNE_SHOWCASE_BUNDLE.nodes,
-        edges: DUNE_SHOWCASE_BUNDLE.edges,
-        rootNodes: DUNE_SHOWCASE_BUNDLE.nodes,
-        rootEdges: DUNE_SHOWCASE_BUNDLE.edges,
-        subMaps: hydratedDuneSubMaps,
+        campaignTitle: bundle.campaignTitle,
+        canvasTheme: bundle.canvasTheme,
+        rootCanvasTheme: bundle.canvasTheme,
+        nodes: bundle.nodes,
+        edges: bundle.edges,
+        rootNodes: bundle.nodes,
+        rootEdges: bundle.edges,
+        subMaps: hydratedSubMaps,
         activeMapStack: [],
-        connectionPresets: DUNE_SHOWCASE_BUNDLE.connectionPresets,
-        customEntityTypes: DUNE_SHOWCASE_BUNDLE.customEntityTypes,
-        cameraBookmarks: DUNE_SHOWCASE_BUNDLE.cameraBookmarks,
-        snapshots: DUNE_SHOWCASE_BUNDLE.snapshots,
+        portalReturnStack: [],
+        spoilerWatchlist: bundle.spoilerWatchlist || [],
+        connectionPresets: bundle.connectionPresets,
+        customEntityTypes: bundle.customEntityTypes,
+        customMetaVerbs: bundle.customMetaVerbs || [],
+        cameraBookmarks: bundle.cameraBookmarks,
+        snapshots: bundle.snapshots,
         activeSnapshotId: null,
         showSnapshotDiff: false,
         diffTargetSnapshotId: 'live',
@@ -5119,9 +6389,11 @@ export const useStore = create<AppState>((set, get) => ({
           Organization: true,
           Event: true,
           Group: true,
-          ...duneCustomVis
+          ...customVis
         },
-        visibleEdgeTypes: {}
+        visibleEdgeTypes: {},
+        visibleMetaVerbs: {},
+        soloMetaVerb: null
       })
       return
     }
@@ -5144,8 +6416,11 @@ export const useStore = create<AppState>((set, get) => ({
       rootEdges: STARTER_EDGES,
       subMaps: hydratedHobbitSubMaps,
       activeMapStack: [],
+      portalReturnStack: [],
+      spoilerWatchlist: [],
       connectionPresets: STARTER_CONNECTION_PRESETS,
       customEntityTypes: STARTER_CUSTOM_ENTITY_TYPES,
+      customMetaVerbs: [],
       cameraBookmarks: STARTER_CAMERA_BOOKMARKS,
       snapshots: STARTER_SNAPSHOTS,
       activeSnapshotId: null,
@@ -5161,7 +6436,9 @@ export const useStore = create<AppState>((set, get) => ({
         Group: true,
         'Army / Host': true
       },
-      visibleEdgeTypes: {}
+      visibleEdgeTypes: {},
+      visibleMetaVerbs: {},
+      soloMetaVerb: null
     })
   },
   loadCampaignState: (raw: any) => {
@@ -5193,14 +6470,19 @@ export const useStore = create<AppState>((set, get) => ({
         rootEdges: migrated.edges,
         subMaps: hydratedSubMaps,
         activeMapStack: [],
+        portalReturnStack: [],
+        spoilerWatchlist: migrated.spoilerWatchlist || [],
         connectionPresets: migrated.connectionPresets,
         customEntityTypes: migrated.customEntityTypes,
+        customMetaVerbs: migrated.customMetaVerbs || [],
         cameraBookmarks: migrated.cameraBookmarks || [],
         snapshots: migrated.snapshots,
         activeSnapshotId: null,
         showSnapshotDiff: false,
         diffTargetSnapshotId: 'live',
-        visibleTypes: { ...state.visibleTypes, ...customVisibility }
+        visibleTypes: { ...state.visibleTypes, ...customVisibility },
+        visibleMetaVerbs: {},
+        soloMetaVerb: null
       }
     })
   },
@@ -5247,6 +6529,8 @@ export const useStore = create<AppState>((set, get) => ({
         rootEdges: payload.edges,
         subMaps: {},
         activeMapStack: [],
+        portalReturnStack: [],
+        spoilerWatchlist: [],
         snapshots: [],
         cameraBookmarks: [],
         activeSnapshotId: null,

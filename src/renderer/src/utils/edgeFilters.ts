@@ -1,20 +1,27 @@
 import { ConnectionPreset, DndEdge } from '../types'
+import { isMetaLinkEdge } from './metaLinkVerbs'
 
 export const OTHER_EDGE_FILTER_KEY = '__other__'
+export const META_LINK_FILTER_KEY = '__meta_link__'
 
 /**
  * Resolves which Legend Connection Filter row controls a given edge:
- * 1. Explicit `edge.data.preset` matching a saved preset (or OTHER_EDGE_FILTER_KEY)
- * 2. Case-insensitive `edge.data.label` matching a saved preset
- * 3. Exact `(color, lineStyle)` visual match against a saved preset
- * 4. Unique `color` match when only one preset uses that color
- * 5. Fallback to `OTHER_EDGE_FILTER_KEY` ("Other / Custom") so 100% of map lines can be toggled
+ * 1. Explicit `edge.data.preset` (`META_LINK_FILTER_KEY`, `OTHER_EDGE_FILTER_KEY`, or matching preset)
+ * 2. Edge-to-edge meta-links (`proxy-*` endpoints or `metaVerb`) -> `META_LINK_FILTER_KEY`
+ * 3. Case-insensitive `edge.data.label` matching a saved preset
+ * 4. Exact `(color, lineStyle)` visual match against a saved preset
+ * 5. Unique `color` match when only one preset uses that color
+ * 6. Fallback to `OTHER_EDGE_FILTER_KEY` ("Other / Custom") so 100% of map lines can be toggled
  */
 export function resolveEdgeFilterKey(
   edge: DndEdge,
   connectionPresets: ConnectionPreset[]
 ): string {
   const d = edge.data || {}
+
+  if (d.preset === META_LINK_FILTER_KEY) {
+    return META_LINK_FILTER_KEY
+  }
 
   if (d.preset === OTHER_EDGE_FILTER_KEY) {
     return OTHER_EDGE_FILTER_KEY
@@ -25,6 +32,10 @@ export function resolveEdgeFilterKey(
       (p) => p.label.toLowerCase() === d.preset!.trim().toLowerCase()
     )
     if (byPreset) return byPreset.label
+  }
+
+  if (isMetaLinkEdge(edge)) {
+    return META_LINK_FILTER_KEY
   }
 
   if (d.label?.trim()) {

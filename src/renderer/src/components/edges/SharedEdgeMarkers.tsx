@@ -1,5 +1,8 @@
 import { memo, useMemo } from 'react'
-import { DndEdge } from '../../types'
+import { CustomMetaLinkVerb, DndEdge, MetaLinkMarkerVariant } from '../../types'
+import { getMetaLinkVerbSpec } from '../../utils/metaLinkVerbs'
+
+export type EdgeMarkerVariant = MetaLinkMarkerVariant
 
 export function computeEdgeMarkerMetrics(
   baseThickness: number,
@@ -17,47 +20,112 @@ export function computeEdgeMarkerMetrics(
   return { effectiveStrokeWidth, markerSizePx, arrowOutsetPx }
 }
 
-export function buildSharedEdgeMarkerId(color: string, effectiveStrokeWidth: number): string {
+export function buildSharedEdgeMarkerId(
+  color: string,
+  effectiveStrokeWidth: number,
+  variant: EdgeMarkerVariant = 'arrow'
+): string {
   const colorSlug = (color || '#94a3b8')
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
   const sizeSlug = Math.round(effectiveStrokeWidth * 10)
-  return `dcc-arrow-${colorSlug || 'slate'}-${sizeSlug}`
+  const variantSlug = variant && variant !== 'arrow' ? `-${variant}` : ''
+  return `dcc-arrow-${colorSlug || 'slate'}-${sizeSlug}${variantSlug}`
 }
 
 interface MarkerSpec {
   id: string
   color: string
   markerSizePx: number
+  variant: EdgeMarkerVariant
+}
+
+function renderMarkerGlyph(spec: MarkerSpec) {
+  switch (spec.variant) {
+    case 'severs':
+      return (
+        <g stroke={spec.color} strokeWidth="1.6" strokeLinecap="round" fill="none">
+          <path d="M 3.2 2 L 5.8 10" />
+          <path d="M 6.8 2 L 9.4 10" />
+        </g>
+      )
+    case 'cloaks':
+      return (
+        <circle
+          cx="6"
+          cy="6"
+          r="3.8"
+          fill="#0f172a"
+          fillOpacity="0.12"
+          stroke={spec.color}
+          strokeWidth="1.6"
+        />
+      )
+    case 'corrupts':
+      return (
+        <path
+          d="M 1.2 1.8 L 11 6 L 1.2 10.2 L 4.4 6 Z"
+          fill={spec.color}
+        />
+      )
+    case 'reveals':
+      return (
+        <path
+          d="M 6 1.5 L 10.8 6 L 6 10.5 L 1.2 6 Z"
+          fill="#0f172a"
+          fillOpacity="0.08"
+          stroke={spec.color}
+          strokeWidth="1.5"
+        />
+      )
+    case 'weaponizes':
+      return <path d="M 0.5 3.1 L 11.4 6 L 0.5 8.9 L 2.8 6 Z" fill={spec.color} />
+    case 'amplifies':
+      return (
+        <g stroke={spec.color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" fill="none">
+          <path d="M 1.6 2.2 L 5.6 6 L 1.6 9.8" />
+          <path d="M 6.2 2.2 L 10.2 6 L 6.2 9.8" />
+        </g>
+      )
+    case 'arrow':
+    default:
+      return <path d="M 0.6 1.2 L 11.2 6 L 0.6 10.8 z" fill={spec.color} />
+  }
 }
 
 /**
- * Single deduplicated SVG `<defs>` pool shared by all directional `CustomEdge` strokes.
- * Because `orient="auto-start-reverse"` handles both `markerStart` and `markerEnd`,
- * dozens or hundreds of edges share only ~6–12 GPU-cached marker definitions instead of
- * mounting separate `<defs><marker>` trees inside every single edge SVG.
+ * Single deduplicated SVG `<defs>` pool shared by all directional `CustomEdge` strokes
+ * and semantic Meta-Link verb markers (`corrupts`, `severs`, `cloaks`, `reveals`, `weaponizes`, `amplifies`).
  */
-function SharedEdgeMarkersComponent({ edges }: { edges: DndEdge[] }) {
+function SharedEdgeMarkersComponent({
+  edges,
+  customMetaVerbs
+}: {
+  edges: DndEdge[]
+  customMetaVerbs?: CustomMetaLinkVerb[]
+}) {
   const specs = useMemo<MarkerSpec[]>(() => {
     const byId = new Map<string, MarkerSpec>()
     for (const edge of edges) {
       const dir = edge.data?.direction || 'none'
-      if (dir === 'none') continue
+      const verbSpec = getMetaLinkVerbSpec(edge.data?.metaVerb, customMetaVerbs)
+      const variant: EdgeMarkerVariant = verbSpec ? verbSpec.markerVariant : 'arrow'
+      if (dir === 'none' && !verbSpec) continue
       const color = edge.data?.color || '#94a3b8'
       const baseThickness = edge.data?.thickness || 2
       const { effectiveStrokeWidth, markerSizePx } = computeEdgeMarkerMetrics(
         baseThickness,
         edge.selected
       )
-      const id = buildSharedEdgeMarkerId(color, effectiveStrokeWidth)
+      const id = buildSharedEdgeMarkerId(color, effectiveStrokeWidth, variant)
       if (!byId.has(id)) {
-        byId.set(id, { id, color, markerSizePx })
+        byId.set(id, { id, color, markerSizePx, variant })
       }
     }
     return Array.from(byId.values())
-  }, [edges])
+  }, [edges, customMetaVerbs])
 
   if (specs.length === 0) return null
 
@@ -85,7 +153,7 @@ function SharedEdgeMarkersComponent({ edges }: { edges: DndEdge[] }) {
             markerHeight={spec.markerSizePx}
             orient="auto-start-reverse"
           >
-            <path d="M 0.6 1.2 L 11.2 6 L 0.6 10.8 z" fill={spec.color} />
+            {renderMarkerGlyph(spec)}
           </marker>
         ))}
       </defs>

@@ -13,7 +13,12 @@ import {
 } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { availableIcons } from '../utils/icons'
-import { OTHER_EDGE_FILTER_KEY, resolveEdgeFilterKey } from '../utils/edgeFilters'
+import {
+  META_LINK_FILTER_KEY,
+  OTHER_EDGE_FILTER_KEY,
+  resolveEdgeFilterKey
+} from '../utils/edgeFilters'
+import { getMetaLinkVerbSpec } from '../utils/metaLinkVerbs'
 
 function useLegendItems() {
   const { customEntityTypes, connectionPresets } = useStore(
@@ -117,6 +122,12 @@ function LegendComponent() {
     setAllEntityVisibility,
     visibleEdgeTypes,
     toggleEdgeTypeVisibility,
+    visibleMetaVerbs,
+    soloMetaVerb,
+    toggleMetaVerbVisibility,
+    soloMetaVerbFilter,
+    setAllMetaVerbsVisibility,
+    customMetaVerbs,
     setAllEdgeVisibility,
     setAllTypesVisibility
   } = useStore(
@@ -127,6 +138,12 @@ function LegendComponent() {
       setAllEntityVisibility: s.setAllEntityVisibility,
       visibleEdgeTypes: s.visibleEdgeTypes,
       toggleEdgeTypeVisibility: s.toggleEdgeTypeVisibility,
+      visibleMetaVerbs: s.visibleMetaVerbs,
+      soloMetaVerb: s.soloMetaVerb,
+      toggleMetaVerbVisibility: s.toggleMetaVerbVisibility,
+      soloMetaVerbFilter: s.soloMetaVerbFilter,
+      setAllMetaVerbsVisibility: s.setAllMetaVerbsVisibility,
+      customMetaVerbs: s.customMetaVerbs,
       setAllEdgeVisibility: s.setAllEdgeVisibility,
       setAllTypesVisibility: s.setAllTypesVisibility
     }))
@@ -139,13 +156,19 @@ function LegendComponent() {
     const snap = s.activeSnapshotId
       ? s.snapshots.find((sn) => sn.id === s.activeSnapshotId)
       : undefined
-    const srcNodes = snap ? snap.nodes : s.nodes
-    const srcEdges = snap ? snap.edges : s.edges
+    const activeMapId =
+      s.activeMapStack.length > 0
+        ? s.activeMapStack[s.activeMapStack.length - 1].subMapId
+        : null
+    const snapSub = snap && activeMapId ? snap.subMaps?.[activeMapId] : undefined
+    const srcNodes = snap ? (activeMapId ? snapSub?.nodes || [] : snap.nodes) : s.nodes
+    const srcEdges = snap ? (activeMapId ? snapSub?.edges || [] : snap.edges) : s.edges
     const hide = s.isPlayerView
     const entCounts: Record<string, number> = {}
     let grpCount = 0
     for (const n of srcNodes) {
       if (hide && n.data?.isHidden) continue
+      if (n.type === 'portal' || n.data?.isPortal) continue
       if (n.type === 'groupRegion' || n.data?.isGroup) {
         grpCount++
         continue
@@ -155,42 +178,64 @@ function LegendComponent() {
     }
 
     const edCounts: Record<string, number> = {}
+    const verbCounts: Record<string, number> = {}
     for (const e of srcEdges) {
       if (hide && e.data?.isHidden) continue
       const key = resolveEdgeFilterKey(e, s.connectionPresets)
       edCounts[key] = (edCounts[key] || 0) + 1
+      if (e.data?.metaVerb) {
+        verbCounts[e.data.metaVerb] = (verbCounts[e.data.metaVerb] || 0) + 1
+      }
     }
 
-    return JSON.stringify({ entCounts, edCounts, grpCount })
+    return JSON.stringify({ entCounts, edCounts, verbCounts, grpCount })
   })
 
-  const { entityCounts, edgeCounts, groupCount } = useMemo(() => {
+  const { entityCounts, edgeCounts, verbCounts, groupCount } = useMemo(() => {
     const parsed = JSON.parse(countsKey) as {
       entCounts: Record<string, number>
       edCounts: Record<string, number>
+      verbCounts: Record<string, number>
       grpCount: number
     }
     return {
       entityCounts: parsed.entCounts,
       edgeCounts: parsed.edCounts,
+      verbCounts: parsed.verbCounts || {},
       groupCount: parsed.grpCount
     }
   }, [countsKey])
 
+  const presentVerbIds = useMemo(
+    () =>
+      Object.keys(verbCounts).sort((a, b) => (verbCounts[b] || 0) - (verbCounts[a] || 0)),
+    [verbCounts]
+  )
+  const hasHiddenVerbs =
+    soloMetaVerb !== null || presentVerbIds.some((v) => visibleMetaVerbs[v] === false)
+
   const hasOtherEdges = (edgeCounts[OTHER_EDGE_FILTER_KEY] || 0) > 0
+  const hasMetaLinks =
+    (edgeCounts[META_LINK_FILTER_KEY] || 0) > 0 ||
+    visibleEdgeTypes[META_LINK_FILTER_KEY] === false
   const showGroupsRow = groupCount > 0 || visibleTypes['Group'] === false
 
   const hiddenFilterCount =
     items.filter((i) => visibleTypes[i.type] === false).length +
     (visibleTypes['Group'] === false ? 1 : 0) +
     connectionPresets.filter((p) => visibleEdgeTypes[p.label] === false).length +
-    (visibleEdgeTypes[OTHER_EDGE_FILTER_KEY] === false ? 1 : 0)
+    (visibleEdgeTypes[OTHER_EDGE_FILTER_KEY] === false ? 1 : 0) +
+    (visibleEdgeTypes[META_LINK_FILTER_KEY] === false ? 1 : 0) +
+    (soloMetaVerb !== null
+      ? 1
+      : presentVerbIds.filter((v) => visibleMetaVerbs[v] === false).length)
   const hasHiddenFilter = hiddenFilterCount > 0
 
   const allEntitiesChecked = items.every((i) => visibleTypes[i.type] !== false)
   const allEdgesChecked =
     connectionPresets.every((p) => visibleEdgeTypes[p.label] !== false) &&
-    (!hasOtherEdges || visibleEdgeTypes[OTHER_EDGE_FILTER_KEY] !== false)
+    (!hasOtherEdges || visibleEdgeTypes[OTHER_EDGE_FILTER_KEY] !== false) &&
+    (!hasMetaLinks || visibleEdgeTypes[META_LINK_FILTER_KEY] !== false)
 
   return (
     <div className="dcc-surface-panel dcc-panel-contain shadow-lg rounded-xl border min-w-[214px] max-w-[238px] overflow-hidden overflow-clip min-h-0 flex flex-col max-h-full">
@@ -212,7 +257,10 @@ function LegendComponent() {
         {hasHiddenFilter && (
           <button
             type="button"
-            onClick={() => setAllTypesVisibility(true)}
+            onClick={() => {
+              setAllTypesVisibility(true)
+              setAllMetaVerbsVisibility(true)
+            }}
             className="text-[10px] font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer shrink-0"
           >
             Reset
@@ -316,7 +364,7 @@ function LegendComponent() {
             )}
           </div>
 
-          {(connectionPresets.length > 0 || hasOtherEdges) && (
+          {(connectionPresets.length > 0 || hasOtherEdges || hasMetaLinks) && (
             <>
               <div className="flex items-center justify-between mb-1.5 pt-2 border-t border-slate-200/80 dark:border-slate-700/60">
                 <h4 className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
@@ -387,6 +435,42 @@ function LegendComponent() {
                   )
                 })}
 
+                {hasMetaLinks && (
+                  <label
+                    title="Show or hide edge-to-edge Meta-Links and semantic verb influences"
+                    className="flex items-center justify-between gap-2 cursor-pointer group pt-1 mt-0.5 border-t border-slate-200/70 dark:border-slate-700/60"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-6 h-4 rounded bg-purple-50 dark:bg-purple-950/60 border border-purple-300/70 dark:border-purple-700/60 px-1 flex items-center justify-center shrink-0">
+                        <div
+                          className="w-full"
+                          style={{
+                            borderTopWidth: 2,
+                            borderTopStyle: 'dashed',
+                            borderTopColor: '#9333ea'
+                          }}
+                        />
+                      </div>
+                      <span className="text-[11.5px] font-medium text-purple-800 dark:text-purple-200 select-none group-hover:text-purple-950 dark:group-hover:text-white truncate">
+                        Meta-Links
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {(edgeCounts[META_LINK_FILTER_KEY] || 0) > 0 && (
+                        <span className="text-[10px] font-semibold text-purple-600 dark:text-purple-300 tabular-nums">
+                          {edgeCounts[META_LINK_FILTER_KEY]}
+                        </span>
+                      )}
+                      <input
+                        type="checkbox"
+                        className="rounded text-purple-600 cursor-pointer w-3.5 h-3.5 shrink-0"
+                        checked={visibleEdgeTypes[META_LINK_FILTER_KEY] !== false}
+                        onChange={() => toggleEdgeTypeVisibility(META_LINK_FILTER_KEY)}
+                      />
+                    </div>
+                  </label>
+                )}
+
                 {hasOtherEdges && (
                   <label className="flex items-center justify-between gap-2 cursor-pointer group">
                     <div className="flex items-center gap-2 min-w-0">
@@ -420,6 +504,112 @@ function LegendComponent() {
               </div>
             </>
           )}
+
+          {presentVerbIds.length > 0 && (
+            <>
+              <div className="flex items-center justify-between mt-3 mb-1.5 pt-2 border-t border-slate-200/80 dark:border-slate-700/60">
+                <h4 className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  Semantic Verbs
+                </h4>
+                {hasHiddenVerbs && (
+                  <button
+                    type="button"
+                    onClick={() => setAllMetaVerbsVisibility(true)}
+                    className="text-[10px] font-bold text-violet-600 dark:text-violet-300 hover:underline cursor-pointer"
+                  >
+                    All
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-col gap-1.5" data-testid="legend-semantic-verbs">
+                {presentVerbIds.map((verbId) => {
+                  const style = getMetaLinkVerbSpec(verbId, customMetaVerbs) || {
+                    verb: verbId,
+                    label: verbId,
+                    color: '#9333ea',
+                    shortSymbol: '•'
+                  }
+                  const count = verbCounts[verbId] || 0
+                  const isSolo = soloMetaVerb === verbId
+                  const isVisible = soloMetaVerb
+                    ? isSolo
+                    : visibleMetaVerbs[verbId] !== false
+                  return (
+                    <div
+                      key={verbId}
+                      className={`flex items-center justify-between gap-1.5 rounded-md px-1 py-0.5 -mx-1 transition-colors ${
+                        isSolo
+                          ? 'bg-violet-100/90 dark:bg-violet-950/70 ring-1 ring-violet-400/60'
+                          : 'hover:bg-slate-100/70 dark:hover:bg-slate-800/50'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleMetaVerbVisibility(verbId)}
+                        title={
+                          isVisible
+                            ? `Hide "${style.label}" semantic verb threads`
+                            : `Show "${style.label}" semantic verb threads`
+                        }
+                        className={`flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer ${
+                          isVisible ? '' : 'opacity-45 line-through'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: style.color }}
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="text-[11px] font-bold shrink-0"
+                          style={{ color: style.color }}
+                        >
+                          {style.shortSymbol}
+                        </span>
+                        <span className="text-[11px] font-medium text-slate-700 dark:text-slate-200 truncate">
+                          {style.label}
+                        </span>
+                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                          {count}
+                        </span>
+                        <button
+                          type="button"
+                          aria-pressed={isSolo}
+                          data-testid={`legend-verb-solo-${verbId}`}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            soloMetaVerbFilter(verbId)
+                          }}
+                          title={
+                            isSolo
+                              ? `Clear solo filter for "${style.label}"`
+                              : `Solo "${style.label}" — show only these threads (ancestors stay faded for anchoring)`
+                          }
+                          className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase tracking-wide border transition-colors cursor-pointer ${
+                            isSolo
+                              ? 'bg-violet-600 text-white border-violet-500'
+                              : 'bg-white/70 dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 border-slate-300/80 dark:border-slate-700 hover:border-violet-400 hover:text-violet-700 dark:hover:text-violet-200'
+                          }`}
+                        >
+                          Solo
+                        </button>
+                        <input
+                          type="checkbox"
+                          aria-label={`Toggle ${style.label} semantic verb`}
+                          className="rounded text-violet-600 cursor-pointer w-3.5 h-3.5 shrink-0"
+                          checked={isVisible}
+                          onChange={() => toggleMetaVerbVisibility(verbId)}
+                        />
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>
@@ -443,7 +633,8 @@ export function LegendExportStamp() {
     canvasTheme,
     isDarkMode,
     visibleTypes,
-    visibleEdgeTypes
+    visibleEdgeTypes,
+    activeMapStack
   } = useStore(
     useShallow((s) => ({
       nodes: s.nodes,
@@ -454,7 +645,8 @@ export function LegendExportStamp() {
       canvasTheme: s.canvasTheme,
       isDarkMode: s.isDarkMode,
       visibleTypes: s.visibleTypes,
-      visibleEdgeTypes: s.visibleEdgeTypes
+      visibleEdgeTypes: s.visibleEdgeTypes,
+      activeMapStack: s.activeMapStack
     }))
   )
   const { items, connectionPresets } = useLegendItems()
@@ -465,17 +657,25 @@ export function LegendExportStamp() {
   const hideSecrets = isPlayerView || campaignEdition === 'player'
 
   const entityCounts = useMemo(() => {
-    const sourceNodes = activeSnapshotId
-      ? snapshots.find((s) => s.id === activeSnapshotId)?.nodes || nodes
+    const snap = activeSnapshotId
+      ? snapshots.find((s) => s.id === activeSnapshotId)
+      : undefined
+    const activeMapId =
+      activeMapStack.length > 0 ? activeMapStack[activeMapStack.length - 1].subMapId : null
+    const sourceNodes = snap
+      ? activeMapId
+        ? snap.subMaps?.[activeMapId]?.nodes || []
+        : snap.nodes
       : nodes
     const counts: Record<string, number> = {}
     for (const n of sourceNodes) {
       if (hideSecrets && n.data?.isHidden) continue
+      if (n.type === 'portal' || n.data?.isPortal) continue
       const t = n.data?.entityType || 'NPC'
       counts[t] = (counts[t] || 0) + 1
     }
     return counts
-  }, [activeSnapshotId, snapshots, nodes, hideSecrets])
+  }, [activeSnapshotId, snapshots, nodes, hideSecrets, activeMapStack])
 
   const isStampDark =
     canvasTheme === 'arcane' || (canvasTheme === 'modern' && isDarkMode)

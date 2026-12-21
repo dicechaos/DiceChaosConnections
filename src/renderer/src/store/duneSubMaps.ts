@@ -15,6 +15,7 @@ import {
   STILGAR_TOKEN_ART
 } from './duneArt'
 import { DUNE_MESSIAH_SUB_MAPS } from './duneSubMapsMessiah'
+import { DUNE_MULTI_POV_SUB_MAPS } from './duneSubMapsMultiPov'
 
 /**
  * 17 Canonized Nested Sub-Maps for Dune: Chronicles of Muad'Dib (Dune & Messiah):
@@ -38,9 +39,12 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
   // ==========================================================================
   'sub-dune-paul': {
     id: 'sub-dune-paul',
-    title: "Muad'Dib: Prescience & Desert Command",
+    title: "II. Muad'Dib — Prescience & Desert Command",
     canvasTheme: 'arcane',
     playerVisible: true,
+    lensTag: 'Character POV',
+    lensColor: 'sky',
+    narratorSubtitle: 'Fremen Campaign Dispatch · Sietch Tabr to Arrakeen',
     nodes: [
       // Center Star Hub — Paul Atreides (linked to Overmap)
       {
@@ -59,11 +63,13 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           statusIcons: ['Crown', 'Eye', 'Sparkles'],
           povNotes:
             'Every path forward splits between avenging [[Duke Leto Atreides]], saving [[Chani (Sayyadina)|Chani]], and escaping the wildfire fanaticism of [[The Terrible Purpose (Jihad Vision)]].',
+          rumorsNotes:
+            'Sietch elders whisper that Muad’Dib hears the desert wind before storms even gather over the Shield Wall.\n— Sietch Tabr Campfire Song',
           loreCallouts: {
             pov: {
               visible: true,
-              offsetX: -395,
-              offsetY: -220,
+              offsetX: -820,
+              offsetY: -340,
               width: 340,
               height: 145,
               tetherParentAnchor: { side: 'left', offset: 0.25 },
@@ -228,7 +234,7 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
       {
         id: 'sp-paul-water-life',
         type: 'entity',
-        position: { x: 1450, y: 340 },
+        position: { x: 1450, y: 300 },
         data: {
           label: 'The Water of Life',
           entityType: 'Item',
@@ -243,7 +249,7 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
       {
         id: 'sp-paul-terrible-purpose',
         type: 'entity',
-        position: { x: 1450, y: 585 },
+        position: { x: 1450, y: 605 },
         data: {
           label: 'The Terrible Purpose (Jihad Vision)',
           entityType: 'Event',
@@ -258,9 +264,9 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           loreCallouts: {
             public: {
               visible: true,
-              offsetX: 310,
+              offsetX: 300,
               offsetY: -15,
-              width: 345,
+              width: 425,
               height: 145,
               tetherParentAnchor: { side: 'right', offset: 0.5 },
               tetherBoxAnchor: { side: 'left', offset: 0.5 },
@@ -285,6 +291,18 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           povNotes:
             'A Tleilaxu resurrection of [[Duncan Idaho (Book I)|Duncan Idaho]] sent to fracture my prescient stillness — yet his silver eyes anchor my humanity.'
         }
+      },
+      {
+        id: 'portal-paul-ecology',
+        type: 'portal',
+        position: { x: 2040, y: 310 },
+        data: {
+          label: 'Green Arrakis Cycle',
+          entityType: 'Location',
+          portalTargetSubMapId: 'sub-dune-grp-fremen-ecology',
+          publicNotes:
+            'Cross-map portal jumping into Dr. Liet-Kynes and the Fremen planetary ecology cycle beneath [[Sietch Tabr]].'
+        }
       }
     ],
     edges: [
@@ -302,7 +320,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           direction: 'forward',
           thickness: 2,
-          waypoints: [{ id: 'wp-leto-p', x: 645, y: 295 }]
+          waypoints: [{ id: 'wp-leto-p', x: 645, y: 295 }],
+          publicNotes: 'Even after Arrakeen burned, [[Duke Leto Atreides]]’s parting rule — to lead without greed — pulsed beneath every green hawk seal [[Emperor Paul Muad\'Dib]] stamped.'
         }
       },
       {
@@ -318,7 +337,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#10b981',
           lineStyle: 'solid',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          publicNotes: 'Prana-bindu breath, subtle Voice, and Bene Gesserit discipline forged inside [[Lady Jessica]]’s boy before a single drop of desert sand touched his boots.'
         }
       },
       {
@@ -335,7 +355,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           direction: 'forward',
           thickness: 2,
-          waypoints: [{ id: 'wp-duncan-p', x: 1185, y: 245 }]
+          waypoints: [{ id: 'wp-duncan-p', x: 1185, y: 245 }],
+          publicNotes: 'In the flooded silence of the ecological testing station, [[Duncan Idaho (Book I)|Duncan Idaho]] bought Paul’s desert flight with nineteen dead Sardaukar.'
         }
       },
       {
@@ -351,7 +372,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#10b981',
           lineStyle: 'solid',
           direction: 'bidirectional',
-          thickness: 2
+          thickness: 2,
+          publicNotes: 'Reunited beside rocky smuggler caches, [[Gurney Halleck]] found not his lost Caladan lordling but a prophet commanding desert legions.'
         }
       },
       {
@@ -368,7 +390,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'dotted',
           direction: 'forward',
           thickness: 2,
-          waypoints: [{ id: 'wp-gom-p', x: 540, y: 625 }]
+          waypoints: [{ id: 'wp-gom-p', x: 540, y: 625 }],
+          publicNotes: 'Every time storm wind howled across Arrakeen, the Litany Against Fear learned under [[The Gom Jabbar & Pain Box|the pain-box needle]] steadied Paul’s hand.'
         }
       },
       {
@@ -385,7 +408,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           direction: 'forward',
           thickness: 2,
-          waypoints: [{ id: 'wp-jamis-p', x: 750, y: 735 }]
+          waypoints: [{ id: 'wp-jamis-p', x: 750, y: 735 }],
+          publicNotes: 'In the cavern beneath [[Sietch Tabr]], Paul gave moisture for the dead man Jamis — shedding childhood innocence to take the Fremen name Usul.'
         }
       },
       {
@@ -401,7 +425,22 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#10b981',
           lineStyle: 'solid',
           direction: 'bidirectional',
-          thickness: 2.5
+          thickness: 2.5,
+          publicNotes:
+            'Long before Arrakis knew Muad’Dib’s banners, [[Chani (Sayyadina)|Chani]] was the living anchor holding [[Emperor Paul Muad\'Dib|Paul]] back from prescient madness.',
+          loreCallouts: {
+            public: {
+              visible: true,
+              offsetX: -120,
+              offsetY: 305,
+              width: 350,
+              height: 135,
+              tetherParentAnchor: { side: 'bottom', offset: 0.5 },
+              tetherBoxAnchor: { side: 'top', offset: 0.5 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dashed'
+            }
+          }
         }
       },
       {
@@ -417,7 +456,37 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#d97706',
           lineStyle: 'solid',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          labelPorts: [
+            {
+              id: 'target',
+              side: 'top',
+              offset: 0.5,
+              shape: 'diamond',
+              color: '#38bdf8',
+              size: 'sm',
+              visibility: 'public'
+            }
+          ],
+          publicNotes: 'Refusing tribal custom to slay his Naib, Paul raised [[Stilgar (Naib)|Stilgar]] as marshal — mournfully watching a friend harden into an acolyte.\n— Princess Irulan, Chronicles of the Desert'
+        }
+      },
+      {
+        id: 'spe-water-meta-fremen',
+        type: 'dndEdge',
+        source: 'sp-paul-water-life',
+        target: 'proxy-spe-paul-stilgar',
+        sourceHandle: 'bl',
+        targetHandle: 'target',
+        data: {
+          label: 'Seals Lisan al-Gaib Reverence',
+          metaVerb: 'amplifies',
+          color: '#38bdf8',
+          lineStyle: 'dotted',
+          thickness: 2,
+          direction: 'forward',
+          publicNotes:
+            'Transmuting [[The Water of Life]] proved to [[Stilgar (Naib)|Stilgar]] that the promised Mahdi walked beside [[Sietch Tabr]].'
         }
       },
       {
@@ -434,7 +503,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'dotted',
           direction: 'forward',
           thickness: 2.5,
-          waypoints: [{ id: 'wp-water-p', x: 1310, y: 405 }]
+          waypoints: [{ id: 'wp-water-p', x: 1310, y: 405 }],
+          publicNotes: 'Survival across three weeks of coma transmuting [[The Water of Life]] cracked open the locked male and female ancestral corridors of Muad’Dib’s skull.'
         }
       },
       {
@@ -450,7 +520,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#38bdf8',
           lineStyle: 'dotted',
           direction: 'forward',
-          thickness: 3
+          thickness: 3,
+          publicNotes: 'Across a thousand splintered futures, only narrow cliffs offered peace without setting [[The Jihad ("Peace of the Prophet")|the Jihad]] ablaze across inhabited space.'
         }
       },
       {
@@ -466,7 +537,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#8b5cf6',
           lineStyle: 'dashed',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          publicNotes: 'Full prescience bestowed total horror: knowing the very religion freeing Arrakis would soak ninety planets in blood.\n— Princess Irulan, Analysis: The Arrakeen Crisis'
         }
       },
       {
@@ -478,11 +550,32 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
         targetHandle: 'cp-paul-hayt',
         data: {
           label: 'Ghola Gift & Broken Trigger',
+          labelPos: { x: -24, y: -26 },
           preset: 'Secret Plot',
           color: '#2dd4bf',
           lineStyle: 'dashed',
           direction: 'bidirectional',
-          thickness: 2
+          thickness: 2,
+          publicNotes: 'Paul welcomed his dead swordmaster’s likeness back into palace halls — testing whether friendship could outlast Axolotl conditioning.'
+        }
+      },
+      {
+        id: 'e-portal-paul-eco',
+        type: 'dndEdge',
+        source: 'sp-paul-water-life',
+        target: 'portal-paul-ecology',
+        sourceHandle: 'r',
+        targetHandle: 'l',
+        data: {
+          label: 'Green Arrakis Dream',
+          metaVerb: 'water-bonds',
+          color: '#14b8a6',
+          lineStyle: 'dashed',
+          pathStyle: 'straight',
+          thickness: 2,
+          direction: 'forward',
+          publicNotes:
+            'The desert ceremony links directly to [[Dr. Liet-Kynes]]’ three-century planetary cycle turning [[Spice Melange]] catchbasins green.'
         }
       }
     ]
@@ -496,6 +589,9 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
     title: 'Prescient Nexus: The Terrible Purpose (Level 2)',
     canvasTheme: 'arcane',
     playerVisible: false,
+    lensTag: 'Prescience',
+    lensColor: 'violet',
+    narratorSubtitle: 'Prescient Fragment · Unverified Future Branches',
     nodes: [
       {
         id: 'sj-nexus',
@@ -593,8 +689,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           loreCallouts: {
             dm: {
               visible: true,
-              offsetX: -120,
-              offsetY: 175,
+              offsetX: -195,
+              offsetY: 225,
               width: 345,
               height: 140,
               tetherParentAnchor: { side: 'bottom', offset: 0.35 },
@@ -608,7 +704,7 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
       {
         id: 'sj-feyd-duel',
         type: 'entity',
-        position: { x: 1030, y: 180 },
+        position: { x: 1075, y: 180 },
         data: {
           label: 'Kanly Duel: Feyd-Rautha',
           entityType: 'NPC',
@@ -621,21 +717,34 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
       {
         id: 'sj-fenring',
         type: 'entity',
-        position: { x: 1030, y: 460 },
+        position: { x: 1075, y: 460 },
         data: {
           label: 'Count Hasimir Fenring',
           entityType: 'NPC',
           shape: 'default',
           statusIcons: ['Crosshair', 'Eye'],
           povNotes:
-            'A near-Kwisatz Haderach who recognizes Paul as a kindred soul and quietly refuses the Emperor’s kill order.'
+            'A near-Kwisatz Haderach who recognizes Paul as a kindred soul and quietly refuses the Emperor’s kill order.',
+          customPorts: [
+            {
+              id: 'cp-genetic-zero',
+              side: 'left',
+              offset: 0.45,
+              label: 'Genetic Zero',
+              shape: 'diamond',
+              color: '#38bdf8',
+              size: 'md',
+              visibility: 'dm',
+              showLabel: true
+            }
+          ]
         }
       },
       // LEVEL-3 INCEPTION BRIDGE -> sub-dune-blind-walk
       {
         id: 'sj-blind-walk-gate',
         type: 'entity',
-        position: { x: 1030, y: 690 },
+        position: { x: 1075, y: 690 },
         data: {
           label: 'The Blind Walk & Birth of the Twins',
           entityType: 'Event',
@@ -667,7 +776,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#dc2626',
           lineStyle: 'dashed',
           direction: 'forward',
-          thickness: 2.5
+          thickness: 2.5,
+          dmNotes: 'Once Fremen identity fused with messianic destiny, not even Paul’s own corpse could quench the [[Fedaykin Death Commandos]] war banners across the stars.'
         }
       },
       {
@@ -683,7 +793,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#eab308',
           lineStyle: 'solid',
           direction: 'forward',
-          thickness: 2.5
+          thickness: 2.5,
+          dmNotes: 'Holding the Chain of Water of Death over all [[Spice Melange]] production gave Muad’Dib absolute checkmate over [[The Spacing Guild]] at Arrakeen.'
         }
       },
       {
@@ -699,7 +810,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#8b5cf6',
           lineStyle: 'dashed',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          dmNotes: 'Whenever rival genetic singularities cross Paul’s horizon, clear gold rivers dissolve into dark fog inside the time-nexus.'
         }
       },
       {
@@ -715,7 +827,37 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#dc2626',
           lineStyle: 'solid',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          labelPorts: [
+            {
+              id: 'target',
+              side: 'bottom',
+              offset: 0.5,
+              shape: 'diamond',
+              color: '#a855f7',
+              size: 'sm',
+              visibility: 'dm'
+            }
+          ],
+          dmNotes: 'To seal the throne before Emperor [[Emperor Shaddam IV (Exiled)|Shaddam IV]], Paul had to defeat [[Feyd-Rautha Harkonnen]] single-handed — knowing one slip unmade everything.'
+        }
+      },
+      {
+        id: 'sje-blind-meta-throne',
+        type: 'dndEdge',
+        source: 'sj-blind-spot',
+        target: 'proxy-sje-4',
+        sourceHandle: 'tr',
+        targetHandle: 'target',
+        data: {
+          label: 'Cannot Foresee Assassins',
+          metaVerb: 'cloaks',
+          color: '#a855f7',
+          lineStyle: 'dotted',
+          thickness: 2,
+          direction: 'forward',
+          dmNotes:
+            'Every prescient blind spot around [[Count Hasimir Fenring]] meant even the duel for the throne carried an unseen knife beside it.'
         }
       },
       {
@@ -724,14 +866,15 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
         source: 'sj-blind-spot',
         target: 'sj-fenring',
         sourceHandle: 'r',
-        targetHandle: 'l',
+        targetHandle: 'cp-genetic-zero',
         data: {
           label: 'Refuses Emperor Order',
           preset: 'Prophecy / Vision',
           color: '#38bdf8',
           lineStyle: 'dotted',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          dmNotes: 'Standing inside his own blind-spot, [[Count Hasimir Fenring]] saw a broken mirror of his own denied potential and silently sheathed his imperial dagger.'
         }
       },
       {
@@ -743,11 +886,13 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
         targetHandle: 'l',
         data: {
           label: 'Prescient Exit — Refused Godhood',
+          labelPos: { x: 55, y: -28 },
           preset: 'Prophecy / Vision',
           color: '#f59e0b',
           lineStyle: 'dashed',
           direction: 'forward',
-          thickness: 2.5
+          thickness: 2.5,
+          dmNotes: 'Only through [[The Stone Burner]]’s loss of mortal sight did Muad’Dib finally locate the one honest exit leading onto [[The Blind Walk into the Erg]].'
         }
       }
     ]
@@ -761,6 +906,9 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
     title: 'Jessica: Bene Gesserit & Secret Bloodline',
     canvasTheme: 'arcane',
     playerVisible: false,
+    lensTag: 'DM Truth',
+    lensColor: 'amber',
+    narratorSubtitle: 'Bene Gesserit Breeding Ledger · Wallach IX',
     nodes: [
       // Center Anchor — Lady Jessica
       {
@@ -777,7 +925,20 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           baseScale: 1.08,
           bgColor: '#2e1065',
           povNotes:
-            'Torn between 90 generations of Sisterhood obedience and fierce love for [[Duke Leto Atreides]].'
+            'Torn between 90 generations of Sisterhood obedience and fierce love for [[Duke Leto Atreides]].',
+          customPorts: [
+            {
+              id: 'p-rebel-love',
+              side: 'right',
+              offset: 0.5,
+              label: 'Defiant Love',
+              shape: 'diamond',
+              color: '#f43f5e',
+              size: 'md',
+              visibility: 'dm',
+              showLabel: true
+            }
+          ]
         }
       },
       // Left Column — Bene Gesserit Mandate & Secret Parentage
@@ -895,9 +1056,9 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           loreCallouts: {
             public: {
               visible: true,
-              offsetX: 0,
+              offsetX: -35,
               offsetY: 155,
-              width: 340,
+              width: 415,
               height: 135,
               tetherParentAnchor: { side: 'bottom', offset: 0.5 },
               tetherBoxAnchor: { side: 'top', offset: 0.5 },
@@ -922,7 +1083,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#d97706',
           lineStyle: 'solid',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          dmNotes: 'Standing inside Wallach IX’s breeding hierarchy, [[Rev. Mother Gaius Helen Mohiam|Mohiam]] issued the strict chromosome edict to wed Atreides blood to [[Feyd-Rautha Harkonnen]].'
         }
       },
       {
@@ -938,7 +1100,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#f43f5e',
           lineStyle: 'dashed',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          dmNotes: 'For the sake of [[Duke Leto Atreides]]’s unspoken grief, [[Lady Jessica]] altered embryonic sex by one prana-bindu breath and defied millennia of discipline.'
         }
       },
       {
@@ -954,7 +1117,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#8b5cf6',
           lineStyle: 'dashed',
           direction: 'forward',
-          thickness: 2.5
+          thickness: 2.5,
+          dmNotes: 'Extracted via spice agony’s unbroken blood memory: [[Baron Vladimir Harkonnen]] himself was the unnamed Wallach IX donor who sired [[Lady Jessica]].'
         }
       },
       {
@@ -970,7 +1134,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#10b981',
           lineStyle: 'solid',
           direction: 'bidirectional',
-          thickness: 2
+          thickness: 2,
+          dmNotes: 'Remaining formally un-wed preserved political room around [[Duke Leto Atreides]] — while binding Jessica’s heart to his doom.'
         }
       },
       {
@@ -978,7 +1143,7 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
         type: 'dndEdge',
         source: 'sjes-core',
         target: 'sjes-paul',
-        sourceHandle: 'r',
+        sourceHandle: 'p-rebel-love',
         targetHandle: 'l',
         data: {
           label: 'Bore the Unexpected Son',
@@ -986,7 +1151,37 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#10b981',
           lineStyle: 'solid',
           direction: 'forward',
-          thickness: 2.5
+          thickness: 2.5,
+          labelPorts: [
+            {
+              id: 'target',
+              side: 'top',
+              offset: 0.5,
+              shape: 'diamond',
+              color: '#f43f5e',
+              size: 'sm',
+              visibility: 'dm'
+            }
+          ],
+          dmNotes: 'By birthing [[Emperor Paul Muad\'Dib|Paul]] instead of the planned daughter, Jessica compressed Wallach IX’s timetable and loosed the Kwisatz Haderach untamed.'
+        }
+      },
+      {
+        id: 'sjese-leto-meta',
+        type: 'dndEdge',
+        source: 'sjes-leto',
+        target: 'proxy-sjese-5',
+        sourceHandle: 'b',
+        targetHandle: 'target',
+        data: {
+          label: 'Desire for a Ducal Son',
+          metaVerb: 'severs',
+          color: '#f43f5e',
+          lineStyle: 'dotted',
+          thickness: 2,
+          direction: 'forward',
+          dmNotes:
+            'For [[Duke Leto Atreides]], [[Lady Jessica]] defied ninety generations of [[Rev. Mother Gaius Helen Mohiam|Sisterhood]] discipline and shattered the breeding schedule.'
         }
       },
       {
@@ -1002,7 +1197,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#38bdf8',
           lineStyle: 'dotted',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          dmNotes: 'Drinking the worm’s raw bile inside [[Sietch Tabr]] transmuted poison into nectar — proving a Sisterhood acolyte could master [[The Water of Life]].'
         }
       },
       {
@@ -1018,7 +1214,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#38bdf8',
           lineStyle: 'dotted',
           direction: 'forward',
-          thickness: 2.5
+          thickness: 2.5,
+          dmNotes: 'Each drop transmuted in her womb poured centuries of [[Lady Jessica]] and Reverend Mother Ramallo straight into unborn [[Alia Atreides (Imperial Regent)|Alia]]’s infant consciousness.'
         }
       }
     ]
@@ -1032,6 +1229,9 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
     title: "Baron's Kanly Conspiracy Board",
     canvasTheme: 'corkboard',
     playerVisible: false,
+    lensTag: 'Kill-Chain',
+    lensColor: 'rose',
+    narratorSubtitle: 'House Harkonnen Kanly Ledger · Giedi Prime',
     nodes: [
       {
         id: 'sbar-core',
@@ -1075,7 +1275,20 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           shape: 'oval',
           portrait: EMPEROR_TOKEN_ART,
           portraitMode: 'token',
-          povNotes: 'Secret partner—supplied two legions of disguised Sardaukar in Harkonnen livery.'
+          povNotes: 'Secret partner—supplied two legions of disguised Sardaukar in Harkonnen livery.',
+          customPorts: [
+            {
+              id: 'p-sardaukar-bargain',
+              side: 'right',
+              offset: 0.5,
+              label: 'Corrino Bargain',
+              shape: 'diamond',
+              color: '#8b5cf6',
+              size: 'md',
+              visibility: 'dm',
+              showLabel: true
+            }
+          ]
         }
       },
       {
@@ -1104,8 +1317,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           loreCallouts: {
             dm: {
               visible: true,
-              offsetX: -430,
-              offsetY: 120,
+              offsetX: -545,
+              offsetY: 145,
               width: 340,
               height: 135,
               tetherParentAnchor: { side: 'left', offset: 0.7 },
@@ -1172,7 +1385,7 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
         type: 'dndEdge',
         source: 'sbar-shaddam',
         target: 'sbar-core',
-        sourceHandle: 'r',
+        sourceHandle: 'p-sardaukar-bargain',
         targetHandle: 'l',
         data: {
           label: 'Secret Sardaukar Loan',
@@ -1180,7 +1393,22 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#8b5cf6',
           lineStyle: 'dashed',
           direction: 'bidirectional',
-          thickness: 2.5
+          thickness: 2.5,
+          dmNotes:
+            'Dressing terror troops from [[Salusa Secundus]] in black-and-blue Harkonnen livery sealed Atreides’ doom while shielding the Golden Lion Throne.',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: -265,
+              offsetY: -215,
+              width: 360,
+              height: 135,
+              tetherParentAnchor: { side: 'top', offset: 0.5 },
+              tetherBoxAnchor: { side: 'bottom', offset: 0.5 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dashed'
+            }
+          }
         }
       },
       {
@@ -1196,7 +1424,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#d97706',
           lineStyle: 'solid',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          dmNotes: 'Twisted Mentat [[Piter de Vries]] drafted the night-raid logistics upon Arrakeen, promised Arrakis governorship he would never live to taste.'
         }
       },
       {
@@ -1212,7 +1441,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#dc2626',
           lineStyle: 'solid',
           direction: 'forward',
-          thickness: 3
+          thickness: 3,
+          dmNotes: 'Backed by disguised [[Imperial Sardaukar Legions|Sardaukar]] and broken Suk conditioning, Harkonnen assault ships dropped upon Atreides sleep before dawn.'
         }
       },
       // EDGE-TO-EDGE RED-STRING CONSPIRACY LINK ON BARON'S CORKBOARD!
@@ -1226,10 +1456,12 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
         data: {
           label: 'Drops Shields (Wanna)',
           preset: 'Betrayal / Trap',
+          metaVerb: 'kanly',
           color: '#f43f5e',
           lineStyle: 'dashed',
           direction: 'forward',
-          thickness: 2.5
+          thickness: 2.5,
+          dmNotes: 'Every cannon and drop-troop hinged upon one broken man: [[Dr. Wellington Yueh]] cutting residence power to spare [[Baron Vladimir Harkonnen]]’s torture of Wanna.'
         }
       },
       {
@@ -1245,7 +1477,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#f43f5e',
           lineStyle: 'dashed',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          dmNotes: 'Keeping old Mentat [[Thufir Hawat]] chained to residual poison, the Baron wielded Atreides hatred as a weapon against Emperor [[Emperor Shaddam IV (Exiled)|Shaddam IV]].'
         }
       },
       {
@@ -1257,11 +1490,13 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
         targetHandle: 't',
         data: {
           label: 'Phase 1: Brutal Squeeze',
+          labelPos: { x: 50, y: -14 },
           preset: 'Commands / Rules',
           color: '#d97706',
           lineStyle: 'solid',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          dmNotes: 'Phase One called for [[Glossu "Beast" Rabban]] to crush every Fremen settlement under unbearable taxes so hatred boiled sky-high.'
         }
       },
       {
@@ -1277,7 +1512,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#8b5cf6',
           lineStyle: 'dashed',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          dmNotes: 'Phase Two planned to descend with golden-armored [[Feyd-Rautha Harkonnen]] as generous liberator, winning grateful Arrakis hearts forever.'
         }
       },
       {
@@ -1293,7 +1529,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#dc2626',
           lineStyle: 'dashed',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          dmNotes: 'One brute brother drained the planet dry solely so his sleek nephew might wear the halo of deliverance.'
         }
       }
     ]
@@ -1307,16 +1544,20 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
     title: 'Yueh: The Betrayal & Counter-Trap',
     canvasTheme: 'modern',
     playerVisible: false,
+    lensTag: 'DM Truth',
+    lensColor: 'amber',
+    narratorSubtitle: 'Suk Conditioning Audit · Arrakeen Residence',
     nodes: [
       // Top Anchor — Wanna Marcus
       {
         id: 'sy-wanna',
         type: 'entity',
-        position: { x: 625, y: 60 },
+        position: { x: 615, y: 60 },
         data: {
           label: 'Wanna Marcus (Hostage Wife)',
           entityType: 'NPC',
           shape: 'oval',
+          entityWidth: 270,
           bgColor: '#3b0764',
           statusIcons: ['Heart', 'Lock'],
           dmNotes:
@@ -1324,9 +1565,9 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           loreCallouts: {
             dm: {
               visible: true,
-              offsetX: -405,
+              offsetX: -495,
               offsetY: -10,
-              width: 345,
+              width: 410,
               height: 135,
               tetherParentAnchor: { side: 'left', offset: 0.5 },
               tetherBoxAnchor: { side: 'right', offset: 0.5 },
@@ -1340,7 +1581,7 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
       {
         id: 'sy-grp-betrayal',
         type: 'groupRegion',
-        position: { x: 60, y: 260 },
+        position: { x: -10, y: 260 },
         data: {
           label: 'Left Hand: The Forced Betrayal',
           entityType: 'Group',
@@ -1398,14 +1639,27 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           shape: 'default',
           bgColor: '#1e293b',
           statusIcons: ['AlertTriangle', 'Skull'],
-          povNotes: 'I know Wanna is already dead—I trade House Atreides for one clean shot at killing the Baron.'
+          povNotes: 'I know Wanna is already dead—I trade House Atreides for one clean shot at killing the Baron.',
+          customPorts: [
+            {
+              id: 'p-sabotage-key',
+              side: 'left',
+              offset: 0.5,
+              label: 'Sabotage Key',
+              shape: 'diamond',
+              color: '#f43f5e',
+              size: 'md',
+              visibility: 'dm',
+              showLabel: true
+            }
+          ]
         }
       },
       // Left Group Members
       {
         id: 'sy-shields',
         type: 'entity',
-        position: { x: 130, y: 365 },
+        position: { x: 60, y: 365 },
         data: {
           label: 'House Shields Sabotaged',
           entityType: 'Event',
@@ -1418,7 +1672,7 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
       {
         id: 'sy-leto-capture',
         type: 'entity',
-        position: { x: 130, y: 590 },
+        position: { x: 60, y: 590 },
         data: {
           label: 'Duke Leto Atreides',
           entityType: 'NPC',
@@ -1485,12 +1739,28 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
         targetHandle: 't',
         data: {
           label: 'Breaks Imperial Conditioning',
+          labelPos: { x: 38, y: -14 },
           preset: 'Betrayal / Trap',
           color: '#f43f5e',
           lineStyle: 'dashed',
           pathStyle: 'straight',
           direction: 'forward',
-          thickness: 2.5
+          thickness: 2.5,
+          dmNotes:
+            '[[Baron Vladimir Harkonnen]] proved even Suk diamond-school conditioning breaks when love is tortured over open flame.',
+          loreCallouts: {
+            dm: {
+              visible: true,
+              offsetX: 310,
+              offsetY: -175,
+              width: 415,
+              height: 135,
+              tetherParentAnchor: { side: 'right', offset: 0.5 },
+              tetherBoxAnchor: { side: 'bottom', offset: 0.5 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'dashed'
+            }
+          }
         }
       },
       {
@@ -1498,7 +1768,7 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
         type: 'dndEdge',
         source: 'sy-core',
         target: 'sy-shields',
-        sourceHandle: 'l',
+        sourceHandle: 'p-sabotage-key',
         targetHandle: 'r',
         data: {
           label: 'Lowers Defenses',
@@ -1507,7 +1777,38 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           pathStyle: 'straight',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          labelPorts: [
+            {
+              id: 'target',
+              side: 'top',
+              offset: 0.5,
+              shape: 'diamond',
+              color: '#f43f5e',
+              size: 'sm',
+              visibility: 'dm'
+            }
+          ],
+          dmNotes: 'Moving quietly through the residence generator vaults, [[Dr. Wellington Yueh]] silenced Arrakeen’s defensive shields minutes before Harkonnen ordnance fell.'
+        }
+      },
+      {
+        id: 'sye-wanna-meta-shields',
+        type: 'dndEdge',
+        source: 'sy-wanna',
+        target: 'proxy-sye-2',
+        sourceHandle: 'bl',
+        targetHandle: 'target',
+        data: {
+          label: 'Hostage Torture Forces Sabotage',
+          labelPos: { x: 10, y: 24 },
+          metaVerb: 'weaponizes',
+          color: '#dc2626',
+          lineStyle: 'dotted',
+          thickness: 2,
+          direction: 'forward',
+          dmNotes:
+            'It was never gold that lowered Arrakeen’s generators — only terror for [[Wanna Marcus (Hostage Wife)|Wanna]]’s fate.'
         }
       },
       {
@@ -1524,7 +1825,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'dashed',
           pathStyle: 'straight',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          dmNotes: 'Without defensive shields overhead, paralyzed [[Duke Leto Atreides]] fell straight into Harkonnen chains — exactly as Yueh required for his vengeance.'
         }
       },
       {
@@ -1541,7 +1843,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           pathStyle: 'straight',
           direction: 'forward',
-          thickness: 2.5
+          thickness: 2.5,
+          dmNotes: 'Replacing a fractured molar with a lethal poison-gas capsule, [[Dr. Wellington Yueh]] armed his dying Duke with one last breath of defiance.'
         }
       },
       {
@@ -1559,7 +1862,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           pathStyle: 'straight',
           direction: 'forward',
           thickness: 2,
-          waypoints: [{ id: 'wp-sye-5', x: 565, y: 545 }]
+          waypoints: [{ id: 'wp-sye-5', x: 565, y: 545 }],
+          dmNotes: 'Biting hard upon the implanted tooth opposite his captors, [[Duke Leto Atreides]] killed [[Piter de Vries]] while [[Baron Vladimir Harkonnen]] scrambled out of reach.'
         }
       },
       {
@@ -1581,7 +1885,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
             { id: 'wp-sye-6a', x: 745, y: 632 },
             { id: 'wp-sye-6b', x: 920, y: 632 },
             { id: 'wp-sye-6c', x: 1050, y: 632 }
-          ]
+          ],
+          dmNotes: 'Even inside betrayal, [[Dr. Wellington Yueh]] left stocked desert survival packs and the [[Ducal Signet Ring]] aboard the decoy ornithopter so [[Emperor Paul Muad\'Dib|Paul]] might live.'
         }
       }
     ]
@@ -1595,6 +1900,9 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
     title: 'Sietch Tabr & Deep Desert Ecology',
     canvasTheme: 'parchment',
     playerVisible: true,
+    lensTag: 'Character POV',
+    lensColor: 'sky',
+    narratorSubtitle: 'Fremen Oral Chronicle · Sietch Tabr Council',
     nodes: [
       // Left Group — Sietch Tabr Tribe
       {
@@ -1741,9 +2049,9 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           loreCallouts: {
             party: {
               visible: true,
-              offsetX: -20,
+              offsetX: -45,
               offsetY: 185,
-              width: 355,
+              width: 415,
               height: 145,
               tetherParentAnchor: { side: 'bottom', offset: 0.5 },
               tetherBoxAnchor: { side: 'top', offset: 0.5 },
@@ -1839,7 +2147,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#10b981',
           lineStyle: 'solid',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          publicNotes: 'Witnessing Paul and Jessica’s combat mastery at Tuono Basin, [[Stilgar (Naib)|Stilgar]] granted refuge and the secret tribe-name Usul under Fremen law.'
         }
       },
       {
@@ -1855,7 +2164,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#10b981',
           lineStyle: 'solid',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          publicNotes: 'Kin to Sayyadina [[Chani (Sayyadina)|Chani]] across deep desert bloodlines, Stilgar guarded her path from [[Sietch Tabr]] into the imperial court.'
         }
       },
       {
@@ -1871,7 +2181,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#eab308',
           lineStyle: 'solid',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          publicNotes: 'By tribal combat law, Paul inherited Jamis’s household responsibility and measured moisture-rings alongside [[Harah & Water Rings]].'
         }
       },
       {
@@ -1887,7 +2198,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#10b981',
           lineStyle: 'solid',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          publicNotes: 'Every stillsuit breath and salvaged moisture-ring fed [[Hidden Windtraps & Catchbasins|secret underground reservoirs]] locked against drought.\n— Princess Irulan, Chronicles of the Desert'
         }
       },
       {
@@ -1904,7 +2216,11 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'dotted',
           direction: 'forward',
           thickness: 2,
-          waypoints: [{ id: 'wp-kynes-wt', x: 890, y: 710 }]
+          waypoints: [
+            { id: 'wp-kynes-wt-1', x: 890, y: 310 },
+            { id: 'wp-kynes-wt-2', x: 890, y: 710 }
+          ],
+          publicNotes: '[[Dr. Liet-Kynes]]’s ecological ledger taught tribes to trap planetary humidity silently for three hundred years until dunes bloomed green.'
         }
       },
       {
@@ -1920,7 +2236,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           color: '#d97706',
           lineStyle: 'solid',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          publicNotes: 'With rhythmic sand-thumper beats and curved Maker hooks, Fremen youths turned colossal [[Shai-Hulud (Great Makers)|Shai-Hulud]] into living desert mounts.'
         }
       },
       {
@@ -1937,7 +2254,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           direction: 'forward',
           thickness: 2.5,
-          labelPos: { x: 26, y: 0 }
+          labelPos: { x: 26, y: 0 },
+          publicNotes: 'Sealed water-pockets bursting through desert fungi ignite the lethal melange spice blows harvesting imperial wealth.'
         }
       },
       {
@@ -1958,7 +2276,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
             { id: 'wp-kynes-c1', x: 935, y: 355 },
             { id: 'wp-kynes-c2', x: 885, y: 355 },
             { id: 'wp-kynes-c3', x: 420, y: 355 }
-          ]
+          ],
+          publicNotes: 'Raised beside windtraps and harsh dunes, [[Chani (Sayyadina)|Chani]] learned Arrakis’s living balance directly from her father [[Dr. Liet-Kynes]].'
         }
       }
     ]
@@ -1972,6 +2291,9 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
     title: 'Imperium Power Triad & Throne Machinations',
     canvasTheme: 'modern',
     playerVisible: true,
+    lensTag: 'Faction Truth',
+    lensColor: 'indigo',
+    narratorSubtitle: 'Imperial Court Record · Kaitain & Arrakeen',
     nodes: [
       // Apex — Emperor Shaddam IV
       {
@@ -1983,6 +2305,7 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           entityType: 'NPC',
           linkedEntityId: 'dune-shaddam',
           shape: 'oval',
+          entityWidth: 265,
           portrait: EMPEROR_TOKEN_ART,
           portraitMode: 'token',
           bgColor: '#451a03',
@@ -1993,9 +2316,9 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           loreCallouts: {
             public: {
               visible: true,
-              offsetX: 345,
-              offsetY: -95,
-              width: 350,
+              offsetX: 395,
+              offsetY: -105,
+              width: 405,
               height: 145,
               tetherParentAnchor: { side: 'right', offset: 0.45 },
               tetherBoxAnchor: { side: 'left', offset: 0.5 },
@@ -2009,7 +2332,7 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
       {
         id: 'ssh-irulan',
         type: 'entity',
-        position: { x: 315, y: 265 },
+        position: { x: 350, y: 235 },
         data: {
           label: 'Princess Irulan Corrino',
           entityType: 'NPC',
@@ -2035,14 +2358,27 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
       {
         id: 'ssh-sardaukar',
         type: 'entity',
-        position: { x: 90, y: 565 },
+        position: { x: 15, y: 565 },
         data: {
           label: 'Imperial Sardaukar Legions',
           entityType: 'Faction / Order',
           linkedEntityId: 'dune-sardaukar',
           shape: 'box',
           bgColor: '#1e1b4b',
-          povNotes: 'Forged on hellworld [[Salusa Secundus]]—invincible until they meet Fremen Fedaykin.'
+          povNotes: 'Forged on hellworld [[Salusa Secundus]]—invincible until they meet Fremen Fedaykin.',
+          customPorts: [
+            {
+              id: 'p-imperial-decree',
+              side: 'right',
+              offset: 0.5,
+              label: 'Sardaukar Levy',
+              shape: 'diamond',
+              color: '#d97706',
+              size: 'md',
+              visibility: 'public',
+              showLabel: true
+            }
+          ]
         }
       },
       {
@@ -2060,7 +2396,7 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
       {
         id: 'ssh-guild',
         type: 'entity',
-        position: { x: 1170, y: 565 },
+        position: { x: 1245, y: 565 },
         data: {
           label: 'The Spacing Guild',
           entityType: 'Faction / Order',
@@ -2074,7 +2410,7 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
       {
         id: 'ssh-secret-pact',
         type: 'entity',
-        position: { x: 635, y: 345 },
+        position: { x: 635, y: 375 },
         data: {
           label: 'DM Secret: Harkonnen Collusion',
           entityType: 'Event',
@@ -2087,9 +2423,9 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           loreCallouts: {
             dm: {
               visible: true,
-              offsetX: -50,
-              offsetY: 365,
-              width: 340,
+              offsetX: -85,
+              offsetY: 335,
+              width: 415,
               height: 135,
               tetherParentAnchor: { side: 'bottom', offset: 0.2 },
               tetherBoxAnchor: { side: 'top', offset: 0.5 },
@@ -2115,7 +2451,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           pathStyle: 'straight',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          publicNotes: 'Eldest of five royal daughters, [[Princess Irulan Corrino]] carried House Corrino’s formal dynastic legitimacy to the Arrakeen peace parley.'
         }
       },
       {
@@ -2132,7 +2469,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           pathStyle: 'straight',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          publicNotes: 'Deadliest assassin and childhood confidant to Emperor [[Emperor Shaddam IV (Exiled)|Shaddam IV]], Count Fenring executed dirty imperial errands in silence.'
         }
       },
       {
@@ -2151,9 +2489,41 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           direction: 'forward',
           thickness: 2.5,
           waypoints: [
-            { id: 'wp-ssh-s1', x: 195, y: 155 },
-            { id: 'wp-ssh-s2', x: 195, y: 445 }
-          ]
+            { id: 'wp-ssh-s1', x: 120, y: 155 },
+            { id: 'wp-ssh-s2', x: 120, y: 445 }
+          ],
+          labelPorts: [
+            {
+              id: 'target',
+              side: 'right',
+              offset: 0.5,
+              shape: 'diamond',
+              color: '#8b5cf6',
+              size: 'sm',
+              visibility: 'dm'
+            }
+          ],
+          publicNotes: 'Forged in brutal crucible trials on [[Salusa Secundus]], [[Imperial Sardaukar Legions|the Sardaukar]] enforced Padishah supremacy across ten thousand worlds.'
+        }
+      },
+      {
+        id: 'sshe-9-meta',
+        type: 'dndEdge',
+        source: 'ssh-secret-pact',
+        target: 'proxy-sshe-3',
+        sourceHandle: 'tl',
+        targetHandle: 'target',
+        data: {
+          label: 'Lent Legions in Secret',
+          metaVerb: 'cloaks',
+          color: '#8b5cf6',
+          lineStyle: 'dotted',
+          thickness: 2,
+          direction: 'forward',
+          isHidden: true,
+          waypoints: [{ id: 'wp-sshe-9', x: 215, y: 405 }],
+          dmNotes:
+            'If the Landsraad discovered [[Emperor Shaddam IV (Exiled)|Shaddam]] slipped two [[Imperial Sardaukar Legions|Sardaukar]] legions into Harkonnen battle-dress, every House would rise.'
         }
       },
       {
@@ -2172,9 +2542,10 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           direction: 'bidirectional',
           thickness: 2,
           waypoints: [
-            { id: 'wp-ssh-g1', x: 1295, y: 155 },
-            { id: 'wp-ssh-g2', x: 1295, y: 445 }
-          ]
+            { id: 'wp-ssh-g1', x: 1355, y: 155 },
+            { id: 'wp-ssh-g2', x: 1355, y: 445 }
+          ],
+          publicNotes: 'Monopolized foldspace charters bound Corrino decrees to [[The Spacing Guild]]’s Heighliner schedules across inhabited space.'
         }
       },
       {
@@ -2182,7 +2553,7 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
         type: 'dndEdge',
         source: 'ssh-sardaukar',
         target: 'ssh-choam',
-        sourceHandle: 'r',
+        sourceHandle: 'p-imperial-decree',
         targetHandle: 'l',
         data: {
           label: 'Enforces Imperial Decree',
@@ -2191,7 +2562,22 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           pathStyle: 'straight',
           direction: 'forward',
-          thickness: 2
+          thickness: 2,
+          publicNotes:
+            'Behind every [[CHOAM Directorate|CHOAM]] dividend and Great House fief stood the tacit shadow of [[Salusa Secundus]] troops.\n— Princess Irulan, In My Father’s House',
+          loreCallouts: {
+            public: {
+              visible: true,
+              offsetX: -320,
+              offsetY: 115,
+              width: 380,
+              height: 135,
+              tetherParentAnchor: { side: 'bottom', offset: 0.4 },
+              tetherBoxAnchor: { side: 'top', offset: 0.5 },
+              tetherPathStyle: 'curved',
+              tetherLineStyle: 'solid'
+            }
+          }
         }
       },
       {
@@ -2208,7 +2594,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           lineStyle: 'solid',
           pathStyle: 'straight',
           direction: 'bidirectional',
-          thickness: 2.5
+          thickness: 2.5,
+          publicNotes: 'Every gram of off-world spice revenue flowed through balanced [[CHOAM Directorate|CHOAM]] and [[The Spacing Guild]] banking ledgers — until Arrakis revolted.'
         }
       },
       {
@@ -2226,7 +2613,8 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           pathStyle: 'straight',
           direction: 'forward',
           thickness: 2,
-          isHidden: true
+          isHidden: true,
+          dmNotes: 'Terrified of [[Duke Leto Atreides]]’s rising Landsraad prestige, Shaddam quietly forged an unrecorded alliance with [[Baron Vladimir Harkonnen]].'
         }
       },
       {
@@ -2244,10 +2632,13 @@ export const DUNE_SUB_MAPS: Record<string, SubMapDocument> = {
           pathStyle: 'straight',
           direction: 'forward',
           thickness: 2,
-          isHidden: true
+          isHidden: true,
+          waypoints: [{ id: 'wp-sshe-8', x: 445, y: 510 }],
+          dmNotes: 'Stripped of Corrino eagles and dressed in Harkonnen battle-gear, two Sardaukar legions crossed imperial law on the night Arrakeen fell.'
         }
       }
     ]
   },
-  ...DUNE_MESSIAH_SUB_MAPS
+  ...DUNE_MESSIAH_SUB_MAPS,
+  ...DUNE_MULTI_POV_SUB_MAPS
 }
