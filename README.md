@@ -28,7 +28,7 @@
 
 ## Download & Install
 
-1. Grab the latest installer (`dice-chaos-connections-1.4.0-setup.exe` or self-contained portable `dice-chaos-connections-1.4.0-win-x64-portable.zip`, plus macOS `.dmg` and Linux `.AppImage` / `.deb`) from **[GitHub Releases](https://github.com/dicechaos/DiceChaosConnections/releases/latest)**.
+1. Grab the latest installer (`dice-chaos-connections-1.4.1-setup.exe` or self-contained portable `dice-chaos-connections-1.4.1-win-x64-portable.zip`, plus macOS `.dmg` and Linux `.AppImage` / `.deb`) from **[GitHub Releases](https://github.com/dicechaos/DiceChaosConnections/releases/latest)**.
 2. Launch **`DiceChaosConnections.exe`**—it opens out of the box with the 3-pass polished interactive ***The Hobbit: Eve of Five Armies*** showcase campaign (43 Overmap nodes across 7 group shapes + 8 nested maps + on-canvas Pinned Lore Boxes), alongside built-in flagship showcases in `File ▾ → Load Showcase Map…`: ***The Lord of the Rings: War of the Ring*** (51 Overmap nodes, 37 nested maps up to 4 levels deep, 83 Lore Boxes, 8 chapters) and ***Dune: Chronicles of Muad'Dib (Dune & Messiah)*** (57 Overmap nodes, 30 nested maps up to 3 levels deep, 79 Lore Boxes, 6 portal nodes, 21 portal chips, 4 custom semantic verbs, and 7 chapters), plus an opt-in **5-Step Feature Tour** (`Tour` button in the top bar).
 
 > **Windows SmartScreen / macOS Gatekeeper Note:** Because builds are not yet signed with a commercial EV certificate:

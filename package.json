@@ -1,6 +1,6 @@
 {
   "name": "dice-chaos-connections",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Offline TTRPG campaign mind-map, conspiracy board, and spoiler-safe 2nd-screen live player display.",
   "main": "./out/main/index.js",
   "author": "Gus (https://dicechaos.com)",
@@ -26,8 +26,8 @@
     "postinstall": "electron-builder install-app-deps",
     "build:unpack": "npm run build && electron-builder --dir",
     "build:win": "npm run build && electron-builder --win",
-    "build:mac": "electron-vite build && electron-builder --mac",
-    "build:linux": "electron-vite build && electron-builder --linux"
+    "build:mac": "npm run build && electron-builder --mac",
+    "build:linux": "npm run build && electron-builder --linux"
   },
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.2",
