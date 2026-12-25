@@ -90,6 +90,7 @@ import {
   WaypointAlignMode
 } from '../utils/graphPipeline'
 import {
+  ALL_LORE_SECTIONS,
   computeSmartInitialLoreBoxWidth,
   findBestLoreCalloutSpawnOffset,
   getDefaultEdgeLoreCalloutOffset,
@@ -713,7 +714,34 @@ const getInitialDragSnapSize = (): DragSnapSize => {
   return DEFAULT_DRAG_SNAP_SIZE
 }
 
-const ALL_NODE_LORE_SECTIONS: readonly LoreSectionKey[] = ['public', 'party', 'dm', 'pov']
+function pruneCascadeEdges(edges: DndEdge[], seedRemovedIds: ReadonlySet<string>): DndEdge[] {
+  if (seedRemovedIds.size === 0) return edges
+  const removed = new Set<string>(seedRemovedIds)
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const e of edges) {
+      if (removed.has(e.id)) continue
+      const srcRemoved = e.source.startsWith('proxy-') && removed.has(e.source.slice(6))
+      const tgtRemoved = e.target.startsWith('proxy-') && removed.has(e.target.slice(6))
+      if (srcRemoved || tgtRemoved) {
+        removed.add(e.id)
+        changed = true
+      }
+    }
+  }
+  return edges.filter((e) => !removed.has(e.id))
+}
+
+function isCustomPortHandleId(
+  handleId: string | null | undefined,
+  hostKind: 'node' | 'proxy' | 'lore'
+): boolean {
+  if (!handleId) return false
+  if (hostKind === 'proxy') return !isLabelBuiltinPortId(handleId)
+  if (hostKind === 'lore') return !isLoreBoxBuiltinPortId(handleId)
+  return !isBuiltinPerimeterPortId(handleId)
+}
 
 function hasGroupSubBadges(data?: Partial<EntityNodeData>, hideSecrets = false): boolean {
   if (!data) return false
@@ -788,7 +816,7 @@ function computeSmartLorePlacement(params: {
     } else if (isEdgeParent || n.id !== parentId) {
       obstacleRects.push({ x: n.position.x, y: n.position.y, w: sz.w, h: sz.h })
     }
-    for (const sec of ALL_NODE_LORE_SECTIONS) {
+    for (const sec of ALL_LORE_SECTIONS) {
       if (!isEdgeParent && n.id === parentId && sec === section) continue
       if (!isLoreCalloutVisible(n, sec, hideSecrets, isSubMap)) continue
       const cfg = n.data?.loreCallouts?.[sec]
@@ -874,6 +902,7 @@ export const useStore = create<AppState>((set, get) => ({
         activeMapStack: state.activeMapStack.length > 0 ? state.activeMapStack : undefined
       }
       const prevStack = previous.activeMapStack || []
+      const prevSubMaps = previous.subMaps || {}
       return {
         past: newPast,
         future: [currentSnapshot, ...state.future],
@@ -881,8 +910,11 @@ export const useStore = create<AppState>((set, get) => ({
         edges: previous.edges,
         rootNodes: prevStack.length > 0 ? previous.rootNodes || state.rootNodes : previous.nodes,
         rootEdges: prevStack.length > 0 ? previous.rootEdges || state.rootEdges : previous.edges,
-        subMaps: previous.subMaps || {},
-        activeMapStack: prevStack
+        subMaps: prevSubMaps,
+        activeMapStack: prevStack,
+        canvasTheme: resolveStackCanvasTheme(prevSubMaps, prevStack, state.rootCanvasTheme),
+        selectedLoreBoxId: null,
+        selectedLoreTetherId: null
       }
     })
   },
@@ -900,6 +932,7 @@ export const useStore = create<AppState>((set, get) => ({
         activeMapStack: state.activeMapStack.length > 0 ? state.activeMapStack : undefined
       }
       const nextStack = next.activeMapStack || []
+      const nextSubMaps = next.subMaps || {}
       return {
         past: [...state.past, currentSnapshot],
         future: newFuture,
@@ -907,8 +940,11 @@ export const useStore = create<AppState>((set, get) => ({
         edges: next.edges,
         rootNodes: nextStack.length > 0 ? next.rootNodes || state.rootNodes : next.nodes,
         rootEdges: nextStack.length > 0 ? next.rootEdges || state.rootEdges : next.edges,
-        subMaps: next.subMaps || {},
-        activeMapStack: nextStack
+        subMaps: nextSubMaps,
+        activeMapStack: nextStack,
+        canvasTheme: resolveStackCanvasTheme(nextSubMaps, nextStack, state.rootCanvasTheme),
+        selectedLoreBoxId: null,
+        selectedLoreTetherId: null
       }
     })
   },
@@ -3603,8 +3639,16 @@ export const useStore = create<AppState>((set, get) => ({
 
     const patch: Record<string, any> = {}
     if (safeChanges.length > 0) {
-      if (safeChanges.some((c) => c.type === 'remove')) get().pushHistory()
-      patch.edges = applyEdgeChanges(safeChanges, currentEdges)
+      const removedEdgeIds = new Set<string>()
+      for (const c of safeChanges) {
+        if (c.type === 'remove') removedEdgeIds.add(c.id)
+      }
+      if (removedEdgeIds.size > 0) get().pushHistory()
+      let nextEdges = applyEdgeChanges(safeChanges, currentEdges)
+      if (removedEdgeIds.size > 0) {
+        nextEdges = pruneCascadeEdges(nextEdges, removedEdgeIds)
+      }
+      patch.edges = nextEdges
       if (selectsRealEdge) {
         patch.selectedLoreBoxId = null
       }
@@ -3921,9 +3965,45 @@ export const useStore = create<AppState>((set, get) => ({
     if (get().activeSnapshotId !== null || nodeIds.length === 0) return
     get().pushHistory(true)
     const idSet = new Set(nodeIds)
-    set((state) => ({
-      nodes: state.nodes.map((n) => (idSet.has(n.id) ? updater(n) : n))
-    }))
+    set((state) => {
+      const hasSubMaps = Object.keys(state.subMaps).length > 0
+      const canonicalUpdates: Array<{ canonicalId: string; patch: Partial<EntityNodeData> }> = []
+      const nextNodes = state.nodes.map((n) => {
+        if (!idSet.has(n.id)) return n
+        const updated = updater(n)
+        if (hasSubMaps && updated.data !== n.data) {
+          const diffData: Partial<EntityNodeData> = {}
+          const allKeys = new Set<string>([
+            ...Object.keys(n.data || {}),
+            ...Object.keys(updated.data || {})
+          ])
+          for (const key of allKeys) {
+            if ((n.data as any)?.[key] !== (updated.data as any)?.[key]) {
+              ;(diffData as any)[key] = (updated.data as any)?.[key]
+            }
+          }
+          const canonicalPatch = extractCanonicalPatch(diffData, {
+            sourceIsGroup: isGroupNode(updated)
+          })
+          if (canonicalPatch) {
+            canonicalUpdates.push({
+              canonicalId: updated.data?.linkedEntityId || updated.id,
+              patch: canonicalPatch
+            })
+          }
+        }
+        return updated
+      })
+
+      if (hasSubMaps && canonicalUpdates.length > 0) {
+        let graphs = materializeCampaignGraphs({ ...state, nodes: nextNodes })
+        for (const item of canonicalUpdates) {
+          graphs = propagateCanonicalUpdate(graphs, item.canonicalId, item.patch)
+        }
+        return hydrateBufferFromGraphs(graphs, state.activeMapStack)
+      }
+      return { nodes: nextNodes }
+    })
   },
   batchDeleteNodes: (nodeIds, options?: { deleteAcrossAllMaps?: boolean }) => {
     if (get().activeSnapshotId !== null || nodeIds.length === 0) return
@@ -4448,9 +4528,8 @@ export const useStore = create<AppState>((set, get) => ({
       if (!target?.data?.isPlayerCreated) return
     }
     get().pushHistory(true)
-    const proxyId = `proxy-${id}`
     set((state) => ({
-      edges: state.edges.filter((e) => e.id !== id && e.source !== proxyId && e.target !== proxyId)
+      edges: pruneCascadeEdges(state.edges, new Set([id]))
     }))
   },
   setEdges: (edges: DndEdge[]) => {
@@ -4722,7 +4801,7 @@ export const useStore = create<AppState>((set, get) => ({
         if (nextLoreCallouts) {
           let lcChanged = false
           const updatedLc = { ...nextLoreCallouts }
-          for (const key of ['public', 'party', 'dm', 'pov'] as const) {
+          for (const key of ALL_LORE_SECTIONS) {
             const cfg = updatedLc[key]
             if (cfg && cfg.tetherParentPortId === portId) {
               lcChanged = true
@@ -5042,7 +5121,7 @@ export const useStore = create<AppState>((set, get) => ({
           if (nextData.loreCallouts) {
             const updatedLc = { ...nextData.loreCallouts }
             let lcChanged = false
-            for (const key of ['public', 'party', 'dm'] as const) {
+            for (const key of LORE_EDGE_SECTIONS) {
               const cfg = updatedLc[key]
               if (cfg && cfg.tetherParentPortId === portId) {
                 lcChanged = true
@@ -5174,41 +5253,59 @@ export const useStore = create<AppState>((set, get) => ({
         if (placement.anchor === null) {
           if (which === 'source') {
             const isProxyHost = e.source.startsWith('proxy-') && !e.data?.sourceLoreSection
+            const isLoreHost = Boolean(e.data?.sourceLoreSection)
             const prevAnchor = e.data?.sourceAnchor
             delete nextData.sourceAnchor
             const curH = e.sourceHandle
             if (isProxyHost) {
               return { ...e, sourceHandle: 'source', data: nextData }
             }
-            const portSide =
-              curH && curH.startsWith('cp-')
-                ? prev.nodes
+            const isCustomPort = isCustomPortHandleId(curH, isLoreHost ? 'lore' : 'node')
+            const portSide = isCustomPort
+              ? isLoreHost
+                ? (e.source.startsWith('proxy-')
+                    ? prev.edges
+                        .find((ed) => ed.id === e.source.slice(6))
+                        ?.data?.loreCallouts?.[e.data!.sourceLoreSection!]?.customPorts
+                    : prev.nodes
+                        .find((n) => n.id === e.source)
+                        ?.data?.loreCallouts?.[e.data!.sourceLoreSection!]?.customPorts
+                  )?.find((p) => p.id === curH)?.side
+                : prev.nodes
                     .find((n) => n.id === e.source)
                     ?.data?.customPorts?.find((p) => p.id === curH)?.side
-                : undefined
-            const nextH =
-              curH && curH.startsWith('cp-')
-                ? STANDARD_SIDE_HANDLE_ID[portSide || prevAnchor?.side || 'right']
-                : curH
+              : undefined
+            const nextH = isCustomPort
+              ? STANDARD_SIDE_HANDLE_ID[portSide || prevAnchor?.side || 'right']
+              : curH
             return { ...e, sourceHandle: nextH ?? null, data: nextData }
           } else {
             const isProxyHost = e.target.startsWith('proxy-') && !e.data?.targetLoreSection
+            const isLoreHost = Boolean(e.data?.targetLoreSection)
             const prevAnchor = e.data?.targetAnchor
             delete nextData.targetAnchor
             const curH = e.targetHandle
             if (isProxyHost) {
               return { ...e, targetHandle: 'target', data: nextData }
             }
-            const portSide =
-              curH && curH.startsWith('cp-')
-                ? prev.nodes
+            const isCustomPort = isCustomPortHandleId(curH, isLoreHost ? 'lore' : 'node')
+            const portSide = isCustomPort
+              ? isLoreHost
+                ? (e.target.startsWith('proxy-')
+                    ? prev.edges
+                        .find((ed) => ed.id === e.target.slice(6))
+                        ?.data?.loreCallouts?.[e.data!.targetLoreSection!]?.customPorts
+                    : prev.nodes
+                        .find((n) => n.id === e.target)
+                        ?.data?.loreCallouts?.[e.data!.targetLoreSection!]?.customPorts
+                  )?.find((p) => p.id === curH)?.side
+                : prev.nodes
                     .find((n) => n.id === e.target)
                     ?.data?.customPorts?.find((p) => p.id === curH)?.side
-                : undefined
-            const nextH =
-              curH && curH.startsWith('cp-')
-                ? STANDARD_SIDE_HANDLE_ID[portSide || prevAnchor?.side || 'left']
-                : curH
+              : undefined
+            const nextH = isCustomPort
+              ? STANDARD_SIDE_HANDLE_ID[portSide || prevAnchor?.side || 'left']
+              : curH
             return { ...e, targetHandle: nextH ?? null, data: nextData }
           }
         }
@@ -5316,14 +5413,24 @@ export const useStore = create<AppState>((set, get) => ({
     if (!edge) return
     if (state.campaignEdition === 'player' && !edge.data?.isPlayerCreated) return
 
+    const srcHostKind: 'node' | 'proxy' | 'lore' = edge.data?.sourceLoreSection
+      ? 'lore'
+      : edge.source.startsWith('proxy-')
+        ? 'proxy'
+        : 'node'
+    const tgtHostKind: 'node' | 'proxy' | 'lore' = edge.data?.targetLoreSection
+      ? 'lore'
+      : edge.target.startsWith('proxy-')
+        ? 'proxy'
+        : 'node'
     const hasSourceCustom =
       Boolean(edge.data?.sourceAnchor) ||
       Boolean(edge.data?.sourceLoreSection) ||
-      Boolean(edge.sourceHandle?.startsWith('cp-'))
+      isCustomPortHandleId(edge.sourceHandle, srcHostKind)
     const hasTargetCustom =
       Boolean(edge.data?.targetAnchor) ||
       Boolean(edge.data?.targetLoreSection) ||
-      Boolean(edge.targetHandle?.startsWith('cp-'))
+      isCustomPortHandleId(edge.targetHandle, tgtHostKind)
     if (!hasSourceCustom && !hasTargetCustom) return
 
     get().pushHistory(true)
@@ -5333,26 +5440,44 @@ export const useStore = create<AppState>((set, get) => ({
         const nextData: DndEdgeData = { ...e.data }
         const prevSA = nextData.sourceAnchor
         const prevTA = nextData.targetAnchor
+        const prevSLore = nextData.sourceLoreSection
+        const prevTLore = nextData.targetLoreSection
         delete nextData.sourceAnchor
         delete nextData.targetAnchor
         delete nextData.sourceLoreSection
         delete nextData.targetLoreSection
-        const sourcePortSide = e.sourceHandle?.startsWith('cp-')
-          ? prev.nodes
-              .find((n) => n.id === e.source)
-              ?.data?.customPorts?.find((p) => p.id === e.sourceHandle)?.side
+        const srcIsCustom = isCustomPortHandleId(
+          e.sourceHandle,
+          prevSLore ? 'lore' : e.source.startsWith('proxy-') ? 'proxy' : 'node'
+        )
+        const tgtIsCustom = isCustomPortHandleId(
+          e.targetHandle,
+          prevTLore ? 'lore' : e.target.startsWith('proxy-') ? 'proxy' : 'node'
+        )
+        const sourcePortSide = srcIsCustom
+          ? e.source.startsWith('proxy-')
+            ? prev.edges
+                .find((ed) => ed.id === e.source.slice(6))
+                ?.data?.labelPorts?.find((p) => p.id === e.sourceHandle)?.side
+            : prev.nodes
+                .find((n) => n.id === e.source)
+                ?.data?.customPorts?.find((p) => p.id === e.sourceHandle)?.side
           : undefined
-        const targetPortSide = e.targetHandle?.startsWith('cp-')
-          ? prev.nodes
-              .find((n) => n.id === e.target)
-              ?.data?.customPorts?.find((p) => p.id === e.targetHandle)?.side
+        const targetPortSide = tgtIsCustom
+          ? e.target.startsWith('proxy-')
+            ? prev.edges
+                .find((ed) => ed.id === e.target.slice(6))
+                ?.data?.labelPorts?.find((p) => p.id === e.targetHandle)?.side
+            : prev.nodes
+                .find((n) => n.id === e.target)
+                ?.data?.customPorts?.find((p) => p.id === e.targetHandle)?.side
           : undefined
-        const nextSH = e.sourceHandle?.startsWith('cp-')
+        const nextSH = srcIsCustom
           ? e.source.startsWith('proxy-')
             ? 'source'
             : STANDARD_SIDE_HANDLE_ID[sourcePortSide || prevSA?.side || 'right']
           : e.sourceHandle
-        const nextTH = e.targetHandle?.startsWith('cp-')
+        const nextTH = tgtIsCustom
           ? e.target.startsWith('proxy-')
             ? 'target'
             : STANDARD_SIDE_HANDLE_ID[targetPortSide || prevTA?.side || 'left']
@@ -6017,8 +6142,16 @@ export const useStore = create<AppState>((set, get) => ({
     const trimmedNext = updated.label.trim()
     if (!trimmedNext) return
     const nextType: CustomEntityType = { ...updated, label: trimmedNext }
-    if (oldLabel !== trimmedNext && get().nodes.some((n) => n.data.entityType === oldLabel)) {
-      get().pushHistory(true)
+    const didRename = oldLabel !== trimmedNext
+    if (didRename) {
+      const cur = get()
+      const graphs = materializeCampaignGraphs(cur)
+      const anyMatch =
+        graphs.rootNodes.some((n) => n.data.entityType === oldLabel) ||
+        Object.values(graphs.subMaps).some((sm) =>
+          (sm.nodes || []).some((n) => n.data.entityType === oldLabel)
+        )
+      if (anyMatch) get().pushHistory(true)
     }
     set((state) => {
       const nextCustom = state.customEntityTypes.map((t) =>
@@ -6026,22 +6159,33 @@ export const useStore = create<AppState>((set, get) => ({
       )
       const nextVisible = { ...state.visibleTypes }
       const wasVisible = nextVisible[oldLabel] !== false
-      if (oldLabel !== trimmedNext) {
+      if (didRename) {
         delete nextVisible[oldLabel]
       }
       nextVisible[trimmedNext] = wasVisible
-      const nextNodes =
-        oldLabel !== trimmedNext
-          ? state.nodes.map((n) =>
-              n.data.entityType === oldLabel
-                ? { ...n, data: { ...n.data, entityType: trimmedNext } }
-                : n
-            )
-          : state.nodes
+      if (!didRename) {
+        return { customEntityTypes: nextCustom, visibleTypes: nextVisible }
+      }
+      const renameNodes = (list: DndNode[]): DndNode[] =>
+        list.map((n) =>
+          n.data.entityType === oldLabel
+            ? { ...n, data: { ...n.data, entityType: trimmedNext } }
+            : n
+        )
+      const graphs = materializeCampaignGraphs(state)
+      const nextSubMaps: Record<string, SubMapDocument> = {}
+      for (const [smId, sm] of Object.entries(graphs.subMaps)) {
+        nextSubMaps[smId] = { ...sm, nodes: renameNodes(sm.nodes || []) }
+      }
+      const nextGraphs: MaterializedCampaignGraphs = {
+        rootNodes: renameNodes(graphs.rootNodes),
+        rootEdges: graphs.rootEdges,
+        subMaps: nextSubMaps
+      }
       return {
         customEntityTypes: nextCustom,
         visibleTypes: nextVisible,
-        nodes: nextNodes
+        ...hydrateBufferFromGraphs(nextGraphs, state.activeMapStack)
       }
     })
   },
@@ -6490,21 +6634,23 @@ export const useStore = create<AppState>((set, get) => ({
     const current = get()
     const graphs = materializeCampaignGraphs(current)
     const result = mergePartyNotesIntoCampaign(
-      { nodes: graphs.rootNodes, edges: graphs.rootEdges },
+      { nodes: graphs.rootNodes, edges: graphs.rootEdges, subMaps: graphs.subMaps },
       raw
     )
     const anyChanges =
       result.stats.updatedEntityNotes > 0 ||
       result.stats.updatedEdgeNotes > 0 ||
       result.stats.addedTheoryNodes > 0 ||
-      result.stats.addedTheoryEdges > 0
+      result.stats.addedTheoryEdges > 0 ||
+      result.stats.updatedSubMaps > 0
 
     if (anyChanges) {
       get().pushHistory(true)
-      const nextGraphs = {
+      const nextGraphs: MaterializedCampaignGraphs = {
         ...graphs,
         rootNodes: result.nodes,
-        rootEdges: result.edges
+        rootEdges: result.edges,
+        subMaps: result.subMaps || graphs.subMaps
       }
       set(hydrateBufferFromGraphs(nextGraphs, current.activeMapStack))
     }

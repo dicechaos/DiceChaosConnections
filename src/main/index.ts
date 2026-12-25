@@ -1,5 +1,6 @@
-import { app, shell, BrowserWindow, ipcMain, dialog, nativeImage } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, dialog, nativeImage, session } from 'electron'
 import { join, basename, resolve, sep, relative, dirname, extname } from 'path'
+import { pathToFileURL } from 'url'
 import * as fs from 'fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import iconPng from '../../resources/icon.png?asset'
@@ -45,6 +46,43 @@ let pendingExternalAfterSavePath: string | null = null
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) {
   app.quit()
+}
+
+function isSafeExternalUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+
+function isAllowedRendererUrl(rawUrl: string): boolean {
+  try {
+    if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+      const devOrigin = new URL(process.env['ELECTRON_RENDERER_URL']).origin
+      return new URL(rawUrl).origin === devOrigin
+    }
+    const allowedHtmlUrl = pathToFileURL(resolve(__dirname, '../renderer/index.html')).href
+    return rawUrl === allowedHtmlUrl || rawUrl.startsWith(`${allowedHtmlUrl}?`) || rawUrl.startsWith(`${allowedHtmlUrl}#`)
+  } catch {
+    return false
+  }
+}
+
+function getRecoveryDraftPath(): string {
+  return join(app.getPath('userData'), AUTOSAVE_RECOVERY_FILENAME)
+}
+
+function clearRecoveryDraftFile(): void {
+  try {
+    const recoveryPath = getRecoveryDraftPath()
+    if (fs.existsSync(recoveryPath)) {
+      fs.unlinkSync(recoveryPath)
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
 }
 
 function writeFileAtomicSync(filePath: string, content: string): void {
@@ -234,11 +272,8 @@ function createPlayerWindow(): { alreadyLoaded: boolean } {
     playerWindow?.show()
   })
 
-  playerWindow.webContents.on('did-finish-load', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('playerWindow:ready')
-    }
-  })
+  // Note: PlayerScreenApp explicitly signals `playerWindow:mounted` after registering its IPC
+  // listeners, avoiding a cold-open race where `did-finish-load` fires before React mounts.
 
   playerWindow.on('closed', () => {
     playerWindow = null
@@ -247,8 +282,16 @@ function createPlayerWindow(): { alreadyLoaded: boolean } {
     }
   })
 
+  playerWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (!isAllowedRendererUrl(targetUrl)) {
+      event.preventDefault()
+    }
+  })
+
   playerWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    if (isSafeExternalUrl(details.url)) {
+      void shell.openExternal(details.url)
+    }
     return { action: 'deny' }
   })
 
@@ -265,6 +308,7 @@ function createPlayerWindow(): { alreadyLoaded: boolean } {
 }
 
 function createWindow(): void {
+  isQuitting = false
   const windowIcon = getWindowIcon()
   mainWindow = new BrowserWindow({
     width: 1360,
@@ -287,7 +331,9 @@ function createWindow(): void {
 
   mainWindow.on('close', async (e) => {
     if (isQuitting || !hasUnsavedChanges) {
-      isQuitting = true
+      if (process.platform !== 'darwin') {
+        isQuitting = true
+      }
       closePlayerWindow()
       return
     }
@@ -321,8 +367,16 @@ function createWindow(): void {
     mainWindow?.show()
   })
 
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (!isAllowedRendererUrl(targetUrl)) {
+      event.preventDefault()
+    }
+  })
+
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    if (isSafeExternalUrl(details.url)) {
+      void shell.openExternal(details.url)
+    }
     return { action: 'deny' }
   })
 
@@ -370,6 +424,7 @@ app.whenReady().then(() => {
         try {
           writeFileAtomicSync(activeCampaignPath, data)
           hasUnsavedChanges = false
+          clearRecoveryDraftFile()
           updateWindowTitle(window, suggestedTitle)
           return { success: true, filePath: activeCampaignPath }
         } catch (e: any) {
@@ -391,12 +446,14 @@ app.whenReady().then(() => {
           activeCampaignPath = result.filePath
           writeFileAtomicSync(result.filePath, data)
           hasUnsavedChanges = false
+          clearRecoveryDraftFile()
           updateWindowTitle(window, suggestedTitle)
           return { success: true, filePath: result.filePath }
         } catch (e: any) {
           return { success: false, error: e.message }
         }
       }
+      pendingExternalAfterSavePath = null
       return { success: false, canceled: true }
     }
   )
@@ -410,16 +467,15 @@ app.whenReady().then(() => {
     })
 
     if (!result.canceled && result.filePaths.length > 0) {
-      try {
-        const filePath = result.filePaths[0]
-        activeCampaignPath = filePath
-        hasUnsavedChanges = false
-        const data = fs.readFileSync(filePath, 'utf-8')
-        updateWindowTitle(window)
-        return { success: true, data, filePath }
-      } catch (e: any) {
-        return { success: false, error: e.message }
+      const filePath = result.filePaths[0]
+      const readRes = readValidatedCampaignFile(filePath)
+      if (!readRes.success || !readRes.data) {
+        return { success: false, error: readRes.error || 'Failed to read campaign file.' }
       }
+      activeCampaignPath = filePath
+      hasUnsavedChanges = false
+      updateWindowTitle(window, readRes.campaignTitle)
+      return { success: true, data: readRes.data, filePath }
     }
     return { success: false, canceled: true }
   })
@@ -437,12 +493,49 @@ app.whenReady().then(() => {
       }
     }
     try {
-      const recoveryPath = join(app.getPath('userData'), AUTOSAVE_RECOVERY_FILENAME)
+      const recoveryPath = getRecoveryDraftPath()
       writeFileAtomicSync(recoveryPath, data)
       return { success: false, noActiveFile: true, recoverySaved: true }
     } catch (e: any) {
       return { success: false, noActiveFile: true, recoverySaved: false, error: e.message }
     }
+  })
+
+  ipcMain.handle('dialog:checkRecoveryDraft', async () => {
+    try {
+      const recoveryPath = getRecoveryDraftPath()
+      if (!fs.existsSync(recoveryPath)) return { exists: false }
+      const stat = fs.statSync(recoveryPath)
+      if (!stat.isFile() || stat.size === 0) return { exists: false }
+      const validated = readValidatedCampaignFile(recoveryPath)
+      if (!validated.success) return { exists: false }
+      return {
+        exists: true,
+        updatedAt: stat.mtime.toISOString(),
+        sizeBytes: stat.size,
+        campaignTitle: validated.campaignTitle
+      }
+    } catch {
+      return { exists: false }
+    }
+  })
+
+  ipcMain.handle('dialog:loadRecoveryDraft', async (event) => {
+    const recoveryPath = getRecoveryDraftPath()
+    const readRes = readValidatedCampaignFile(recoveryPath)
+    if (!readRes.success || !readRes.data) {
+      return { success: false, error: readRes.error || 'Recovery draft is unavailable.' }
+    }
+    const window = BrowserWindow.fromWebContents(event.sender)
+    activeCampaignPath = null
+    hasUnsavedChanges = true
+    updateWindowTitle(window, readRes.campaignTitle)
+    return { success: true, data: readRes.data, campaignTitle: readRes.campaignTitle }
+  })
+
+  ipcMain.handle('dialog:clearRecoveryDraft', async () => {
+    clearRecoveryDraftFile()
+    return { success: true }
   })
 
   ipcMain.handle('dialog:clearActiveCampaign', async (event, campaignTitle?: string) => {
@@ -853,7 +946,17 @@ app.whenReady().then(() => {
       )
       let pdfWin: BrowserWindow | null = null
 
+      const pdfPartition = `dcc-pdf-export-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      const pdfSession = session.fromPartition(pdfPartition, { cache: false })
+      const allowedTempFileUrl = pathToFileURL(resolve(tempHtmlPath)).href
+
       try {
+        pdfSession.webRequest.onBeforeRequest((details, callback) => {
+          const url = details.url || ''
+          const allowed = url === allowedTempFileUrl || url.startsWith('data:image/')
+          callback({ cancel: !allowed })
+        })
+
         fs.writeFileSync(tempHtmlPath, htmlContent, 'utf-8')
         pdfWin = new BrowserWindow({
           width: 960,
@@ -861,9 +964,17 @@ app.whenReady().then(() => {
           show: false,
           webPreferences: {
             sandbox: true,
-            javascript: false
+            javascript: false,
+            session: pdfSession
           }
         })
+
+        pdfWin.webContents.on('will-navigate', (navEvent, targetUrl) => {
+          if (targetUrl !== allowedTempFileUrl) {
+            navEvent.preventDefault()
+          }
+        })
+        pdfWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
 
         await pdfWin.loadFile(tempHtmlPath)
         await new Promise((r) => setTimeout(r, 180))
@@ -951,6 +1062,10 @@ app.whenReady().then(() => {
       hasUnsavedChanges = false
       closePlayerWindow()
     }
+  })
+
+  app.on('before-quit', () => {
+    isQuitting = true
   })
 
   createWindow()

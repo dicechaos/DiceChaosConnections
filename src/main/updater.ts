@@ -52,24 +52,9 @@ function isWindowsNsisInstall(): boolean {
     const exePath = normalize(app.getPath('exe'))
     const exeDir = dirname(exePath)
     const entries = fs.readdirSync(exeDir)
-    if (entries.some((name) => /^uninstall.*\.exe$/i.test(name))) {
-      return true
-    }
-
-    const lowerDir = exeDir.toLowerCase()
-    const localAppData = (process.env.LOCALAPPDATA || '').toLowerCase()
-    const programFiles = (process.env.PROGRAMFILES || '').toLowerCase()
-    const programFilesX86 = (process.env['PROGRAMFILES(X86)'] || '').toLowerCase()
-
-    if (localAppData && lowerDir.startsWith(join(localAppData, 'programs').toLowerCase())) {
-      return true
-    }
-    if (programFiles && lowerDir.startsWith(programFiles)) {
-      return true
-    }
-    if (programFilesX86 && lowerDir.startsWith(programFilesX86)) {
-      return true
-    }
+    // Require an actual NSIS uninstaller binary alongside the exe so Portable ZIP archives
+    // extracted under %LOCALAPPDATA%\Programs or Program Files are never misclassified as NSIS.
+    return entries.some((name) => /^uninstall.*\.exe$/i.test(name))
   } catch {
     // Fall through to portable/manual detection
   }
@@ -209,7 +194,7 @@ export function registerUpdaterIpc({
   getMainWindow,
   prepareForQuitAndInstall
 }: RegisterUpdaterOptions): void {
-  const currentVersion = normalizeVersionString(app.getVersion()) || '1.4.0'
+  const currentVersion = normalizeVersionString(app.getVersion()) || '0.0.0'
   const userAgent = `DiceChaosConnections/${currentVersion}`
   const capability = detectUpdateInstallMode()
 
@@ -223,6 +208,7 @@ export function registerUpdaterIpc({
   }
 
   let checkInFlight: Promise<UpdateStateSnapshot> | null = null
+  let autoCheckErrorNotified = false
   let downloadInFlight = false
   let lastProgressEmitAt = 0
 
@@ -347,6 +333,7 @@ export function registerUpdaterIpc({
 
     autoUpdater.on('error', (err: Error) => {
       downloadInFlight = false
+      autoCheckErrorNotified = true
       if (!state.lastCheckManual && state.phase === 'checking') {
         // Silent fail for offline background startup checks
         patchState({
@@ -451,6 +438,7 @@ export function registerUpdaterIpc({
         return runManualGitHubReleaseCheck(manual)
       }
 
+      autoCheckErrorNotified = false
       patchState({
         phase: 'checking',
         lastCheckManual: manual,
@@ -461,6 +449,9 @@ export function registerUpdaterIpc({
         await autoUpdater.checkForUpdates()
         return state
       } catch (err) {
+        if (autoCheckErrorNotified) {
+          return state
+        }
         if (!manual) {
           return patchState({
             phase: 'idle',

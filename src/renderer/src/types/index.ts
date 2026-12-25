@@ -445,8 +445,6 @@ export interface CampaignFileV2 {
   subMaps?: Record<string, SubMapDocument>
   /** DM-only secret keyword watchlist used by Campaign Health Check (never exported to Player edition) */
   spoilerWatchlist?: string[]
-  visibleMetaVerbs?: Record<string, boolean>
-  soloMetaVerb?: string | null
 }
 
 export interface PlayerWindowStatePayload {

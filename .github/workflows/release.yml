@@ -36,12 +36,14 @@ jobs:
               dist/*.dmg
               dist/*.blockmap
               dist/*-mac.zip
+              dist/SHA256SUMS-mac.txt
               dist/latest-mac*.yml
           - os: ubuntu-latest
             platform_flag: --linux
             asset_globs: |
               dist/*.AppImage
               dist/*.deb
+              dist/SHA256SUMS-linux.txt
               dist/latest-linux*.yml
 
     steps:
@@ -88,6 +90,16 @@ jobs:
             $checksumLines += "$hash  $($file.Name)"
           }
           $checksumLines | Set-Content -Path "dist/SHA256SUMS.txt" -Encoding UTF8
+
+      - name: Generate macOS SHA256SUMS-mac.txt
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.os == 'macos-latest'
+        run: |
+          (cd dist && shasum -a 256 *.dmg *-mac.zip > SHA256SUMS-mac.txt)
+
+      - name: Generate Linux SHA256SUMS-linux.txt
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.os == 'ubuntu-latest'
+        run: |
+          (cd dist && sha256sum *.AppImage *.deb > SHA256SUMS-linux.txt)
 
       - name: Upload assets to GitHub Release (Tag push)
         if: startsWith(github.ref, 'refs/tags/v')

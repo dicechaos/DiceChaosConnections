@@ -167,15 +167,37 @@ export interface SanitizeStats {
   strippedSubMaps: number
 }
 
+function scrubPortalLinkList(
+  rawLinks: DndNode['data']['portalLinks'],
+  allowedTargets: ReadonlySet<string>,
+  visibleNodeIdsByMap: ReadonlyMap<string, ReadonlySet<string>>
+) {
+  const sanitized = sanitizePortalLinks(rawLinks)
+  if (!sanitized) return undefined
+  const kept = sanitized
+    .filter((p) => !p.dmOnly && allowedTargets.has(p.targetSubMapId))
+    .map((p) => {
+      if (!p.targetNodeId) return p
+      const destVisible = visibleNodeIdsByMap.get(p.targetSubMapId)
+      if (destVisible && destVisible.has(p.targetNodeId)) return p
+      const { targetNodeId: _dropArrival, ...rest } = p
+      return rest
+    })
+  return kept.length > 0 ? kept : undefined
+}
+
 /**
  * Pass-2 portal scrubbing: strips any Portal Gateway node (`type: 'portal'` / `isPortal`)
- * or `portalLinks` chip pointing to a sub-map outside `allowedTargets`, then runs the
- * fixed-point edge survival loop so edges attached to scrubbed portal nodes are also dropped.
+ * or `portalLinks` chip pointing to a sub-map outside `allowedTargets`, strips any
+ * `portalTargetNodeId` / `targetNodeId` pointing to a hidden arrival node inside a public
+ * destination map, then runs the fixed-point edge survival loop so edges attached to
+ * scrubbed portal nodes are also dropped.
  */
 function scrubPortalsInGraph(
   nodes: DndNode[],
   edges: DndEdge[],
-  allowedTargets: ReadonlySet<string>
+  allowedTargets: ReadonlySet<string>,
+  visibleNodeIdsByMap: ReadonlyMap<string, ReadonlySet<string>>
 ): { nodes: DndNode[]; edges: DndEdge[] } {
   const survivingNodes: DndNode[] = []
   for (const n of nodes) {
@@ -184,17 +206,21 @@ function scrubPortalsInGraph(
       if (n.data?.portalDmOnly) continue
       const target = n.data?.portalTargetSubMapId?.trim()
       if (!target || !allowedTargets.has(target)) continue
-      survivingNodes.push(n)
+      const arrivalId = n.data?.portalTargetNodeId
+      if (arrivalId && !visibleNodeIdsByMap.get(target)?.has(arrivalId)) {
+        const { portalTargetNodeId: _dropArrival, ...restData } = n.data
+        survivingNodes.push({ ...n, data: restData })
+      } else {
+        survivingNodes.push(n)
+      }
       continue
     }
-    const cleanLinks = sanitizePortalLinks(n.data?.portalLinks)?.filter(
-      (p) => !p.dmOnly && allowedTargets.has(p.targetSubMapId)
-    )
+    const cleanLinks = scrubPortalLinkList(n.data?.portalLinks, allowedTargets, visibleNodeIdsByMap)
     if (n.data?.portalLinks) {
       const { portalLinks: _drop, ...restData } = n.data
       survivingNodes.push({
         ...n,
-        data: cleanLinks && cleanLinks.length > 0 ? { ...restData, portalLinks: cleanLinks } : restData
+        data: cleanLinks ? { ...restData, portalLinks: cleanLinks } : restData
       })
     } else {
       survivingNodes.push(n)
@@ -209,18 +235,17 @@ function scrubPortalsInGraph(
     for (const edge of edges) {
       if (validIds.has(`proxy-${edge.id}`)) continue
       if (validIds.has(edge.source) && validIds.has(edge.target)) {
-        const cleanLinks = sanitizePortalLinks(edge.data?.portalLinks)?.filter(
-          (p) => !p.dmOnly && allowedTargets.has(p.targetSubMapId)
+        const cleanLinks = scrubPortalLinkList(
+          edge.data?.portalLinks,
+          allowedTargets,
+          visibleNodeIdsByMap
         )
         const nextEdge = edge.data?.portalLinks
           ? (() => {
               const { portalLinks: _drop, ...restData } = edge.data || {}
               return {
                 ...edge,
-                data:
-                  cleanLinks && cleanLinks.length > 0
-                    ? { ...restData, portalLinks: cleanLinks }
-                    : restData
+                data: cleanLinks ? { ...restData, portalLinks: cleanLinks } : restData
               }
             })()
           : edge
@@ -317,12 +342,41 @@ function sanitizeSubMapsTreeForPlayers(
     scrubbedRootNodes = scrubOwnerList(visibleRootNodes, rootCanonicalIds)
   }
 
-  // Pass 2: scrub portals (both chips and Portal Gateway nodes + attached edges) across root + all public sub-maps
+  // Pass 2: scrub portals (both chips and Portal Gateway nodes + attached edges + hidden arrival IDs)
   const allowedTargets = new Set<string>(['__overmap__', ...Object.keys(safeSubMaps)])
-  const scrubbedRoot = scrubPortalsInGraph(scrubbedRootNodes, visibleRootEdges, allowedTargets)
+  const visibleNodeIdsByMap = new Map<string, Set<string>>()
+  const collectSurvivingNonDroppedPortalIds = (mapNodes: DndNode[]): Set<string> => {
+    const ids = new Set<string>()
+    for (const n of mapNodes) {
+      const isPortal = n.type === 'portal' || Boolean(n.data?.isPortal)
+      if (isPortal) {
+        if (n.data?.portalDmOnly) continue
+        const target = n.data?.portalTargetSubMapId?.trim()
+        if (!target || !allowedTargets.has(target)) continue
+      }
+      ids.add(n.id)
+    }
+    return ids
+  }
+  visibleNodeIdsByMap.set('__overmap__', collectSurvivingNonDroppedPortalIds(scrubbedRootNodes))
+  for (const [smId, sm] of Object.entries(safeSubMaps)) {
+    visibleNodeIdsByMap.set(smId, collectSurvivingNonDroppedPortalIds(sm.nodes))
+  }
+
+  const scrubbedRoot = scrubPortalsInGraph(
+    scrubbedRootNodes,
+    visibleRootEdges,
+    allowedTargets,
+    visibleNodeIdsByMap
+  )
   const finalSubMaps: Record<string, SubMapDocument> = {}
   for (const [smId, sm] of Object.entries(safeSubMaps)) {
-    const scrubbedChild = scrubPortalsInGraph(sm.nodes, sm.edges, allowedTargets)
+    const scrubbedChild = scrubPortalsInGraph(
+      sm.nodes,
+      sm.edges,
+      allowedTargets,
+      visibleNodeIdsByMap
+    )
     finalSubMaps[smId] = {
       ...sm,
       nodes: scrubbedChild.nodes,
@@ -331,6 +385,32 @@ function sanitizeSubMapsTreeForPlayers(
   }
 
   return { nodes: scrubbedRoot.nodes, edges: scrubbedRoot.edges, subMaps: finalSubMaps }
+}
+
+function countSecretFieldsInGraph(nodes: DndNode[], edges: DndEdge[]): number {
+  let count = 0
+  for (const n of nodes) {
+    const d = n.data
+    const f = d?.dndFields
+    if (
+      d?.dmNotes?.trim() ||
+      d?.stats?.trim() ||
+      f?.voiceCue?.trim() ||
+      f?.alignment?.trim() ||
+      f?.dangerTier?.trim() ||
+      f?.ac?.trim() ||
+      f?.hp?.trim() ||
+      d?.loreCallouts?.dm?.visible
+    ) {
+      count++
+    }
+  }
+  for (const e of edges) {
+    if (e.data?.dmNotes?.trim() || e.data?.loreCallouts?.dm?.visible) {
+      count++
+    }
+  }
+  return count
 }
 
 export function computeSanitizeStats(input: {
@@ -345,15 +425,10 @@ export function computeSanitizeStats(input: {
     safeGraph.edges,
     input.subMaps
   )
-  let strippedSecretNotes = 0
-  for (const n of input.nodes) {
-    if (n.data?.dmNotes?.trim() || n.data?.dndFields?.voiceCue?.trim()) {
-      strippedSecretNotes++
-    }
-  }
-  for (const e of input.edges) {
-    if (e.data?.dmNotes?.trim()) {
-      strippedSecretNotes++
+  let strippedSecretNotes = countSecretFieldsInGraph(input.nodes, input.edges)
+  if (input.subMaps) {
+    for (const sm of Object.values(input.subMaps)) {
+      strippedSecretNotes += countSecretFieldsInGraph(sm.nodes || [], sm.edges || [])
     }
   }
 
@@ -362,10 +437,10 @@ export function computeSanitizeStats(input: {
   const publicSubMaps = Object.keys(subSanitized.subMaps).length
 
   return {
-    publicNodes: safeGraph.nodes.length,
-    strippedNodes: Math.max(0, input.nodes.length - safeGraph.nodes.length),
-    publicEdges: safeGraph.edges.length,
-    strippedEdges: Math.max(0, input.edges.length - safeGraph.edges.length),
+    publicNodes: subSanitized.nodes.length,
+    strippedNodes: Math.max(0, input.nodes.length - subSanitized.nodes.length),
+    publicEdges: subSanitized.edges.length,
+    strippedEdges: Math.max(0, input.edges.length - subSanitized.edges.length),
     strippedSecretNotes,
     publicSnapshots,
     strippedSnapshots: Math.max(0, input.snapshots.length - publicSnapshots),
@@ -491,45 +566,17 @@ function mergeNoteStrings(existing?: string, incoming?: string): { text: string;
 export interface PartyNotesMergeResult {
   nodes: DndNode[]
   edges: DndEdge[]
+  subMaps?: Record<string, SubMapDocument>
   stats: {
     updatedEntityNotes: number
     updatedEdgeNotes: number
     addedTheoryNodes: number
     addedTheoryEdges: number
+    updatedSubMaps: number
   }
 }
 
-/**
- * Merges `partyNotes` and `isPlayerCreated` theory nodes/edges from a player's .json file
- * into either an updated Player Handout map or the DM's master campaign map without touching DM secrets.
- */
-export function mergePartyNotesIntoCampaign(
-  current: { nodes: DndNode[]; edges: DndEdge[] },
-  importedRaw: any
-): PartyNotesMergeResult {
-  const incomingNodes: DndNode[] = Array.isArray(importedRaw?.nodes)
-    ? importedRaw.nodes.map((n: any) => cleanNodeForPersistence(n as DndNode))
-    : []
-  const incomingEdges: DndEdge[] = Array.isArray(importedRaw?.edges)
-    ? importedRaw.edges.map((e: any) => cleanEdgeForPersistence(e as DndEdge))
-    : []
-
-  let updatedEntityNotes = 0
-  let updatedEdgeNotes = 0
-  let addedTheoryNodes = 0
-  let addedTheoryEdges = 0
-
-  const incomingNodeById = new Map<string, DndNode>()
-  const incomingNodeByNameType = new Map<string, DndNode>()
-  for (const incNode of incomingNodes) {
-    incomingNodeById.set(incNode.id, incNode)
-    const key = `${normalizeKey(incNode.data?.label)}::${normalizeKey(String(incNode.data?.entityType))}`
-    if (normalizeKey(incNode.data?.label)) {
-      incomingNodeByNameType.set(key, incNode)
-    }
-  }
-
-  function mergeIncomingPartyCallout(
+function mergeIncomingPartyCallout(
   currentCallouts: Record<string, any> | undefined,
   incomingCallouts: Record<string, any> | undefined
 ): { changed: boolean; loreCallouts?: Record<string, any> } {
@@ -550,6 +597,43 @@ export function mergePartyNotesIntoCampaign(
   merged.party = sanitizedIncomingPartyCallout
   return { changed: true, loreCallouts: merged }
 }
+
+function mergePartyNotesForGraph(
+  current: { nodes: DndNode[]; edges: DndEdge[] },
+  incomingRaw: { nodes?: any[]; edges?: any[] } | undefined
+): {
+  nodes: DndNode[]
+  edges: DndEdge[]
+  changed: boolean
+  stats: {
+    updatedEntityNotes: number
+    updatedEdgeNotes: number
+    addedTheoryNodes: number
+    addedTheoryEdges: number
+  }
+} {
+  const incomingNodes: DndNode[] = Array.isArray(incomingRaw?.nodes)
+    ? incomingRaw.nodes.map((n: any) => cleanNodeForPersistence(n as DndNode))
+    : []
+  const incomingEdges: DndEdge[] = Array.isArray(incomingRaw?.edges)
+    ? incomingRaw.edges.map((e: any) => cleanEdgeForPersistence(e as DndEdge))
+    : []
+
+  let updatedEntityNotes = 0
+  let updatedEdgeNotes = 0
+  let addedTheoryNodes = 0
+  let addedTheoryEdges = 0
+
+  const incomingNodeById = new Map<string, DndNode>()
+  const incomingNodeByNameType = new Map<string, DndNode>()
+  for (const incNode of incomingNodes) {
+    incomingNodeById.set(incNode.id, incNode)
+    const key = `${normalizeKey(incNode.data?.label)}::${normalizeKey(String(incNode.data?.entityType))}`
+    if (normalizeKey(incNode.data?.label)) {
+      incomingNodeByNameType.set(key, incNode)
+    }
+  }
+
   // Map old incoming theory node IDs -> resolved node IDs in merged map
   const idRemap = new Map<string, string>()
 
@@ -648,40 +732,116 @@ export function mergePartyNotesIntoCampaign(
     ...mergedEdges.map((e) => `proxy-${e.id}`)
   ])
 
-  for (const incEdge of incomingEdges) {
-    if (!incEdge.data?.isPlayerCreated) continue
-    const resolvedSource = idRemap.get(incEdge.source) || incEdge.source
-    const resolvedTarget = idRemap.get(incEdge.target) || incEdge.target
-    const epKey = `${resolvedSource}->${resolvedTarget}::${normalizeKey(incEdge.data?.label)}`
+  // Fixed-point loop so chained `proxy-<theoryEdgeId>` meta-links survive regardless of array order
+  let addedInPass = true
+  let guard = 0
+  while (addedInPass && guard < 8) {
+    addedInPass = false
+    guard++
+    for (const incEdge of incomingEdges) {
+      if (!incEdge.data?.isPlayerCreated) continue
+      const resolvedSource = idRemap.get(incEdge.source) || incEdge.source
+      const resolvedTarget = idRemap.get(incEdge.target) || incEdge.target
+      const epKey = `${resolvedSource}->${resolvedTarget}::${normalizeKey(incEdge.data?.label)}`
 
-    if (existingEdgeIds.has(incEdge.id) || existingEdgeKeys.has(epKey)) continue
-    if (!validEndpointIds.has(resolvedSource) || !validEndpointIds.has(resolvedTarget)) continue
+      if (existingEdgeIds.has(incEdge.id) || existingEdgeKeys.has(epKey)) continue
+      if (!validEndpointIds.has(resolvedSource) || !validEndpointIds.has(resolvedTarget)) continue
 
-    const safeTheoryEdge = sanitizeEdgeForPlayers({
-      ...incEdge,
-      source: resolvedSource,
-      target: resolvedTarget,
-      data: {
-        ...incEdge.data,
-        isPlayerCreated: true,
-        isHidden: false
-      }
-    })
-    mergedEdges.push(safeTheoryEdge)
-    existingEdgeIds.add(safeTheoryEdge.id)
-    existingEdgeKeys.add(epKey)
-    validEndpointIds.add(`proxy-${safeTheoryEdge.id}`)
-    addedTheoryEdges++
+      const safeTheoryEdge = sanitizeEdgeForPlayers({
+        ...incEdge,
+        source: resolvedSource,
+        target: resolvedTarget,
+        data: {
+          ...incEdge.data,
+          isPlayerCreated: true,
+          isHidden: false
+        }
+      })
+      mergedEdges.push(safeTheoryEdge)
+      existingEdgeIds.add(safeTheoryEdge.id)
+      existingEdgeKeys.add(epKey)
+      validEndpointIds.add(`proxy-${safeTheoryEdge.id}`)
+      addedTheoryEdges++
+      addedInPass = true
+    }
   }
+
+  const changed =
+    updatedEntityNotes > 0 ||
+    updatedEdgeNotes > 0 ||
+    addedTheoryNodes > 0 ||
+    addedTheoryEdges > 0
 
   return {
     nodes: mergedNodes,
     edges: mergedEdges,
+    changed,
     stats: {
       updatedEntityNotes,
       updatedEdgeNotes,
       addedTheoryNodes,
       addedTheoryEdges
+    }
+  }
+}
+
+/**
+ * Merges `partyNotes`, `loreCallouts.party`, and `isPlayerCreated` theory nodes/edges
+ * from a player's `.dcmind`/`.json` file across the root Overmap AND matching sub-maps
+ * without touching DM secrets.
+ */
+export function mergePartyNotesIntoCampaign(
+  current: { nodes: DndNode[]; edges: DndEdge[]; subMaps?: Record<string, SubMapDocument> },
+  importedRaw: any
+): PartyNotesMergeResult {
+  const rootRes = mergePartyNotesForGraph(current, importedRaw)
+  let updatedEntityNotes = rootRes.stats.updatedEntityNotes
+  let updatedEdgeNotes = rootRes.stats.updatedEdgeNotes
+  let addedTheoryNodes = rootRes.stats.addedTheoryNodes
+  let addedTheoryEdges = rootRes.stats.addedTheoryEdges
+  let updatedSubMaps = 0
+
+  let nextSubMaps = current.subMaps
+  const incomingSubMaps =
+    importedRaw?.subMaps && typeof importedRaw.subMaps === 'object' && !Array.isArray(importedRaw.subMaps)
+      ? (importedRaw.subMaps as Record<string, any>)
+      : null
+
+  if (current.subMaps && incomingSubMaps) {
+    let subMapsCloned: Record<string, SubMapDocument> | null = null
+    for (const [smId, curSub] of Object.entries(current.subMaps)) {
+      const incSub = incomingSubMaps[smId]
+      if (!curSub || !incSub || typeof incSub !== 'object') continue
+      const subRes = mergePartyNotesForGraph(
+        { nodes: curSub.nodes || [], edges: curSub.edges || [] },
+        incSub
+      )
+      if (!subRes.changed) continue
+      if (!subMapsCloned) subMapsCloned = { ...current.subMaps }
+      subMapsCloned[smId] = {
+        ...curSub,
+        nodes: subRes.nodes,
+        edges: subRes.edges
+      }
+      updatedEntityNotes += subRes.stats.updatedEntityNotes
+      updatedEdgeNotes += subRes.stats.updatedEdgeNotes
+      addedTheoryNodes += subRes.stats.addedTheoryNodes
+      addedTheoryEdges += subRes.stats.addedTheoryEdges
+      updatedSubMaps++
+    }
+    if (subMapsCloned) nextSubMaps = subMapsCloned
+  }
+
+  return {
+    nodes: rootRes.nodes,
+    edges: rootRes.edges,
+    ...(nextSubMaps ? { subMaps: nextSubMaps } : {}),
+    stats: {
+      updatedEntityNotes,
+      updatedEdgeNotes,
+      addedTheoryNodes,
+      addedTheoryEdges,
+      updatedSubMaps
     }
   }
 }

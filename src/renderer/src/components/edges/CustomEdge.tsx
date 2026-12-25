@@ -648,15 +648,6 @@ function CustomEdge({
       labelY = points[midIndex][1]
     }
   } else {
-    const [path, lx, ly] = getBezierPath({
-      sourceX: snappedSource.x,
-      sourceY: snappedSource.y,
-      sourcePosition: effectiveSourcePosition,
-      targetX: snappedTarget.x,
-      targetY: snappedTarget.y,
-      targetPosition: effectiveTargetPosition
-    })
-    edgePath = path
     const hasManualLabelPos =
       (data?.labelPos?.x || 0) !== 0 || (data?.labelPos?.y || 0) !== 0
     const labelT = resolveDefaultEdgeLabelT({
@@ -675,21 +666,37 @@ function CustomEdge({
       tx: snappedTarget.x,
       ty: snappedTarget.y
     })
-    if (labelT === 0.5) {
-      labelX = lx
-      labelY = ly
+
+    if (data?.pathStyle === 'straight') {
+      edgePath = `M ${snappedSource.x} ${snappedSource.y} L ${snappedTarget.x} ${snappedTarget.y}`
+      labelX = snappedSource.x + (snappedTarget.x - snappedSource.x) * labelT
+      labelY = snappedSource.y + (snappedTarget.y - snappedSource.y) * labelT
     } else {
-      const pt = computeBezierEdgePointAtT(
-        snappedSource.x,
-        snappedSource.y,
-        toBorderSide(effectiveSourcePosition),
-        snappedTarget.x,
-        snappedTarget.y,
-        toBorderSide(effectiveTargetPosition),
-        labelT
-      )
-      labelX = pt.x
-      labelY = pt.y
+      const [path, lx, ly] = getBezierPath({
+        sourceX: snappedSource.x,
+        sourceY: snappedSource.y,
+        sourcePosition: effectiveSourcePosition,
+        targetX: snappedTarget.x,
+        targetY: snappedTarget.y,
+        targetPosition: effectiveTargetPosition
+      })
+      edgePath = path
+      if (labelT === 0.5) {
+        labelX = lx
+        labelY = ly
+      } else {
+        const pt = computeBezierEdgePointAtT(
+          snappedSource.x,
+          snappedSource.y,
+          toBorderSide(effectiveSourcePosition),
+          snappedTarget.x,
+          snappedTarget.y,
+          toBorderSide(effectiveTargetPosition),
+          labelT
+        )
+        labelX = pt.x
+        labelY = pt.y
+      }
     }
   }
 

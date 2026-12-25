@@ -1,9 +1,7 @@
-import { ElectronAPI } from '@electron-toolkit/preload'
 import type { UpdateStateSnapshot } from '../shared/updaterUtils'
 
 declare global {
   interface Window {
-    electron: ElectronAPI
     api: {
       saveCampaign: (
         data: string,
@@ -28,6 +26,19 @@ declare global {
         error?: string
       }>
       clearActiveCampaign: (campaignTitle?: string) => Promise<{ success: boolean }>
+      checkRecoveryDraft: () => Promise<{
+        exists: boolean
+        updatedAt?: string
+        sizeBytes?: number
+        campaignTitle?: string
+      }>
+      loadRecoveryDraft: () => Promise<{
+        success: boolean
+        data?: string
+        campaignTitle?: string
+        error?: string
+      }>
+      clearRecoveryDraft: () => Promise<{ success: boolean }>
       askSaveNewMap: () => Promise<number>
       setDirtyState: (dirty: boolean) => void
 

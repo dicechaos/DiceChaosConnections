@@ -90,9 +90,27 @@ export function runCampaignHealthAudit(input: {
 
   const allMaps = collectAccessibleMaps(graphs, false)
   const publicMaps = collectAccessibleMaps(graphs, true)
+  const reachableSubMapIds = new Set<string>()
+  for (const m of allMaps) {
+    if (m.mapId) reachableSubMapIds.add(m.mapId)
+  }
   const publicMapIds = new Set<string>(['__overmap__'])
   for (const pm of publicMaps) {
     if (pm.mapId) publicMapIds.add(pm.mapId)
+  }
+
+  // Flag orphaned / unreachable sub-map documents left in `graphs.subMaps`
+  for (const [smId, smDoc] of Object.entries(graphs.subMaps || {})) {
+    if (reachableSubMapIds.has(smId)) continue
+    push({
+      severity: 'warning',
+      category: 'dangling',
+      title: `Orphaned sub-map: "${smDoc?.title?.trim() || smId}"`,
+      detail: `Sub-map "${smId}" has no reachable owner card from the Overmap and cannot be opened normally.`,
+      mapId: null,
+      mapLabel: 'Overmap',
+      mapPath: []
+    })
   }
 
   const cleanTerms = spoilerWatchlist.map((t) => t.trim()).filter(Boolean)
@@ -524,7 +542,7 @@ export function runCampaignHealthAudit(input: {
     for (const sr of solidRects) {
       const callouts = sr.node.data?.loreCallouts
       if (!callouts) continue
-      for (const sec of ['public', 'party', 'dm', 'pov'] as const) {
+      for (const sec of ALL_LORE_SECTIONS) {
         const cfg = callouts[sec]
         if (!cfg?.visible) continue
         const dims = resolveLoreCalloutDimensions(cfg)

@@ -1,5 +1,4 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { electronAPI } from '@electron-toolkit/preload'
 
 const api = {
   // Campaign File Lifecycle
@@ -10,6 +9,9 @@ const api = {
     ipcRenderer.invoke('dialog:autoSaveCampaign', data, campaignTitle),
   clearActiveCampaign: (campaignTitle?: string) =>
     ipcRenderer.invoke('dialog:clearActiveCampaign', campaignTitle),
+  checkRecoveryDraft: () => ipcRenderer.invoke('dialog:checkRecoveryDraft'),
+  loadRecoveryDraft: () => ipcRenderer.invoke('dialog:loadRecoveryDraft'),
+  clearRecoveryDraft: () => ipcRenderer.invoke('dialog:clearRecoveryDraft'),
   askSaveNewMap: () => ipcRenderer.invoke('dialog:askSaveNewMap'),
   setDirtyState: (dirty: boolean) => ipcRenderer.send('campaign:setDirtyState', dirty),
 
@@ -113,14 +115,11 @@ const api = {
 
 if (process.contextIsolated) {
   try {
-    contextBridge.exposeInMainWorld('electron', electronAPI)
     contextBridge.exposeInMainWorld('api', api)
   } catch (error) {
     console.error(error)
   }
 } else {
-  // @ts-ignore (define in dts)
-  window.electron = electronAPI
   // @ts-ignore (define in dts)
   window.api = api
 }

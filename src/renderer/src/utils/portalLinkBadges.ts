@@ -19,6 +19,63 @@ export interface PortalLinkBadgeInfo {
 const ROW_SEP = '\u001e'
 const FIELD_SEP = '\u001f'
 
+const publicReachabilityCache = new WeakMap<
+  Record<string, SubMapDocument>,
+  WeakMap<ReadonlyArray<DndNode>, ReadonlySet<string>>
+>()
+
+function readNodeSubMapIds(node: DndNode): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const rawArr = node.data?.subMapIds
+  if (Array.isArray(rawArr)) {
+    for (const id of rawArr) {
+      if (typeof id === 'string' && id.trim() && !seen.has(id.trim())) {
+        seen.add(id.trim())
+        out.push(id.trim())
+      }
+    }
+  }
+  const legacy = node.data?.subMapId
+  if (typeof legacy === 'string' && legacy.trim() && !seen.has(legacy.trim())) {
+    out.unshift(legacy.trim())
+  }
+  return out
+}
+
+function getPublicAccessibleSubMapIds(
+  rootNodes: ReadonlyArray<DndNode> | undefined,
+  subMaps: Record<string, SubMapDocument>
+): ReadonlySet<string> | null {
+  if (!rootNodes) return null
+  let byRoot = publicReachabilityCache.get(subMaps)
+  if (!byRoot) {
+    byRoot = new WeakMap()
+    publicReachabilityCache.set(subMaps, byRoot)
+  }
+  const cached = byRoot.get(rootNodes)
+  if (cached) return cached
+
+  const reachable = new Set<string>()
+  const queue: ReadonlyArray<DndNode>[] = [rootNodes]
+  while (queue.length > 0) {
+    const mapNodes = queue.shift()!
+    for (const n of mapNodes) {
+      if (n.data?.isHidden) continue
+      for (const smId of readNodeSubMapIds(n)) {
+        if (reachable.has(smId)) continue
+        const sm = subMaps[smId]
+        if (!sm || sm.playerVisible !== true) continue
+        reachable.add(smId)
+        queue.push(sm.nodes || [])
+      }
+    }
+  }
+
+  byRoot.set(rootNodes, reachable)
+  return reachable
+}
+
 function sanitizeField(value: string | undefined): string {
   if (!value) return ''
   return value.replace(/[\u001e\u001f]/g, ' ').trim()
@@ -61,6 +118,8 @@ export function selectEncodedPortalLinks(params: {
   if (!portalLinks || portalLinks.length === 0) return ''
 
   const hide = isPlayerView || campaignEdition === 'player'
+  const effectiveRootNodes = isAtOvermap ? activeNodes || rootNodes : rootNodes
+  const publicAccessibleIds = hide ? getPublicAccessibleSubMapIds(effectiveRootNodes, subMaps) : null
   const out: string[] = []
 
   for (const p of portalLinks) {
@@ -97,7 +156,9 @@ export function selectEncodedPortalLinks(params: {
     }
 
     const sm = subMaps[tid]
-    if (!sm || (hide && !sm.playerVisible)) continue
+    if (!sm || (hide && (!sm.playerVisible || (publicAccessibleIds && !publicAccessibleIds.has(tid))))) {
+      continue
+    }
 
     const targetMapTitle = sanitizeField(sm.title) || 'Sub-Map'
     const displayLabel = sanitizeField(p.label) || targetMapTitle

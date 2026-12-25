@@ -13,7 +13,7 @@ import {
   Unlink2,
   VenetianMask
 } from 'lucide-react'
-import { CanvasTheme, CustomPerimeterPort, LoreSectionKey } from '../../types'
+import { CanvasTheme, CustomPerimeterPort, DndNode, LoreSectionKey } from '../../types'
 import { setLoreBoxResizing, useStore } from '../../store/useStore'
 import { getMeasuredEdgeLabelSize } from '../../utils/edgeLabelMetrics'
 import { resolveEdgeLabelBox, resolveLoreBoxPerimeterPorts } from '../../utils/graphPipeline'
@@ -131,15 +131,18 @@ export interface LoreCalloutNodeData {
   isDegreeFaded?: boolean
 }
 
+const EMPTY_WIKI_NODES: DndNode[] = []
+
 export const LoreCalloutNode = memo(function LoreCalloutNode({
   id,
   data,
   selected,
   isReadOnlyOverride = false
 }: NodeProps & { data: LoreCalloutNodeData; isReadOnlyOverride?: boolean }) {
+  const isEdgeParent = Boolean(data.parentIsEdge || isEdgeProxyParentId(data.parentId))
+  const edgeParentId = isEdgeParent ? getEdgeIdFromProxyParentId(data.parentId) : ''
+
   const {
-    nodes,
-    edges,
     isPlayerView,
     campaignEdition,
     canvasTheme,
@@ -151,8 +154,6 @@ export const LoreCalloutNode = memo(function LoreCalloutNode({
     toggleLoreCallout
   } = useStore(
     useShallow((s) => ({
-      nodes: s.nodes,
-      edges: s.edges,
       isPlayerView: s.isPlayerView,
       campaignEdition: s.campaignEdition,
       canvasTheme: s.canvasTheme,
@@ -165,16 +166,27 @@ export const LoreCalloutNode = memo(function LoreCalloutNode({
     }))
   )
 
+  const hasWikiLinkToken = Boolean(data.text && data.text.includes('[['))
+  const wikiNodes = useStore((s) => (hasWikiLinkToken ? s.nodes : EMPTY_WIKI_NODES))
+
+  const parentIsPlayerCreated = useStore((s) =>
+    isEdgeParent
+      ? Boolean(s.edges.find((e) => e.id === edgeParentId)?.data?.isPlayerCreated)
+      : Boolean(s.nodes.find((n) => n.id === data.parentId)?.data?.isPlayerCreated)
+  )
+
+  const liveCalloutCfg = useStore((s) =>
+    isEdgeParent
+      ? s.edges.find((e) => e.id === edgeParentId)?.data?.loreCallouts?.[data.section]
+      : s.nodes.find((n) => n.id === data.parentId)?.data?.loreCallouts?.[data.section]
+  )
+
   const [isEditing, setIsEditing] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const attributionInputRef = useRef<HTMLInputElement>(null)
   const pendingFocusFieldRef = useRef<'body' | 'attribution'>('body')
 
   const hideSecrets = isPlayerView || campaignEdition === 'player'
-  const isEdgeParent = Boolean(data.parentIsEdge || isEdgeProxyParentId(data.parentId))
-  const parentIsPlayerCreated = isEdgeParent
-    ? Boolean(edges.find((e) => e.id === getEdgeIdFromProxyParentId(data.parentId))?.data?.isPlayerCreated)
-    : Boolean(nodes.find((n) => n.id === data.parentId)?.data?.isPlayerCreated)
   const isReadOnly =
     isReadOnlyOverride ||
     isPlayerView ||
@@ -196,11 +208,6 @@ export const LoreCalloutNode = memo(function LoreCalloutNode({
   const isFaded = Boolean(data.isSearchFaded || data.isDegreeFaded)
   const width = data.width || LORE_BOX_DEFAULT_WIDTH
   const height = data.height || LORE_BOX_DEFAULT_HEIGHT
-  const liveCalloutCfg = isEdgeParent
-    ? edges.find((e) => e.id === getEdgeIdFromProxyParentId(data.parentId))?.data?.loreCallouts?.[
-        data.section
-      ]
-    : nodes.find((n) => n.id === data.parentId)?.data?.loreCallouts?.[data.section]
   const boxPorts = resolveLoreBoxPerimeterPorts(
     liveCalloutCfg || (data.customPorts ? { customPorts: data.customPorts } : undefined)
   )
@@ -297,6 +304,9 @@ export const LoreCalloutNode = memo(function LoreCalloutNode({
     return () => cancelAnimationFrame(frame)
   }, [isEditing])
 
+  const startInlineEditRef = useRef(startInlineEdit)
+  startInlineEditRef.current = startInlineEdit
+
   useEffect(() => {
     const handleEditEvent = (event: Event) => {
       const detail = (
@@ -308,11 +318,11 @@ export const LoreCalloutNode = memo(function LoreCalloutNode({
       ).detail
       if (!detail || detail.parentId !== data.parentId || detail.section !== data.section) return
       if (!canEdit) return
-      startInlineEdit(detail.focusField === 'attribution' ? 'attribution' : 'body')
+      startInlineEditRef.current(detail.focusField === 'attribution' ? 'attribution' : 'body')
     }
     window.addEventListener('dcc:edit-lore-box', handleEditEvent)
     return () => window.removeEventListener('dcc:edit-lore-box', handleEditEvent)
-  })
+  }, [data.parentId, data.section, canEdit])
 
   return (
     <div
@@ -567,7 +577,7 @@ export const LoreCalloutNode = memo(function LoreCalloutNode({
             <RichLoreView
               text={data.text}
               attribution={liveCalloutCfg?.attribution ?? data.attribution}
-              nodes={nodes}
+              nodes={wikiNodes}
               isPlayerView={hideSecrets}
               paperLightSurface={isPaperCanvas}
               compact

@@ -181,7 +181,7 @@ import {
 } from 'lucide-react'
 
 const INITIAL_APP_VERSION =
-  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.4.0'
+  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.4.1'
 
 const AUTO_SAVE_STORAGE_KEY = 'dcc:auto-save-enabled'
 const AUTO_SAVE_DEBOUNCE_MS = 2000
@@ -432,6 +432,11 @@ function FlowCanvas() {
   const [pendingMetaLinkTarget, setPendingMetaLinkTarget] = useState<{
     edgeId: string
     label: string
+  } | null>(null)
+  const [recoveryDraftInfo, setRecoveryDraftInfo] = useState<{
+    exists: boolean
+    updatedAt?: string
+    campaignTitle?: string
   } | null>(null)
 
   const captureLiveSlice = useCallback((): PersistentCampaignSlice => {
@@ -1565,6 +1570,7 @@ function FlowCanvas() {
       if (res?.success) {
         lastSavedSliceRef.current = savingSlice
         if (res.filePath) setActiveFilePath(res.filePath)
+        setRecoveryDraftInfo(null)
         setLastSavedAt(formatSavedClock())
         const stillDirty = hasPersistentCampaignDiff(savingSlice, captureLiveSlice())
         setIsDirty(stillDirty)
@@ -1574,6 +1580,13 @@ function FlowCanvas() {
         }
       } else if (res?.noActiveFile) {
         setSaveStatus('Pick file (Ctrl+S)')
+        if (res.recoverySaved) {
+          setRecoveryDraftInfo({
+            exists: true,
+            updatedAt: new Date().toISOString(),
+            campaignTitle: useStore.getState().campaignTitle
+          })
+        }
       } else {
         setSaveStatus('Save failed')
         setPoliteSaveAnnouncement('Auto-save failed')
@@ -1613,6 +1626,7 @@ function FlowCanvas() {
       if (res?.success) {
         lastSavedSliceRef.current = savingSlice
         if (res.filePath) setActiveFilePath(res.filePath)
+        setRecoveryDraftInfo(null)
         setLastSavedAt(formatSavedClock())
         const stillDirty = hasPersistentCampaignDiff(savingSlice, captureLiveSlice())
         setIsDirty(stillDirty)
@@ -2615,8 +2629,13 @@ function FlowCanvas() {
     [captureLiveSlice, fitView]
   )
 
-  // Consume any .dcmind file passed via OS double-click on startup
+  // Consume any .dcmind file passed via OS double-click on startup & check recovery draft
   useEffect(() => {
+    if (window.api?.checkRecoveryDraft) {
+      void window.api.checkRecoveryDraft().then((info) => {
+        setRecoveryDraftInfo(info?.exists ? info : null)
+      })
+    }
     if (!window.api?.consumePendingOpenFile) return
     void window.api.consumePendingOpenFile().then((res) => {
       if (res?.success && res.data) {
@@ -2694,9 +2713,27 @@ function FlowCanvas() {
   }
 
   const handleLoad = async () => {
+    if (!window.api?.loadCampaign) return
     const res = await window.api.loadCampaign()
     if (res?.success && res.data) {
       applyLoadedCampaignPayload(res.data, res.filePath || null)
+    } else if (res && !res.canceled && res.error) {
+      setSaveStatus('Invalid file format')
+      setPoliteSaveAnnouncement(res.error)
+    }
+  }
+
+  const handleRecoverUnsavedDraft = async () => {
+    if (!window.api?.loadRecoveryDraft) return
+    const res = await window.api.loadRecoveryDraft()
+    if (res?.success && res.data) {
+      applyLoadedCampaignPayload(res.data, null)
+      setIsDirty(true)
+      setSaveStatus('Recovered draft (Ctrl+S to save)')
+      setPoliteSaveAnnouncement('Recovered unsaved draft — press Ctrl+S to save to a file')
+    } else if (res?.error) {
+      setSaveStatus('Recovery failed')
+      setPoliteSaveAnnouncement(res.error)
     }
   }
 
@@ -3697,6 +3734,27 @@ function FlowCanvas() {
                   Open / Load Campaign…
                 </span>
               </button>
+              {recoveryDraftInfo?.exists && !isPlayerEdition && !isReadOnlyCanvas && (
+                <button
+                  type="button"
+                  data-testid="dcc-file-recover-draft"
+                  onClick={() => {
+                    closeFileMenu()
+                    void handleRecoverUnsavedDraft()
+                  }}
+                  title={
+                    recoveryDraftInfo.campaignTitle
+                      ? `Recover unsaved draft "${recoveryDraftInfo.campaignTitle}"`
+                      : 'Recover last auto-saved unsaved draft'
+                  }
+                  className={fileMenuItemClass}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <RotateCcw size={13} className="text-amber-500 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Recover Unsaved Draft…</span>
+                  </span>
+                </button>
+              )}
               {!isPlayerEdition && !isReadOnlyCanvas && (
                 <button
                   type="button"
@@ -6733,13 +6791,20 @@ function FlowCanvas() {
         suppressed={
           showHelpModal ||
           showShareModal ||
+          showImportModal ||
+          showHealthModal ||
           showCommandPalette ||
           showUpdateModal ||
           showLoadDemoConfirm ||
+          showNewMapConfirm ||
+          duplicateModalState !== null ||
+          portalPickerState !== null ||
           pendingSpotlightReveal !== null ||
           pendingDeleteNodeId !== null ||
           pendingDeleteEdgeId !== null ||
           pendingDeleteGroupId !== null ||
+          pendingUngroupId !== null ||
+          pendingPackGroupId !== null ||
           pendingDeleteSelectionIds !== null ||
           pendingDetachSubMap !== null ||
           pendingSubMapImport !== null

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { ConnectFromSpec, useStore } from '../store/useStore'
 import {
   BuiltinPortId,
@@ -304,7 +305,12 @@ const QUICK_CARD_BG_SWATCHES = ENTITY_BG_SWATCHES.filter((s) =>
   ['parchment', 'sage', 'frost', 'rose', 'slate', 'arcane'].includes(s.key)
 )
 
-export default function ContextMenu({
+export default function ContextMenu(props: ContextMenuProps) {
+  if (!props.menu) return null
+  return <ContextMenuContent {...props} menu={props.menu} />
+}
+
+function ContextMenuContent({
   menu,
   onClose,
   onRequestDeleteNode,
@@ -329,7 +335,7 @@ export default function ContextMenu({
   onRequestAddPortalNode,
   onRequestAddPortalChip,
   onRequestEditPortalNode
-}: ContextMenuProps) {
+}: ContextMenuProps & { menu: ContextMenuState }) {
   const anchorRef = useRef<HTMLDivElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
   const groupRef = useRef<HTMLDivElement>(null)
@@ -430,7 +436,89 @@ export default function ContextMenu({
     dragSnapEnabled,
     dragSnapSize,
     setDragSnapOption
-  } = useStore()
+  } = useStore(
+    useShallow((s) => ({
+      campaignEdition: s.campaignEdition,
+      campaignTitle: s.campaignTitle,
+      isPlayerView: s.isPlayerView,
+      activeSnapshotId: s.activeSnapshotId,
+      canvasTheme: s.canvasTheme,
+      isDarkMode: s.isDarkMode,
+      nodes: s.nodes,
+      edges: s.edges,
+      subMaps: s.subMaps,
+      activeMapStack: s.activeMapStack,
+      setSelectedLoreBoxId: s.setSelectedLoreBoxId,
+      setSelectedLoreTetherId: s.setSelectedLoreTetherId,
+      toggleLoreCallout: s.toggleLoreCallout,
+      updateLoreCalloutConfig: s.updateLoreCalloutConfig,
+      resetLoreCalloutPlacement: s.resetLoreCalloutPlacement,
+      addLoreBoxPort: s.addLoreBoxPort,
+      updateLoreBoxPort: s.updateLoreBoxPort,
+      removeLoreBoxPort: s.removeLoreBoxPort,
+      resetLoreBoxBuiltinPorts: s.resetLoreBoxBuiltinPorts,
+      applyLoreBoxPortStyleToAll: s.applyLoreBoxPortStyleToAll,
+      setLoreTetherEndpoint: s.setLoreTetherEndpoint,
+      addLoreTetherWaypoint: s.addLoreTetherWaypoint,
+      insertLoreTetherWaypointAdjacent: s.insertLoreTetherWaypointAdjacent,
+      alignLoreTetherWaypoint: s.alignLoreTetherWaypoint,
+      removeLoreTetherWaypoint: s.removeLoreTetherWaypoint,
+      resetLoreTetherRouting: s.resetLoreTetherRouting,
+      enterSubMap: s.enterSubMap,
+      createBlankSubMap: s.createBlankSubMap,
+      syncGroupMembersToSubMap: s.syncGroupMembersToSubMap,
+      detachSubMap: s.detachSubMap,
+      createReturnPortal: s.createReturnPortal,
+      unlinkNodeFromCanonical: s.unlinkNodeFromCanonical,
+      promoteNodeToOvermap: s.promoteNodeToOvermap,
+      clipboard: s.clipboard,
+      customEntityTypes: s.customEntityTypes,
+      customMetaVerbs: s.customMetaVerbs,
+      connectionPresets: s.connectionPresets,
+      addNode: s.addNode,
+      addConnectedNode: s.addConnectedNode,
+      updateNodeData: s.updateNodeData,
+      batchUpdateNodes: s.batchUpdateNodes,
+      setNodes: s.setNodes,
+      pushHistory: s.pushHistory,
+      createGroupFromSelection: s.createGroupFromSelection,
+      ungroupNodes: s.ungroupNodes,
+      fitGroupToMembers: s.fitGroupToMembers,
+      tidyGroupMembers: s.tidyGroupMembers,
+      selectGroupMembers: s.selectGroupMembers,
+      toggleNodeLock: s.toggleNodeLock,
+      reorderNodes: s.reorderNodes,
+      resetEntitySize: s.resetEntitySize,
+      matchSelectedEntitySizes: s.matchSelectedEntitySizes,
+      assignNodesToGroup: s.assignNodesToGroup,
+      updateEdgeData: s.updateEdgeData,
+      reverseEdgeDirection: s.reverseEdgeDirection,
+      addCustomPort: s.addCustomPort,
+      updateCustomPort: s.updateCustomPort,
+      removeCustomPort: s.removeCustomPort,
+      resetBuiltinPorts: s.resetBuiltinPorts,
+      applyPortStyleToAllNodePorts: s.applyPortStyleToAllNodePorts,
+      addEdgeLabelPort: s.addEdgeLabelPort,
+      updateEdgeLabelPort: s.updateEdgeLabelPort,
+      removeEdgeLabelPort: s.removeEdgeLabelPort,
+      resetEdgeLabelBuiltinPorts: s.resetEdgeLabelBuiltinPorts,
+      applyLabelPortStyleToAll: s.applyLabelPortStyleToAll,
+      resetEdgeEndpointAnchors: s.resetEdgeEndpointAnchors,
+      updateEdgeEndpointAnchor: s.updateEdgeEndpointAnchor,
+      addWaypoint: s.addWaypoint,
+      insertWaypointAdjacent: s.insertWaypointAdjacent,
+      alignWaypoint: s.alignWaypoint,
+      removeWaypoint: s.removeWaypoint,
+      clearWaypoints: s.clearWaypoints,
+      copySelection: s.copySelection,
+      cutSelection: s.cutSelection,
+      pasteClipboard: s.pasteClipboard,
+      duplicateSelection: s.duplicateSelection,
+      dragSnapEnabled: s.dragSnapEnabled,
+      dragSnapSize: s.dragSnapSize,
+      setDragSnapOption: s.setDragSnapOption
+    }))
+  )
 
   const activeEdgeMenuLabel =
     menu?.mode === 'edge' ? edges.find((e) => e.id === menu.edgeId)?.data?.label || '' : ''
@@ -502,14 +590,11 @@ export default function ContextMenu({
     })
   }, [menu, portLabelDraft])
 
-  // Sync popover open/close with `menu` state and position against zero-size anchor
-  useLayoutEffect(() => {
-    const popover = popoverRef.current
-    const anchor = anchorRef.current
-    if (!popover || !anchor) return
-
-    if (!menu) {
-      if (popover.matches(':popover-open')) {
+  // Restore prior focus when `ContextMenuContent` unmounts (menu closed)
+  useEffect(() => {
+    return () => {
+      const popover = popoverRef.current
+      if (popover && popover.matches(':popover-open')) {
         suppressToggleCloseRef.current = true
         popover.hidePopover()
         suppressToggleCloseRef.current = false
@@ -530,8 +615,14 @@ export default function ContextMenu({
           }
         })
       }
-      return
     }
+  }, [])
+
+  // Sync popover open/reposition with `menu` state against zero-size anchor
+  useLayoutEffect(() => {
+    const popover = popoverRef.current
+    const anchor = anchorRef.current
+    if (!popover || !anchor) return
 
     if (
       document.activeElement instanceof HTMLElement &&

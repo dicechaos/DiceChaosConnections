@@ -14,6 +14,7 @@ import {
   cleanNodeForPersistence,
   cleanSubMapsRegistry
 } from './campaignSerializer'
+import { normalizeHexColor } from './colorUtils'
 import { sanitizeCampaignForPlayers } from './playerSanitizer'
 import { AccessibleMapEntry, collectAccessibleMaps, getNodeSubMapIds } from './subMapPipeline'
 import {
@@ -410,6 +411,8 @@ function collectEntityMetaPairs(node: DndNode, scope: DossierScope): Array<{ lab
   if (f.faction) pairs.push({ label: 'Faction', value: f.faction })
   if (f.disposition) pairs.push({ label: 'Party Standing', value: f.disposition })
   if (scope === 'dm' && f.alignment) pairs.push({ label: 'Alignment', value: f.alignment })
+  if (scope === 'dm' && f.ac) pairs.push({ label: 'AC', value: f.ac })
+  if (scope === 'dm' && f.hp) pairs.push({ label: 'HP', value: f.hp })
   if (scope === 'dm' && node.data.stats) pairs.push({ label: 'Stats', value: node.data.stats })
   if (f.region) pairs.push({ label: 'Region', value: f.region })
   if (f.locationType) pairs.push({ label: 'Location Type', value: f.locationType })
@@ -1220,8 +1223,13 @@ export function generatePdfDossierHtml(rawInput: DossierSourceInput, scope: Doss
           const rels = model.relationsByNodeId.get(node.id) || []
           const backlinks = model.backlinksByNodeId.get(node.id) || []
 
-          const portraitTag = d.portrait
-            ? `<img class="portrait" src="${escapeHtml(d.portrait)}" alt="${escapeHtml(d.label || 'Entity')}" />`
+          const safePortraitSrc =
+            typeof d.portrait === 'string' &&
+            /^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml);base64,/i.test(d.portrait.trim())
+              ? d.portrait.trim()
+              : ''
+          const portraitTag = safePortraitSrc
+            ? `<img class="portrait" src="${escapeHtml(safePortraitSrc)}" alt="${escapeHtml(d.label || 'Entity')}" />`
             : ''
 
           const badges: string[] = []
@@ -1343,7 +1351,8 @@ export function generatePdfDossierHtml(rawInput: DossierSourceInput, scope: Doss
               ? `Group / Region${d.groupSubtitle?.trim() ? ` • ${d.groupSubtitle.trim()}` : ''}`
               : String(d.entityType || 'Entity')
 
-          return `<article class="entity-card" style="--accent: ${escapeHtml(grp.color)}">
+          const safeAccentColor = normalizeHexColor(grp.color) || '#6366f1'
+          return `<article class="entity-card" style="--accent: ${safeAccentColor}">
             <div class="card-header">
               ${portraitTag}
               <div class="card-title-wrap">
@@ -1388,8 +1397,9 @@ export function generatePdfDossierHtml(rawInput: DossierSourceInput, scope: Doss
         })
         .join('\n')
 
+      const safeGroupAccent = normalizeHexColor(grp.color) || '#6366f1'
       return `<section class="type-section">
-        <h2 class="section-heading" style="--accent: ${escapeHtml(grp.color)}">
+        <h2 class="section-heading" style="--accent: ${safeGroupAccent}">
           <span class="section-dot" aria-hidden="true"></span>
           ${escapeHtml(grp.groupTitle)}
           <span class="section-count">${grp.nodes.length}</span>
@@ -1405,7 +1415,7 @@ export function generatePdfDossierHtml(rawInput: DossierSourceInput, scope: Doss
     model.accessibleSubMaps.length > 0
       ? `<section class="type-section">
           <h2 class="section-heading" style="--accent: #0284c7">
-            <span className="section-dot" aria-hidden="true"></span>
+            <span class="section-dot" aria-hidden="true"></span>
             Nested Mind Maps
             <span class="section-count">${model.accessibleSubMaps.length}</span>
           </h2>

@@ -572,7 +572,13 @@ export function findCanonicalMatchForNode(
 }
 
 function summarizeImportedNotesForPreview(data: EntityNodeData): string | undefined {
-  const combined = [data.povNotes, data.publicNotes ?? data.description, data.partyNotes, data.dmNotes]
+  const combined = [
+    data.povNotes,
+    data.publicNotes ?? data.description,
+    data.rumorsNotes,
+    data.partyNotes,
+    data.dmNotes
+  ]
     .map((s) => (s || '').trim())
     .filter(Boolean)
     .join(' · ')
@@ -657,6 +663,7 @@ function combineImportedPovNotes(inc: EntityNodeData): string | undefined {
   }
   pushUnique(null, inc.povNotes)
   pushUnique(null, inc.publicNotes ?? inc.description)
+  pushUnique('Rumor', inc.rumorsNotes)
   pushUnique('Party Note', inc.partyNotes)
   pushUnique('Personal Secret', inc.dmNotes)
   return chunks.length > 0 ? chunks.join('\n\n') : undefined
@@ -1709,7 +1716,12 @@ export function buildGroupSubMapFromMembers(params: {
   const edgeSignature = (e: DndEdge): string =>
     `${e.source}->${e.target}::${normalizeMatchKey(e.data?.label)}::${e.data?.direction || 'none'}::${e.data?.preset || ''}`
   const hasUniqueEdgeLore = (e: DndEdge): boolean =>
-    Boolean(e.data?.publicNotes?.trim() || e.data?.dmNotes?.trim() || e.data?.partyNotes?.trim())
+    Boolean(
+      e.data?.publicNotes?.trim() ||
+        e.data?.rumorsNotes?.trim() ||
+        e.data?.dmNotes?.trim() ||
+        e.data?.partyNotes?.trim()
+    )
 
   const candidateEdges: DndEdge[] = []
   for (const e of activeEdges) {

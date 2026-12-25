@@ -588,7 +588,7 @@ export function computeVisibleGraph(params: {
         }
       }
     }
-    const entityZ = 2000 + entityRank++
+    const entityZ = Math.min(2999, 2000 + entityRank++)
     const { width: entityW, height: entityH } = resolveEntityExplicitSize(n.data)
     const nextStyle: Record<string, any> = {
       ...(n.style || {}),
@@ -702,7 +702,7 @@ export function computeVisibleGraph(params: {
       selected: isSelectedLore,
       draggable: canDragLore,
       selectable: true,
-      zIndex: isSelectedLore ? 2500 : 2050,
+      zIndex: isSelectedLore ? 3200 : 3050,
       data: {
         parentId,
         parentLabel,
@@ -723,7 +723,7 @@ export function computeVisibleGraph(params: {
       style: {
         width: boxW,
         height: boxH,
-        zIndex: isSelectedLore ? 2500 : 2050
+        zIndex: isSelectedLore ? 3200 : 3050
       }
     })
 
@@ -786,6 +786,7 @@ export function computeVisibleGraph(params: {
   // 7. Build Proxy Nodes for labeled edges & edges with pinned Connection Lore Boxes
   const proxyNodes: any[] = []
   const nodeAndProxyById = new Map<string, any>(finalNodes.map((n) => [n.id, n]))
+  const finalEdgeById = new Map<string, DndEdge>(finalEdges.map((e) => [e.id, e]))
   const edgeLabelBoxById = new Map<
     string,
     { x: number; y: number; width: number; height: number; cx: number; cy: number }
@@ -794,11 +795,10 @@ export function computeVisibleGraph(params: {
   let requiredProxyEdgeIds: Set<string> | null = null
   if (lazyEdgeProxies) {
     requiredProxyEdgeIds = new Set<string>()
-    const edgeById = new Map(finalEdges.map((e) => [e.id, e]))
     const markProxyChain = (edgeId: string) => {
       if (requiredProxyEdgeIds!.has(edgeId)) return
       requiredProxyEdgeIds!.add(edgeId)
-      const parent = edgeById.get(edgeId)
+      const parent = finalEdgeById.get(edgeId)
       if (!parent) return
       if (parent.source.startsWith('proxy-')) markProxyChain(parent.source.slice(6))
       if (parent.target.startsWith('proxy-')) markProxyChain(parent.target.slice(6))
@@ -826,7 +826,9 @@ export function computeVisibleGraph(params: {
 
     const box = resolveEdgeLabelBox(e, finalNodes, finalEdges, {
       hideSecrets,
-      getLabelSize
+      getLabelSize,
+      nodeById: finalNodeById,
+      edgeById: finalEdgeById
     })
     edgeLabelBoxById.set(e.id, box)
 
@@ -891,7 +893,9 @@ export function computeVisibleGraph(params: {
       edgeLabelBoxById.get(edge.id) ||
       resolveEdgeLabelBox(edge, finalNodes, finalEdges, {
         hideSecrets,
-        getLabelSize
+        getLabelSize,
+        nodeById: finalNodeById,
+        edgeById: finalEdgeById
       })
     const srcLabel =
       finalNodeById.get(edge.source)?.data?.label ||
@@ -1112,6 +1116,7 @@ export function estimateEdgeLabelPillSize(
   hideSecrets = false
 ): { width: number; height: number } {
   const labelText = (data?.label || '').trim()
+  const metaVerbText = (data?.metaVerb || '').trim()
   let extraIcons = 0
   if (data?.diffStatus) extraIcons += 22
   if (!hideSecrets && data?.isHidden) extraIcons += 15
@@ -1119,7 +1124,13 @@ export function estimateEdgeLabelPillSize(
   if (data?.rumorsNotes?.trim()) extraIcons += 14
   if (data?.partyNotes?.trim()) extraIcons += 14
   if (!hideSecrets && data?.dmNotes?.trim()) extraIcons += 15
-  const estimatedWidth = Math.round(Math.max(64, Math.min(340, labelText.length * 6.9 + 30 + extraIcons)))
+  const verbExtra = metaVerbText
+    ? labelText
+      ? Math.max(54, metaVerbText.length * 6.5 + 24)
+      : Math.max(64, metaVerbText.length * 7 + 34)
+    : 0
+  const textWidth = labelText ? labelText.length * 6.9 + 30 : verbExtra ? 12 : 30
+  const estimatedWidth = Math.round(Math.max(64, Math.min(340, textWidth + verbExtra + extraIcons)))
   return { width: estimatedWidth, height: 26 }
 }
 
@@ -1134,12 +1145,19 @@ export function resolveEdgeLabelBox(
     hideSecrets?: boolean
     getLabelSize?: (edgeId: string) => { width: number; height: number } | undefined
     depth?: number
+    nodeById?: ReadonlyMap<string, DndNode>
+    edgeById?: ReadonlyMap<string, DndEdge>
   }
 ): { x: number; y: number; width: number; height: number; cx: number; cy: number } {
   const depth = options?.depth ?? 0
   const hideSecrets = Boolean(options?.hideSecrets)
+  const nodeById = options?.nodeById
+  const edgeById = options?.edgeById
   const direction = edge.data?.direction || 'none'
-  const showMarkerEnd = direction === 'forward' || direction === 'bidirectional'
+  const showMarkerEnd =
+    direction === 'forward' ||
+    direction === 'bidirectional' ||
+    (direction === 'none' && Boolean(edge.data?.metaVerb))
   const showMarkerStart = direction === 'reverse' || direction === 'bidirectional'
   const { arrowOutsetPx } = computeEdgeMarkerMetrics(edge.data?.thickness || 2, edge.selected)
   const sourceOutset = showMarkerStart ? arrowOutsetPx : -1.2
@@ -1153,7 +1171,9 @@ export function resolveEdgeLabelBox(
     depth,
     options?.getLabelSize,
     sourceOutset,
-    hideSecrets
+    hideSecrets,
+    nodeById,
+    edgeById
   )
   const tgt = resolveEdgeEndpointWithSide(
     edge,
@@ -1163,7 +1183,9 @@ export function resolveEdgeLabelBox(
     depth,
     options?.getLabelSize,
     targetOutset,
-    hideSecrets
+    hideSecrets,
+    nodeById,
+    edgeById
   )
 
   const waypoints = edge.data?.waypoints || []
@@ -1178,11 +1200,15 @@ export function resolveEdgeLabelBox(
       (edge.data?.labelPos?.x || 0) !== 0 || (edge.data?.labelPos?.y || 0) !== 0
     const srcNode =
       !edge.source.startsWith('proxy-') && !parseLoreNodeId(edge.source)
-        ? nodes.find((n) => n.id === edge.source)
+        ? nodeById
+          ? nodeById.get(edge.source)
+          : nodes.find((n) => n.id === edge.source)
         : undefined
     const tgtNode =
       !edge.target.startsWith('proxy-') && !parseLoreNodeId(edge.target)
-        ? nodes.find((n) => n.id === edge.target)
+        ? nodeById
+          ? nodeById.get(edge.target)
+          : nodes.find((n) => n.id === edge.target)
         : undefined
     const srcAnchorInfo = srcNode
       ? resolveEffectiveEdgePerimeterAnchor({
@@ -1210,16 +1236,21 @@ export function resolveEdgeLabelBox(
       tx: tgt.x,
       ty: tgt.y
     })
-    const mid = computeBezierEdgePointAtT(src.x, src.y, src.side, tgt.x, tgt.y, tgt.side, labelT)
-    midX = mid.x
-    midY = mid.y
+    if (edge.data?.pathStyle === 'straight') {
+      midX = src.x + (tgt.x - src.x) * labelT
+      midY = src.y + (tgt.y - src.y) * labelT
+    } else {
+      const mid = computeBezierEdgePointAtT(src.x, src.y, src.side, tgt.x, tgt.y, tgt.side, labelT)
+      midX = mid.x
+      midY = mid.y
+    }
   }
 
   const cx = midX + (edge.data?.labelPos?.x || 0)
   const cy = midY + (edge.data?.labelPos?.y || 0)
-  const hasLabelText = Boolean(edge.data?.label?.trim())
-  const measured = hasLabelText ? options?.getLabelSize?.(edge.id) : undefined
-  const { width, height } = hasLabelText
+  const hasLabelPill = Boolean(edge.data?.label?.trim() || edge.data?.metaVerb)
+  const measured = hasLabelPill ? options?.getLabelSize?.(edge.id) : undefined
+  const { width, height } = hasLabelPill
     ? measured || estimateEdgeLabelPillSize(edge.data, hideSecrets)
     : { width: 12, height: 12 }
   return {
@@ -2889,7 +2920,10 @@ export function buildNodeBorderGeometry(
     width: baseW,
     height: baseH,
     shape: resolveNodeShapeKey(node.data, false),
-    scaleFactor: computeEntityVisualScale(node.id, node.data, node.selected, edges)
+    scaleFactor:
+      node.data?.autoScale && typeof node.data._computedScale === 'number'
+        ? resolveFastEntityScale(node.data)
+        : computeEntityVisualScale(node.id, node.data, node.selected, edges)
   }
 }
 
@@ -2901,6 +2935,8 @@ export function buildEdgeProxyBorderGeometry(
     hideSecrets?: boolean
     getLabelSize?: (edgeId: string) => { width: number; height: number } | undefined
     depth?: number
+    nodeById?: ReadonlyMap<string, DndNode>
+    edgeById?: ReadonlyMap<string, DndEdge>
   }
 ): NodeBorderGeometryInput {
   const box = resolveEdgeLabelBox(parentEdge, nodes, edges, options)
@@ -2941,6 +2977,8 @@ export function buildEdgeLoreCalloutBorderGeometry(
     hideSecrets?: boolean
     getLabelSize?: (edgeId: string) => { width: number; height: number } | undefined
     depth?: number
+    nodeById?: ReadonlyMap<string, DndNode>
+    edgeById?: ReadonlyMap<string, DndEdge>
   }
 ): NodeBorderGeometryInput | null {
   const cfg = parentEdge.data?.loreCallouts?.[section]
@@ -3210,16 +3248,20 @@ function resolveEdgeEndpointWithSide(
   depth = 0,
   getLabelSize?: (edgeId: string) => { width: number; height: number } | undefined,
   borderOutsetPx = 0,
-  hideSecrets = false
+  hideSecrets = false,
+  nodeById?: ReadonlyMap<string, DndNode>,
+  edgeById?: ReadonlyMap<string, DndEdge>
 ): { x: number; y: number; side: PerimeterSide } {
   const endpointId = which === 'source' ? edge.source : edge.target
   const handleId = which === 'source' ? edge.sourceHandle : edge.targetHandle
   const explicitAnchor = which === 'source' ? edge.data?.sourceAnchor : edge.data?.targetAnchor
   const fallbackSide: PerimeterSide = which === 'source' ? 'right' : 'left'
   const loreSection = which === 'source' ? edge.data?.sourceLoreSection : edge.data?.targetLoreSection
+  const findNode = (id: string) => (nodeById ? nodeById.get(id) : nodes.find((n) => n.id === id))
+  const findEdge = (id: string) => (edgeById ? edgeById.get(id) : edges.find((e) => e.id === id))
 
   if (endpointId.startsWith('proxy-') && depth < 5) {
-    const parentEdge = edges.find((e) => e.id === endpointId.slice(6))
+    const parentEdge = findEdge(endpointId.slice(6))
     if (!parentEdge) return { x: 0, y: 0, side: fallbackSide }
     const boxCfg = loreSection ? parentEdge.data?.loreCallouts?.[loreSection] : undefined
     if (
@@ -3230,7 +3272,9 @@ function resolveEdgeEndpointWithSide(
       const loreGeom = buildEdgeLoreCalloutBorderGeometry(parentEdge, loreSection, nodes, edges, {
         hideSecrets,
         getLabelSize,
-        depth: depth + 1
+        depth: depth + 1,
+        nodeById,
+        edgeById
       })
       if (loreGeom) {
         const { anchor } = resolveEffectiveEdgePerimeterAnchor({
@@ -3245,7 +3289,9 @@ function resolveEdgeEndpointWithSide(
     const geom = buildEdgeProxyBorderGeometry(parentEdge, nodes, edges, {
       hideSecrets,
       getLabelSize,
-      depth: depth + 1
+      depth: depth + 1,
+      nodeById,
+      edgeById
     })
     const { anchor } = resolveEffectiveEdgePerimeterAnchor({
       handleId,
@@ -3259,7 +3305,7 @@ function resolveEdgeEndpointWithSide(
   const parsedLore = parseLoreNodeId(endpointId)
   if (parsedLore) {
     if (isEdgeProxyParentId(parsedLore.parentId) && depth < 5) {
-      const parentEdge = edges.find((e) => e.id === getEdgeIdFromProxyParentId(parsedLore.parentId))
+      const parentEdge = findEdge(getEdgeIdFromProxyParentId(parsedLore.parentId))
       const boxCfg = parentEdge?.data?.loreCallouts?.[parsedLore.section]
       if (parentEdge && boxCfg && !(hideSecrets && parsedLore.section === 'dm')) {
         const loreGeom = buildEdgeLoreCalloutBorderGeometry(
@@ -3267,7 +3313,7 @@ function resolveEdgeEndpointWithSide(
           parsedLore.section,
           nodes,
           edges,
-          { hideSecrets, getLabelSize, depth: depth + 1 }
+          { hideSecrets, getLabelSize, depth: depth + 1, nodeById, edgeById }
         )
         if (loreGeom) {
           const { anchor } = resolveEffectiveEdgePerimeterAnchor({
@@ -3281,7 +3327,7 @@ function resolveEdgeEndpointWithSide(
       }
       return { x: 0, y: 0, side: fallbackSide }
     }
-    const parent = nodes.find((n) => n.id === parsedLore.parentId)
+    const parent = findNode(parsedLore.parentId)
     if (parent && !(hideSecrets && parsedLore.section === 'dm')) {
       const loreGeom = buildLoreCalloutBorderGeometry(parent, parsedLore.section)
       if (loreGeom) {
@@ -3297,7 +3343,7 @@ function resolveEdgeEndpointWithSide(
     return { x: 0, y: 0, side: fallbackSide }
   }
 
-  const node = nodes.find((n) => n.id === endpointId)
+  const node = findNode(endpointId)
   if (!node) return { x: 0, y: 0, side: fallbackSide }
 
   const boxCfg = loreSection ? node.data?.loreCallouts?.[loreSection] : undefined

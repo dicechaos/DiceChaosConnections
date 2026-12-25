@@ -386,7 +386,10 @@ export function cleanEdgeForPersistence(edge: DndEdge): DndEdge {
   return cleanEdgeWithVerbs(edge)
 }
 
-export function cleanSubMapForPersistence(raw: SubMapDocument): SubMapDocument {
+export function cleanSubMapForPersistence(
+  raw: SubMapDocument,
+  customMetaVerbs?: CustomMetaLinkVerb[]
+): SubMapDocument {
   const validThemes: CanvasTheme[] = ['modern', 'arcane', 'parchment', 'corkboard']
   const canvasTheme =
     raw.canvasTheme && validThemes.includes(raw.canvasTheme) ? raw.canvasTheme : undefined
@@ -426,13 +429,16 @@ export function cleanSubMapForPersistence(raw: SubMapDocument): SubMapDocument {
     ...(narratorSubtitle ? { narratorSubtitle } : {}),
     playerVisible: Boolean(raw.playerVisible),
     nodes: Array.isArray(raw.nodes) ? raw.nodes.map(cleanNodeForPersistence) : [],
-    edges: Array.isArray(raw.edges) ? raw.edges.map((e) => cleanEdgeForPersistence(e)) : [],
+    edges: Array.isArray(raw.edges)
+      ? raw.edges.map((e) => cleanEdgeWithVerbs(e, customMetaVerbs))
+      : [],
     ...(cameraBookmarks && cameraBookmarks.length > 0 ? { cameraBookmarks } : {})
   }
 }
 
 export function cleanSubMapsRegistry(
-  raw: unknown
+  raw: unknown,
+  customMetaVerbs?: CustomMetaLinkVerb[]
 ): Record<string, SubMapDocument> | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const out: Record<string, SubMapDocument> = {}
@@ -441,7 +447,7 @@ export function cleanSubMapsRegistry(
     if (!val || typeof val !== 'object') continue
     const id = typeof val.id === 'string' && val.id.trim() ? val.id.trim() : key
     if (!id) continue
-    out[id] = cleanSubMapForPersistence({ ...val, id })
+    out[id] = cleanSubMapForPersistence({ ...val, id }, customMetaVerbs)
     count++
   }
   return count > 0 ? out : undefined
@@ -461,8 +467,9 @@ export function serializeCampaign(params: {
   subMaps?: Record<string, SubMapDocument>
   spoilerWatchlist?: string[]
 }): string {
-  const cleanedSubMaps = cleanSubMapsRegistry(params.subMaps)
   const cleanedCustomVerbs = sanitizeCustomMetaLinkVerbs(params.customMetaVerbs)
+  const verbFilter = cleanedCustomVerbs.length > 0 ? cleanedCustomVerbs : undefined
+  const cleanedSubMaps = cleanSubMapsRegistry(params.subMaps, verbFilter)
   const cleanedWatchlist =
     params.edition === 'player' ? undefined : sanitizeSpoilerWatchlist(params.spoilerWatchlist)
   const payload: CampaignFileV2 = {
@@ -472,16 +479,16 @@ export function serializeCampaign(params: {
     campaignTitle: params.campaignTitle,
     canvasTheme: params.canvasTheme,
     nodes: params.nodes.map(cleanNodeForPersistence),
-    edges: params.edges.map((e) => cleanEdgeWithVerbs(e, cleanedCustomVerbs.length ? cleanedCustomVerbs : undefined)),
+    edges: params.edges.map((e) => cleanEdgeWithVerbs(e, verbFilter)),
     connectionPresets: params.connectionPresets,
     customEntityTypes: params.customEntityTypes,
     ...(cleanedCustomVerbs.length > 0 ? { customMetaVerbs: cleanedCustomVerbs } : {}),
     snapshots: params.snapshots.map((s) => {
-      const snapSubMaps = cleanSubMapsRegistry(s.subMaps)
+      const snapSubMaps = cleanSubMapsRegistry(s.subMaps, verbFilter)
       return {
         ...s,
         nodes: s.nodes.map(cleanNodeForPersistence),
-        edges: s.edges.map((e) => cleanEdgeWithVerbs(e, cleanedCustomVerbs.length ? cleanedCustomVerbs : undefined)),
+        edges: s.edges.map((e) => cleanEdgeWithVerbs(e, verbFilter)),
         ...(snapSubMaps ? { subMaps: snapSubMaps } : {})
       }
     }),
@@ -512,23 +519,41 @@ export function serializeSubMapAsStandaloneCampaign(params: {
   const queue: DndNode[] = [...(params.subMap.nodes || [])]
   const registry = params.allSubMaps || {}
 
+  const cleanedCustomVerbs = sanitizeCustomMetaLinkVerbs(params.customMetaVerbs)
+  const verbFilter = cleanedCustomVerbs.length > 0 ? cleanedCustomVerbs : undefined
   while (queue.length > 0) {
     const n = queue.shift()!
     for (const childId of getNodeSubMapIds(n.data)) {
       if (!visited.has(childId) && registry[childId]) {
         visited.add(childId)
-        nestedDescendants[childId] = cleanSubMapForPersistence(registry[childId])
+        nestedDescendants[childId] = cleanSubMapForPersistence(registry[childId], verbFilter)
         queue.push(...(registry[childId].nodes || []))
       }
     }
   }
 
-  // Strip `linkedEntityId` from standalone export while keeping `povNotes` intact alongside lore
+  // Strip `linkedEntityId` from top-level standalone nodes AND strip any descendant `linkedEntityId`
+  // pointing outside the exported bundle (preventing dangling references to the removed parent Overmap).
   const standaloneNodes = (params.subMap.nodes || []).map((n) => {
     const cleaned = cleanNodeForPersistence(n)
     const { linkedEntityId: _l, ...rest } = cleaned.data
     return { ...cleaned, data: rest }
   })
+
+  const exportedNodeIds = new Set<string>(standaloneNodes.map((n) => n.id))
+  for (const desc of Object.values(nestedDescendants)) {
+    for (const dn of desc.nodes || []) exportedNodeIds.add(dn.id)
+  }
+  for (const [descId, desc] of Object.entries(nestedDescendants)) {
+    nestedDescendants[descId] = {
+      ...desc,
+      nodes: (desc.nodes || []).map((dn) => {
+        if (!dn.data?.linkedEntityId || exportedNodeIds.has(dn.data.linkedEntityId)) return dn
+        const { linkedEntityId: _drop, ...rest } = dn.data
+        return { ...dn, data: rest }
+      })
+    }
+  }
 
   return serializeCampaign({
     campaignTitle: params.subMap.title?.trim() || params.fallbackTitle,
@@ -609,7 +634,7 @@ export function migrateLoadedCampaign(raw: any): {
 
   const snapshots: CampaignSnapshot[] = Array.isArray(raw?.snapshots)
     ? raw.snapshots.map((s: any) => {
-        const snapSubMaps = cleanSubMapsRegistry(s.subMaps)
+        const snapSubMaps = cleanSubMapsRegistry(s.subMaps, verbFilter)
         return {
           id: s.id || crypto.randomUUID(),
           title: s.title || 'Snapshot',
@@ -644,7 +669,7 @@ export function migrateLoadedCampaign(raw: any): {
         }))
     : []
 
-  const subMaps = cleanSubMapsRegistry(raw?.subMaps) || {}
+  const subMaps = cleanSubMapsRegistry(raw?.subMaps, verbFilter) || {}
   const spoilerWatchlist =
     edition === 'player' ? [] : sanitizeSpoilerWatchlist(raw?.spoilerWatchlist) || []
 
@@ -1249,7 +1274,11 @@ export function hasPersistentCampaignDiff(
       if (
         a.title !== b.title ||
         a.canvasTheme !== b.canvasTheme ||
+        a.lensTag !== b.lensTag ||
+        a.lensColor !== b.lensColor ||
+        a.narratorSubtitle !== b.narratorSubtitle ||
         Boolean(a.playerVisible) !== Boolean(b.playerVisible) ||
+        JSON.stringify(a.cameraBookmarks || []) !== JSON.stringify(b.cameraBookmarks || []) ||
         a.nodes.length !== b.nodes.length ||
         a.edges.length !== b.edges.length
       ) {

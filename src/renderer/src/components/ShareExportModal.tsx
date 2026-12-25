@@ -270,9 +270,11 @@ export default function ShareExportModal({
           text: 'No new Party Notes or Theory Pins were found to merge (everything is already up to date).'
         })
       } else {
+        const subMapNote =
+          stats.updatedSubMaps > 0 ? ` across ${stats.updatedSubMaps} nested sub-map(s)` : ''
         setFeedback({
           kind: 'success',
-          text: `Merged ${stats.updatedEntityNotes} entity note(s), ${stats.updatedEdgeNotes} connection note(s), ${stats.addedTheoryNodes} Theory Pin(s), and ${stats.addedTheoryEdges} Theory Link(s). (Press Ctrl+Z anytime to undo.)`
+          text: `Merged ${stats.updatedEntityNotes} entity note(s), ${stats.updatedEdgeNotes} connection note(s), ${stats.addedTheoryNodes} Theory Pin(s), and ${stats.addedTheoryEdges} Theory Link(s)${subMapNote}. (Press Ctrl+Z anytime to undo.)`
         })
       }
     } catch (err: any) {
